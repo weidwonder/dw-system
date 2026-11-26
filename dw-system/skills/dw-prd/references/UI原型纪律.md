@@ -230,7 +230,7 @@ node <skills 根>/dw-prd/scripts/preview.mjs <原型文件>
 - **建原型 MUST 用 `init`**，MUST NOT 手工 `cp` 再逐个替换——`init` 同时落好标题与副标题，少三次易错的整行替换。
 - **加屏 MUST 用 `screen`**：`.device-wrap` / `.device-name` 的位置、`.app-bar`、五个状态层的类名、以及**屏注解区的状态切换按钮**全部由它保证。这些正是手写时最容易错、错了又不报错的地方——按钮的属性名尤其如此（见 §7.6）。
 - **改稿 MUST 用 `slot`**，MUST NOT 直接编辑原型文件（判据见 §7.1）。
-- 界面内容较长时先写成片段文件再 `--from` 送进去，比在命令行里拼长字符串可靠。
+- 内容较长时，把新片段写进任务临时目录，再用 `--from` 读入，避免在命令行拼长串。
 
 下表是插槽的完整清单，`slot --set` 的取值与它们一一对应（`title` 同时写 `<title>` 与页头大标题，一次填两处）。**片段里只写外壳内部的内容**——外壳（`<div class="devices">` / `<style id="proto-custom">` 之类）由容器提供，片段再写一层就会嵌套；工具检测到重复外壳会剥掉并出声，但 MUST NOT 依赖这条兜底：
 
@@ -357,20 +357,21 @@ node <skills 根>/dw-prd/scripts/preview.mjs <原型文件>
 
 ### 8.5 走一遍：一份原型从建到收批注
 
-**这是示例不是判据**，每步规则以上面各节原文为准。需求："给学生端加『错题重练』入口与练习页。"棕地项目、已在 §1 自查到项目用的是自家 token（**因此不开基线**）。
+**这是示例，不是判据。** 给学生端加「错题重练」入口与练习页。项目已有样式，**不开基线**。只读已有的 `theme.css`，把新生成的 `controls.css` 和 `screens.html` 写到任务临时目录。
 
 ```
-P=.tmp/错题重练/原型.html  # 本例未建任务 worktree，在主工作树执行（§2）。
-mkdir -p "$(dirname "$P")"
+D=.tmp/错题重练  # 本例未建任务 worktree，在主工作树执行（§2）。
+mkdir -p "$D"
+P="$D/原型.html"
 S=<skills 根>/dw-prd/scripts/preview.mjs
 
 node $S init   "$P" --title "错题重练" --subtitle "沿用 design/tokens.css；覆盖 我的-错题本-重练三屏"
 node $S screen "$P" --name "我的"      --states is-default
 node $S screen "$P" --name "错题本"    --states is-default,empty,loading
 node $S screen "$P" --name "重练中"    --states is-default,success
-node $S slot   "$P" --set theme  --from theme.css       # 项目真实 token（§8.4）
-node $S slot   "$P" --set custom --from controls.css    # 控件外观自己写：没开基线（§8.3）
-node $S slot   "$P" --set screens --from screens.html   # 三屏内容 + data-anno 说明
+node $S slot   "$P" --set theme   --from theme.css
+node $S slot   "$P" --set custom  --from "$D/controls.css"
+node $S slot   "$P" --set screens --from "$D/screens.html"
 node $S slot   "$P" --set notes  --text "样式依据：design/tokens.css｜覆盖：错题本→重练｜开放问题：每次重练多少题未定"
 node $S check  "$P"                                     # 必须无 P0（§6）
 node $S serve  "$P" &                                   # 你后台起，用户零操作批注（§7.4）
