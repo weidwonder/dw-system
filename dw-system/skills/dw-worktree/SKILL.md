@@ -28,6 +28,6 @@ description: "管理开发任务的工作区隔离、分支纪律与临时文件
 
 ## 案例
 
-主工作树干净，项目采用本地合并，任务是给导出文件多加一列。本例主分支叫 `main`，用 `git worktree add ./.worktrees/csv-source -b feat/csv-source main` 创建工作区，在其中完成文档、代码、测试与提交。评审通过且变更日志、文档结算齐备后，在主工作树用 `git merge --no-ff feat/csv-source` 合并，按 `worktree开发纪律.md` §收尾步骤 处理。若合并时冲突，按 `worktree开发纪律.md` §失败与阻塞 保留现场，说明哪项能力尚未交付。
+主工作树干净，标记块的 `worktree-dir` 为 `./.worktrees/`，项目采用本地合并，任务是给导出文件多加一列。本例主分支叫 `main`，用 `git worktree add ./.worktrees/csv-source -b feat/csv-source main` 创建工作区，在其中完成文档、代码、测试与提交。评审通过且变更日志、文档结算齐备后，在主工作树用 `git merge --no-ff feat/csv-source` 合并，按 `worktree开发纪律.md` §收尾步骤 处理。若合并时冲突，按 `worktree开发纪律.md` §失败与阻塞 保留现场，说明哪项能力尚未交付。
 
-合并并验证成功后，停止本任务的预览服务。把已发给拍板人的 `.tmp/preview.html` 迁到主工作树的 `.tmp/csv-source/preview.html`，删除本任务生成但没发过的 `.tmp/debug.log`。按收尾步骤核对所有待保全文件后，用不带 `--force` 的 `git worktree remove` 移除 worktree，成功后再删分支。预览的新路径在工作区之外，拍板人可在完成报告里看到路径，再决定是否保留。
+合并并验证成功后，停止本任务的预览服务，再对照本任务的操作记录核对 worktree 里会被删除的文件：`.tmp/preview.html` 是本任务创建、发给过拍板人的；`.tmp/debug.log` 是本任务创建、没发过的。确认主工作树的 `.tmp/` 已被 Git 忽略后，把预览迁到主工作树的 `.tmp/csv-source/preview.html`，删除调试日志，再用不带 `--force` 的 `git worktree remove` 移除 worktree，成功后删分支。完成报告列出预览的新路径，问拍板人是否保留；等他回复不耽误移除 worktree，因为预览已经迁出。
