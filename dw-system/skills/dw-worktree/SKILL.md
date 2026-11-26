@@ -11,7 +11,7 @@ description: "管理开发任务的工作区隔离、分支纪律与临时文件
 
 - **必须建 worktree**。任何文件落盘前 MUST 过隔离门并**全程使用独立 worktree**，门前例外见 `worktree开发纪律.md` §工作区隔离门。
 - **目录取自标记块 `worktree-dir`**：未声明默认仓库根 `./.worktrees/`。每次创建前重新读，MUST NOT 沿用上次会话记住的路径。
-- **过不了就中止**。按 `worktree开发纪律.md` §工作区隔离门 排除有证据的本任务门前临时文件后，主工作树仍有任何未提交改动，或目标不是 Git 仓库、建不出 worktree 时，MUST 中止并用业务语言说明。不得按作者身份判断，MUST NOT 替用户 stash、reset、checkout 或删除未知文件，也不得替任何其他人清理或降级为直接改当前目录。
+- **过不了就中止**：主工作树不干净、不是 Git 仓库或建不出 worktree 时，MUST 中止并用业务语言说明，MUST NOT 替用户 stash、reset、checkout 或删除未知文件，MUST NOT 降级为直接改当前目录。什么算不干净、哪些门前临时文件可排除，见 `worktree开发纪律.md` §工作区隔离门 第 2 步。
 - **进门之后**先结清初始化挂账（标记块、冲突处置、缺 registry 跑 `ctx init`），再开始本次任务。
 
 ## 读取条件（到点才读、只读那一节；MUST NOT 预读，MUST NOT 凭记忆代替）
