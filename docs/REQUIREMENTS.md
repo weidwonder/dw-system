@@ -14,7 +14,8 @@ authority_refs:
   - 'ctx 的命令集与人类/--json 双输出，probe 的 RED/GATE-BROKEN 以退出码 1 结束'
   - '本仓库以 MIT 许可证发布（仓库根 LICENSE、package.json 的 license 字段）；面向使用者的介绍在仓库根 README，安装说明在仓库根 INSTALL'
   - '项目级输出目录：spec → docs/spec/、plan → docs/plan/、report → docs/report/；docs/ 根只放两层真相源与 TODO.md'
-  - '任何文档或代码落盘前必须建独立 git worktree，全部门禁通过后按 merge-gate 自动合并'
+  - 'worktree开发纪律.md#工作区隔离门 与 #临时文件：任何文件落盘前先过隔离门，只有本任务写入指定目录的临时产物例外'
+  - '全部门禁通过后按 merge-gate 自动合并'
   - 'dw-prd 组稿的三门顺序：用户过稿门 → 复核门 → 落盘确认门'
   - '原型注解分层：元素级说明用 data-anno 气泡、屏级说明用屏注解区、整份说明用设计说明；用户可回复 AI 说明'
   - '按次产出的 docs/spec、docs/plan、docs/report 文档文件名以 YYYY-MM-DD- 开头，常青档与索引除外'
@@ -95,7 +96,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 - **写方案与写代码都守设计原则** YAGNI / KISS / DRY / LoD：没有需求对应的抽象、开关、配置项不写；每个新引入的层或概念在 spec 里写出它解决的具体问题；定义与冲突时的取舍顺序在 `dw-workflow` 的 `实现纪律.md` §设计原则，spec 自检清单与评审门规范轴按它判。
 - **完整路径**走 Overview → 技术 spec → coding plan → 编码 → 测试；含 AI/LLM 功能时叠加 `AI-LLM-overlay.md` 的运行期 AI 契约，判定为 Agentic 应用时另加载外部伴生 skill `agentic-principle`。
 - 门禁贯穿两条路径，**Lean 不豁免**，位置见 `00-流程总纲.md` 的流程总览图：
-  - **工作区隔离门**（skill `dw-worktree`）。路由与初始化对话结束后，正式文档或代码落盘前，MUST 从最新主分支创建并全程使用独立 worktree。目录取标记块的 `worktree-dir`，缺省为 `./.worktrees/`。主工作树有未提交改动、不是 Git 仓库或建不出 worktree 时 MUST 中止并用业务语言说明，MUST NOT 替用户 stash、reset 或 checkout。临时文件放在项目内按任务划分的 `.tmp/` 下，建 worktree 时确认 Git 忽略该目录（`worktree开发纪律.md` §临时文件）。
+  - **工作区隔离门**（skill `dw-worktree`）。任何文件落盘前 MUST 先过隔离门，门前只允许在本任务目录写临时产物，详见 `worktree开发纪律.md` §工作区隔离门 与 `worktree开发纪律.md` §临时文件。
   - **兼容取舍确认门**（`确认门.md` §兼容取舍确认门）——spec 定稿前由用户逐条拍板是否向后兼容。
   - **spec 过稿门**（`确认门.md` §spec 过稿门）——spec 定稿后、生成 coding plan 之前，把 spec 里业务可判定的部分（范围与不做什么 / 功能需求 / 兼容取舍结论 / 完成定义）交拍板人过目并表态，同时用业务语言附一段要点讲解，spec 里有技术方案的把技术方案也讲一遍，MUST NOT 把技术选择摆成待选项让他挑；**MUST NOT 请他确认数据模型、接口契约、核心逻辑或可观测性方案**。默认每次都过，**跳过只认拍板人自己说出口**这一条通路且只对本次有效。他没回复 MUST NOT 推进；本门与兼容取舍确认门是仅有的两个允许因等拍板人而挂起的流程内点。结论当场写进 spec 的过稿记录节。Lean 与兼容取舍、大架构摘要**同一批抛出**，不分轮问。
   - **代码评审门**（skill `dw-review-gate`）——编码后派子代理分轴复核，**轴集合按本次改动触碰的对象面推导**（`评审门禁.md` §门禁）：程序代码面 → 规范 / 忠实 / 残留 / 文档，skill 文档面 → skill 原则轴（加载伴生 skill `skill-principle`），agent 架构面 → agent 架构轴（加载 `agentic-principle`），多面命中取并集。命中程序代码面时文档轴恒跑、不由主会话先判要不要派；忠实轴除逐条对照 spec 外，顺带核对实现逻辑与被波及的既有调用方（既有行为变了却不在兼容取舍表里记越界），返回表比其余各轴多一列「偏离类型」，取值是闭集；评审意见要推翻已拍板事项时回对应确认门。评审子代理默认派普通档模型，MUST NOT 派最低档。
