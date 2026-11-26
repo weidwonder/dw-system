@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-09-17'
+last_confirmed: '2026-11-26'
 authority_refs:
   - '需求真相源的定位与承载形态（dw-system/skills/dw-doc-governance/references/文档治理.md §三层真相源 需求层那一行）'
   - '准出归并动作的落点集合（dw-system/skills/dw-doc-governance/references/文档生命周期.md §6 / dw-system/skills/dw-prd/references/00-prd生成流程.md §PRD 生命周期 / dw-system/skills/dw-workflow/references/路径-lean.md §顺序 第 11 步）'
@@ -80,7 +80,7 @@ authority_refs:
 
 | 编号 | 需求 |
 |---|---|
-| FR-001 | 需求真相源的定位收窄为：只描述 main 分支**已实现**的现状，回答"项目是什么、为什么做"；MUST NOT 包含任何历史记载、前后对比、技术选型、需求调整过程 |
+| FR-001 | 需求真相源只描述 main 分支**已实现**的现状，回答"项目是什么、为什么做"。MUST NOT 包含历史记载、前后对比、技术选型或需求调整过程。整品 PRD 的过稿记录只写日期、门名、结论与拍板人，属于留痕元数据，不是需求调整经过，见 `dw-doc-governance` 的 `文档治理.md` §需求真相源写什么、怎么分层。 |
 | FR-002 | 需求真相源分两层承载：主文档 `docs/REQUIREMENTS.md` + 一级子模块 `docs/requirements/<模块>.md`；MUST NOT 再往下分层 |
 | FR-003 | 子模块的划分方式（按什么切、切成哪几块）MUST 在主文档中显式定义 |
 | FR-004 | 拆分阈值：主文档 <500 行时 SHOULD NOT 拆；>800 行时 SHOULD 拆；500–800 行由作者判断 |
