@@ -27,6 +27,7 @@
 - 2026-08-26 ｜ 安装器 ｜ codegraph 与两个伴生 skill（`agentic-principle` / `skill-principle`）是外部仓库，上游改名、改命令或下线会让安装器这两段静默降级为警告，使用者可能不知道自己没拿到检索加速面与伴生 skill
 
 ## 技术欠账
+- 2026-11-26 ｜ 机器闸 ｜ `test/doc-index.test.mjs` 按 Git 默认路径转义读取 `git ls-files`，中文文件名被转义后漏检。关闭 `core.quotePath` 后识别的文档从 10 篇增至 74 篇。应改用 `git ls-files -z` 读取原始路径，并加入中文文件名回归样本。
 - 2026-09-17 ｜ dw-worktree ｜ 显式更换 `worktree-dir` 时，`worktree开发纪律.md` §工作区隔离门 第 3 步要求先改标记块再建 worktree，与门前只准写本任务临时产物冲突，处理顺序待拍板。`direct` 合并冲突后，主工作树留在 MERGING 状态，没有退出步骤。仍缺 `git worktree add` 遇到已有目录或分支的处置办法、`merge-gate` 缺失时探测保护分支的方法，以及删除任务分支的具体命令（skill 原则轴 2026-09-17，2.17 起即存在）。
 - 2026-09-17 ｜ dw-bug-diagnosis ｜ Phase 2 没有完成判据与回退轮次上限；确实造不出回路的 bug 没有合法出口；全篇没有走查案例；`ctx` 跑不起来时 Phase 2 没有降级路径（同上）
 - 2026-09-17 ｜ dw-review-gate ｜ 只改测试、没有 spec 的场景下忠实轴没有降级指令；`评审门禁.md`、`积压通路.md`、`评审轴.md` 里还留着几处带日期的来历叙述，理由要留、叙述外壳该搬去决策记录（同上）
