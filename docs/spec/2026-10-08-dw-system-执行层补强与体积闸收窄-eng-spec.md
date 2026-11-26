@@ -2,12 +2,13 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-08'
+last_confirmed: '2026-11-26'
 authority_refs:
   - 'test/doc-budgets.json 的清单形态（files / classes / lines / blockExcluded，不再有 totals）'
   - 'dw-review-gate 忠实轴的职责与偏离类型口径'
   - 'dw-workflow 实现纪律的委派执行契约'
   - 'dw-workflow 上下文卫生 §2 规则 2 的交接文档内容与触发条件'
+  - 'dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤（FR-006 的原需求：移除工作区前停止本任务的后台进程）'
 ---
 
 # dw-system_技术 Spec — 执行层补强与体积闸收窄

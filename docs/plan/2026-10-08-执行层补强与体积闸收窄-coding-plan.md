@@ -2,9 +2,10 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-08'
+last_confirmed: '2026-11-26'
 authority_refs:
   - 'test/doc-budgets-lib.mjs#checkBudgets 的未知键判定'
+  - 'dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤（Task 4 的执行检查项：移除工作区前停止本任务的后台进程）'
 ---
 
 # 执行层补强与体积闸收窄 Coding Plan
