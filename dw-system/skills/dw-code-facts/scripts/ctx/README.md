@@ -100,12 +100,11 @@ registry 诊断码：`no-dir`（`engineering-context` 目录本身不存在—�
 
 **段落不存在时 `get-card` 不发 cite 且退出 1**（`cite: null` + `diagnosis: "section-not-found"` + `available` 列出可用段落）。理由：体系铁律是"每条来自 card 的事实必须附 cite，无 cite 视为幻觉"——那么一条指向不存在锚点的 cite 比没有 cite 更糟，它给幻觉发通行证。
 
-`ctx probe --json` 输出衰减报告（`verdict` / `passRate` / `passRateDelta` / `skipped` / `results[]`），**`GREEN` 与 `AMBER` 退出 0，其余（`RED` / `GATE-BROKEN` / `NO-PROBE`）退出 1**——成因逐条见 ↓ §判级表。供 CI 门禁读取：
+`ctx probe --json` 输出衰减报告（`verdict` / `passRate` / `passRateDelta` / `skipped` / `results[]`），**`GREEN` 与 `AMBER` 退出 0，其余（`RED` / `GATE-BROKEN` / `NO-PROBE`）退出 1**。成因见 §判级表。CI 直接接收 JSON 输出，不必写报告文件。
 
 ```bash
-# 发布前防腐门禁：直接用退出码，门禁失效 / 新增失败 / 一道题都没跑 → 流水线红
-node src/cli.js probe --dir <ctx目录> --json >/tmp/probe.json \
-  || { echo "context 层防腐门禁未通过：$(jq -r .verdict /tmp/probe.json)"; exit 1; }
+# 将 CTX_DIR 设为项目的 engineering-context 目录，用退出码判定门禁是否通过。
+node src/cli.js probe --dir "$CTX_DIR" --json || exit 1
 ```
 
 > 用退出码，别只用 `jq -e '.verdict=="GREEN" or .verdict=="AMBER"'`：那样写等于把判级规则在 CI 里抄第二遍，新增 verdict（如 `NO-PROBE`）时两边会漂移。

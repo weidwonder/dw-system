@@ -23,3 +23,6 @@ orgin.bak/
 /.claude/
 /skills-lock.json
 .worktrees/
+
+# 项目临时文件（dw-worktree 临时文件约定）
+/.tmp/
