@@ -7,7 +7,7 @@
 - 放进 `dw-system/skills/<name>/` 且含 `SKILL.md`，安装器自动发现并复制，不用改安装器。
 - `dw-workflow/SKILL.md` 的〈到哪一步用哪个 skill〉MUST 点名它，〈归属表〉MUST 写明它管哪类事实。
 - 入口开头一句话写"我管什么、相邻的事找谁"；每份 `references/` 文件 MUST 在入口的〈读取条件〉里出现，写明什么时候读。
-- 发布前用 `./install.mjs <临时目录> --source-dir=.` 真装一次。
+- 发布前用 `./install.mjs .tmp/安装验证 --source-dir=.` 真装一次，临时目录见 `worktree开发纪律.md` §临时文件。
 
 ## 引用与锚点
 
