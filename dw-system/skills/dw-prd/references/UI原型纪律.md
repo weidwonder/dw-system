@@ -28,12 +28,12 @@
 
 - 涉及 UI 的 PRD MUST 配一个独立 HTML 原型文件：`docs/spec/YYYY-MM-DD-<name>-prototype.html`。PRD 只放链接、覆盖范围和关键状态清单，不把大段 HTML 嵌进 PRD。
 - **产出时机只有一个**：批 C 只产出 UI Prototype Brief，HTML 原型在 `00-prd生成流程.md` §组稿 第 2 步生成，与 PRD 一起过 §组稿 第 6 步的落盘确认门后才写入 `docs/spec/`。**MUST NOT 在批 C 就把原型落盘**——那道门要回述的正是原型覆盖范围与样式依据，提前落盘等于绕门。
-- **给用户过目用的是预览副本，不是正式文件**：`00-prd生成流程.md` §组稿 第 4 步的用户过稿门要用户真的打开原型点一遍，因此 MUST 把原型写成可离线打开的**预览副本**放在系统临时目录或用户明确指定的项目外位置，并把路径告诉用户；**MUST NOT 因为"用户要看"就提前写进 `docs/`**，也 MUST NOT 只贴一段 HTML 源码让用户自己存盘。正式文件在第 7 步按本节命名重新写出，预览副本的路径与文件名一概不作数。
+- 用户过稿时 MUST 提供可离线打开的**预览副本**并告知路径，让用户亲自试用（`00-prd生成流程.md` §组稿 第 4 步）。**MUST NOT 写进 `docs/`**，也 MUST NOT 只贴 HTML 源码让用户自己存盘。正式文件在第 7 步按本节命名重写，预览副本的路径与文件名一概不作数。
 - 原型 MUST 是可在浏览器直接打开的**单文件** HTML（含内联 CSS 与少量 JS），能点击 / 切换关键状态。
 - **MUST NOT 引用任何外部资源**：不用 CDN 脚本或样式、不用网络字体、不用远程图片（图片改用内联 SVG 或纯 CSS 占位），字体只用系统字体栈。原型要能离线、内网、断网打开——依赖外链的原型等于交付了一个会白屏的文件。
 - **原型文件本身 MUST NOT 用 Markdown 表格、mermaid 或静态文字块替代**。（此条只约束原型文件；PRD 正文的业务流程图仍然用 mermaid，不受影响。）
 - 原型 SHOULD 覆盖 1 条核心用户路径 + 关键状态：默认、加载、空态、错误 / 无权限、成功反馈；小改动至少覆盖改动前后用户可见差异。
-- 原型 MUST 由 `scripts/preview.mjs` 的 `init` 命令从容器建出，之后只用 `screen` / `slot` 往具名插槽里填（判据在 §7.1、命令表在 §8.1）；容器内置的设计系统、图标库、批注框架与批注数据块 MUST 原样保留。**MUST NOT 手工复制容器再逐行替换**——那会绕开工具对结构、锚点与区间的全部保障。
+- 预览位置、例外与过门顺序见 `dw-worktree` 的 `worktree开发纪律.md` §临时文件。满足该节的写盘条件后，MUST 先创建尚不存在的目标父目录，再用 `scripts/preview.mjs` 的 `init` 从容器建出原型。之后只用 `screen` 与 `slot` 填具名插槽（§7.1、§8.1）。容器的设计系统、图标库、批注框架与批注数据块 MUST 原样保留。**MUST NOT 手工复制容器再逐行替换**，否则会绕过工具对结构、锚点与区间的保障。
 - 屏幕内只放真实用户会看到的内容、文案和控件；面向产品经理 / 评审者的解释、标注、设计理由、开放问题 MUST 放在顶部工具栏的设计说明面板（§7.5），不得绘制在用户界面里。**指向某个具体元素的说明改写成该元素上的 `data-anno` 悬浮气泡**（判据在 §7.2），不要因为说明栏说不清是哪个控件就把文字画进屏幕。
 
 ## 3. 面向用户，而不是面向文档
@@ -230,7 +230,7 @@ node <skills 根>/dw-prd/scripts/preview.mjs <原型文件>
 - **建原型 MUST 用 `init`**，MUST NOT 手工 `cp` 再逐个替换——`init` 同时落好标题与副标题，少三次易错的整行替换。
 - **加屏 MUST 用 `screen`**：`.device-wrap` / `.device-name` 的位置、`.app-bar`、五个状态层的类名、以及**屏注解区的状态切换按钮**全部由它保证。这些正是手写时最容易错、错了又不报错的地方——按钮的属性名尤其如此（见 §7.6）。
 - **改稿 MUST 用 `slot`**，MUST NOT 直接编辑原型文件（判据见 §7.1）。
-- 界面内容较长时先写成片段文件再 `--from` 送进去，比在命令行里拼长字符串可靠。
+- 内容较长时，把新片段写进任务临时目录，再用 `--from` 读入，避免在命令行拼长串。
 
 下表是插槽的完整清单，`slot --set` 的取值与它们一一对应（`title` 同时写 `<title>` 与页头大标题，一次填两处）。**片段里只写外壳内部的内容**——外壳（`<div class="devices">` / `<style id="proto-custom">` 之类）由容器提供，片段再写一层就会嵌套；工具检测到重复外壳会剥掉并出声，但 MUST NOT 依赖这条兜底：
 
@@ -357,19 +357,21 @@ node <skills 根>/dw-prd/scripts/preview.mjs <原型文件>
 
 ### 8.5 走一遍：一份原型从建到收批注
 
-**这是示例不是判据**，每步规则以上面各节原文为准。需求："给学生端加『错题重练』入口与练习页。"棕地项目、已在 §1 自查到项目用的是自家 token（**因此不开基线**）。
+**这是示例，不是判据。** 给学生端加「错题重练」入口与练习页。项目已有样式，**不开基线**。只读已有的 `theme.css`，把新生成的 `controls.css` 和 `screens.html` 写到任务临时目录。
 
 ```
-P=<系统临时目录>/错题重练-prototype.html          # 预览副本落项目外（§2），不进 docs/
+D=.tmp/错题重练  # 本例未建任务 worktree，在主工作树执行（§2）。
+mkdir -p "$D"
+P="$D/原型.html"
 S=<skills 根>/dw-prd/scripts/preview.mjs
 
 node $S init   "$P" --title "错题重练" --subtitle "沿用 design/tokens.css；覆盖 我的-错题本-重练三屏"
 node $S screen "$P" --name "我的"      --states is-default
 node $S screen "$P" --name "错题本"    --states is-default,empty,loading
 node $S screen "$P" --name "重练中"    --states is-default,success
-node $S slot   "$P" --set theme  --from theme.css       # 项目真实 token（§8.4）
-node $S slot   "$P" --set custom --from controls.css    # 控件外观自己写：没开基线（§8.3）
-node $S slot   "$P" --set screens --from screens.html   # 三屏内容 + data-anno 说明
+node $S slot   "$P" --set theme   --from theme.css
+node $S slot   "$P" --set custom  --from "$D/controls.css"
+node $S slot   "$P" --set screens --from "$D/screens.html"
 node $S slot   "$P" --set notes  --text "样式依据：design/tokens.css｜覆盖：错题本→重练｜开放问题：每次重练多少题未定"
 node $S check  "$P"                                     # 必须无 P0（§6）
 node $S serve  "$P" &                                   # 你后台起，用户零操作批注（§7.4）

@@ -3,11 +3,11 @@ date: '2026-08-25'
 lifecycle: 'active'
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-26'
+last_confirmed: '2026-11-26'
 authority_refs:
   - 'dw-system/skills/dw-prd/references/00-prd生成流程.md#组稿'
   - 'dw-system/skills/dw-prd/references/prd复核纪律.md#门禁'
-  - 'dw-system/skills/dw-prd/references/UI原型纪律.md#2-交付-html-高保真交互页（过稿期原型以项目外预览副本交付那一条）'
+  - 'dw-system/skills/dw-prd/references/UI原型纪律.md#2-交付-html-高保真交互页（过稿时交付离线预览副本，不提前写入 docs/）'
   - 'dw-system/skills/dw-prd/SKILL.md#关键纪律每次都遵守'
 ---
 
@@ -28,7 +28,7 @@ authority_refs:
 - **FR-001**：组稿跑完 `prd质量清单.md` 后 MUST 先把 PRD 全文与（涉及 UI 时）原型交给用户读并请他提修改意见；**用户定稿之前 MUST NOT 派复核子代理**。
 - **FR-002**：用户的每条意见 MUST 逐条落进稿子，或明确回"不改 + 一句话理由"，MUST NOT 默默忽略；意见改动触碰模板骨架时 MUST 重跑质量清单受影响项，再回本门，直到用户定稿。
 - **FR-003**：过稿门的"怎样算定稿了"与落盘确认门的三条确认判据**共用同一套**（逐点回复或整体认可 / 只回一部分 / 没有回复），MUST NOT 另立一套；这两道门是全流程**仅有的两个**允许因等用户而挂起的点。
-- **FR-004**：过稿门要用户真的打开原型，因此原型 MUST 以**预览副本**形式落在系统临时目录或用户明确指定的项目外位置，**MUST NOT 因为"用户要看"就提前写进 `docs/`**；正式文件仍在落盘那一步按既有命名重新写出。
+- **FR-004**：涉及 UI 时，过稿 MUST 交付可打开的原型**预览副本**。位置见 [`UI原型纪律.md` §2](../../dw-system/skills/dw-prd/references/UI原型纪律.md#2-交付-html-高保真交互页)。
 - **FR-005**：落盘确认门 MUST 逐条列出**用户定稿之后稿子被改了什么**（复核门的当场改稿与回流改写）——用户定的是复核前那一版。
 - **FR-006**：复核门既无「需用户拍板」条目、也无**实质性改稿**（改动了目标 / 非目标 / 现状结论 / 详细业务行为 / 验收项中任何一处即为实质性；只在现状节补出处标注这类纯取证补录不算）时，落盘确认门 MUST 退化为一句话告知并直接落盘，MUST NOT 要用户对同一份稿子点第二次头。
 - **FR-007**：过稿门与落盘确认门 MUST NOT 互相顶替——前者的参照物是**用户自己的意图**，后者是**复核门交上来的待拍板冲突与关键取舍**。

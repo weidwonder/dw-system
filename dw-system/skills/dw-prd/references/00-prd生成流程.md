@@ -204,9 +204,9 @@
 ## 组稿
 
 1. 按所选模板把四批产出拼装成完整 PRD。**流程图（mermaid）与 changelog 只有 `change-prd.md` 有对应节**，补进那两节即可；`lite-issue-prd` 与 `product-prd` 的骨架里没有这两节，**MUST NOT 为了补而硬塞**（骨架之外加节等于自造模板）。
-2. 涉及 UI 时，按批 C 的 UI Prototype Brief、`UI原型纪律.md` 与 `assets/templates/ui-prototype.html` 生成独立 HTML 原型（**全流程只在这一步生成，批 C 不生成**）。生成方式 MUST 走 `scripts/preview.mjs` 的 `init` → `screen` → `slot` 三条命令（命令表在 `UI原型纪律.md` §8.1），**MUST NOT 手工复制容器再逐行替换**，更 **MUST NOT 为动手而通读容器**——容器不含任何示例内容，通读只会把它的实现细节带进你的产出（判据在 `UI原型纪律.md` §7.1、§8）；对某个具体元素的说明 MUST 写成该元素上的 `data-anno` 气泡而不是画进屏幕（§7.2），需要用户拍板的那些 MUST 标成 `data-anno-kind="question"`（§7.3）。交给用户之前 MUST 跑 `preview.mjs check <原型文件>` 且无 P0（§6）。PRD 中只链接原型文件并说明覆盖路径、样式依据和关键状态。原型此时仍**只在对话里**，与 PRD 一起等第 6 步的落盘确认门，门过了才随第 7 步一并写入 `docs/spec/`。
+2. 涉及 UI 时，按批 C 的 UI Prototype Brief、`UI原型纪律.md` 与 `assets/templates/ui-prototype.html` 生成独立 HTML 原型（**全流程只在这一步生成，批 C 不生成**）。生成 MUST 走 `scripts/preview.mjs` 的 `init`、`screen` 与 `slot`，按顺序运行（`UI原型纪律.md` §8.1）。**MUST NOT 手工复制容器再逐行替换，也 MUST NOT 为动手而通读容器**。容器不含示例，通读会把实现细节带进产出（`UI原型纪律.md` §7.1、§8）。元素说明 MUST 写成 `data-anno` 气泡，不画进屏幕（§7.2），待拍板说明 MUST 标成 `data-anno-kind="question"`（§7.3）。交付前 MUST 跑 `preview.mjs check <原型文件>` 并确认无 P0（§6）。PRD 只链接原型文件，说明覆盖路径、样式依据和关键状态。此时只生成预览副本（`UI原型纪律.md` §2）。通过第 6 步后，正式原型才随 PRD 在第 7 步写入 `docs/spec/`。
 3. 跑 `prd质量清单.md` 自检，并在此勾验 `question-bank.md` §追问触发 里标记 `[组稿]` 的条目（4 批不勾验它们；**`[组稿·复核后]` 子类除外——它们描述的是第 5 步复核门的产出，此刻还判不了，勾验时机见 `question-bank.md` §追问触发**）；不过则就缺项再批量追问或补写。
-4. **用户过稿门：请用户读稿提意见，用户定稿了才往下走**。把 PRD 全文与（涉及 UI 时）原型摆给用户，用业务语言明确请他提修改意见，并按 `业务语言纪律.md` §过稿讲解 把重点内容讲给他听。本门收的是**用户的意图**，**MUST NOT 在此夹带复核结论**（复核门还没跑），也 MUST NOT 把它当成落盘确认门的提前版——两者参照物不同，见第 6 步。**原型此刻仍未落盘**：MUST 以**预览副本**形式交给用户打开（系统临时目录，或用户明确指定的项目外位置），**MUST NOT 写进 `docs/`**；正式文件在第 7 步落盘。
+4. **用户过稿门：请用户读稿提意见，用户定稿了才往下走**。交给用户 PRD 全文，按 `业务语言纪律.md` §过稿讲解 用业务语言讲清重点并请他提意见。本门收用户意图，**MUST NOT 夹带复核结论**，也 MUST NOT 当作落盘确认门，两门参照物不同（第 6 步）。涉及 UI 时，MUST 交付原型预览副本，**MUST NOT 写进 `docs/`**，位置见 `UI原型纪律.md` §2。正式文件在第 7 步落盘。
 
    - 用户提的每条意见 MUST 逐条落进稿子，或明确回"不改 + 一句话理由"，**MUST NOT 默默忽略**——沉默的忽略无法与遗漏区分。
    - **涉及 UI 时 MUST 同时告诉用户可以直接在原型上批注**：顶部工具栏「＋ 加注释」点选元素写意见、「全局反馈」写整体意见。**预览服务由你后台起、也由你停，MUST NOT 交给用户操作**：后台跑 `node <skills 根>/dw-prd/scripts/preview.mjs <预览副本>`，把它打印的 `http://127.0.0.1:<端口>/` 交给用户打开（批注自动写回文件，用户零操作），**MUST NOT 要求用户自己起服务、也 MUST NOT 要求用户按 Ctrl+C 收尾**；服务起不来时才退回让用户手动「保存到文件」，MUST 说清不点就写不回文件、AI 读不到（`UI原型纪律.md` §7.4）。收回意见时 MUST 跑 `node <skills 根>/dw-prd/scripts/preview.mjs annotations <预览副本>` 取批注（各类一次给全，见 `UI原型纪律.md` §7.3；**MUST NOT 为此通读整份 HTML**），把批注与对话里的口头意见**合并成一份清单**逐条处理——批注与口头意见同等对待，**MUST NOT 只处理对话里说过的那些**；每条批注处理完 MUST 用 `preview.mjs reply` 追加 AI 回复（§7.3）。
@@ -227,7 +227,7 @@
    - 用户逐点回复，或明确说"就按你说的走 / 没问题 / 可以落盘"这类整体认可 → **算确认**，落盘。
    - 用户只回了其中一部分 → **只就未确认的那几项再回述一次**，已确认的不重复问；MUST NOT 因为部分未确认就整份重来。
    - **用户没有回复** → MUST NOT 落盘正式路径，也 MUST NOT 反复追问。把当前稿留在对话里，一句话告知"等你确认后我再写文件"，然后停在这里等——本门与第 4 步用户过稿门是**仅有的两个**允许因等用户而挂起的点（它们是门，不是对齐开销）。
-7. 落盘（命名：变更 PRD → `docs/spec/YYYY-MM-DD-<name>-PRD.md`；**轻量 Issue PRD → 与变更 PRD 同一命名 `docs/spec/YYYY-MM-DD-<name>-PRD.md`**，只是模板不同，MUST NOT 另造一套命名；UI 原型 → `docs/spec/YYYY-MM-DD-<name>-prototype.html`；整品 → `docs/REQUIREMENTS.md`，唯一真相源放 `docs/` 根）。落盘的是**过完第 6 步那一版**，MUST NOT 落第 4 步用户看过的旧版，也 MUST NOT 把第 4 步的预览副本当正式文件挪进 `docs/`（预览副本落在项目外，路径与命名都不作数，MUST 按本步命名重新写出）。**原型 MUST 以预览副本为准整份落盘**：用户写的批注与界面上的 `data-anno-user` 锚点是需求的一部分，随原型一起进 `docs/spec/`，下游 `dw-workflow` 按它们落用户可见行为；MUST NOT 重新生成一份干净原型顶替，也 MUST NOT 在落盘前清空批注块。已在稿子里落实的待拍板项 MAY 由你就地去掉 `data-anno-kind="question"`（气泡回落为普通说明），但 MUST NOT 删掉说明本身、更 MUST NOT 删用户批注条目。
+7. 落盘（命名：变更 PRD → `docs/spec/YYYY-MM-DD-<name>-PRD.md`；**轻量 Issue PRD → 与变更 PRD 同一命名 `docs/spec/YYYY-MM-DD-<name>-PRD.md`**，只是模板不同，MUST NOT 另造一套命名；UI 原型 → `docs/spec/YYYY-MM-DD-<name>-prototype.html`；整品 → `docs/REQUIREMENTS.md`，唯一真相源放 `docs/` 根）。落盘的是**过完第 6 步那一版**，MUST NOT 落第 4 步用户看过的旧版，也 MUST NOT 把第 4 步的预览副本当正式文件挪进 `docs/`（副本的路径与文件名一概不作数，MUST 按本步命名重新写出）。**原型 MUST 以预览副本为准整份落盘**：用户写的批注与界面上的 `data-anno-user` 锚点是需求的一部分，随原型一起进 `docs/spec/`，下游 `dw-workflow` 按它们落用户可见行为；MUST NOT 重新生成一份干净原型顶替，也 MUST NOT 在落盘前清空批注块。已在稿子里落实的待拍板项 MAY 由你就地去掉 `data-anno-kind="question"`（气泡回落为普通说明），但 MUST NOT 删掉说明本身、更 MUST NOT 删用户批注条目。
 
    **目标文件已存在时**（同一天二次运行、同名需求、整品 PRD 已在）：**MUST 先读取该文件**，再向用户确认三选一——覆盖 / 改名（同名加序号，如 `YYYY-MM-DD-<name>-PRD-2.md`）/ 在原文件上增量更新；**MUST NOT 直接覆盖**，也 MUST NOT 不读就往里追加。PRD 与 UI 原型两个文件各自适用本条。
 8. **项目有 `docs/index.md` 时**：MUST 同步更新（doc 治理要求）——**PRD 与 UI 原型都要进索引**，原型与 PRD 同条目并列标注。索引只放现行口径，PRD frontmatter 带 `lifecycle: active`；归档进 `docs/index-archive.md`（见下方 §PRD 生命周期）。项目**没有** `docs/index.md` 时，MUST NOT 为了本次落盘临时造一个索引，只做 frontmatter 一个动作（呼应 `<skills 根>/dw-doc-governance/references/文档治理.md`）——新 PRD 首次落盘就是 `lifecycle: active`，此刻没有任何可归档对象；**归档头注属实现验收后的结算动作**，见 §PRD 生命周期。
@@ -240,9 +240,9 @@
 | 步 | 这次实际做了什么 |
 |---|---|
 | 1 | 四批产出拼成 PRD；`change-prd` 有那两节 → 补流程图与 changelog |
-| 2 | 按批 C 的 Brief 建原型（`init` → `screen` → `slot`），跑 `check` 无 P0。原型此刻**只在对话里** |
+| 2 | 按批 C 的 Brief 建好原型预览副本，运行 `check` 并确认无 P0。正式文件尚未落盘。 |
 | 3 | 跑质量清单：勾 `[组稿]` 那几条；`[组稿·复核后]` 跳过——复核门还没跑，此刻判不了。发现"非目标只有一条且很虚" → 就这一点回批 A 追问一次，补实后继续 |
-| 4 | **用户过稿门**：PRD 全文 + 原型预览副本（临时目录，不进 `docs/`）交给用户，后台起 `serve`。用户回三条意见：两条改文案、一条要求"导出按钮挪到列表顶部"。逐条落稿（第三条同时改原型 `screens` 插槽，**锚点一并抄进新片段**），回本门再确认 → 用户说"可以了"，**这才算定稿** |
+| 4 | **用户过稿门**。把 PRD 全文和项目 `.tmp/` 下的原型预览副本交给用户，不写进 `docs/`。后台启动 `serve`。用户提了两条文案意见，还要求把导出按钮挪到列表顶部。逐条落稿，改 `screens` 插槽时**把锚点带进新片段**，再请用户确认。用户说「可以了」，**这才算定稿**。 |
 | 5 | **复核门**：先停掉 `serve`（用户已定稿，再开着批注会落进正在被复核的稿子），最后跑一次 `annotations` 收干净，再派 2 个并行子代理。自洽轴报：验收项 3 与非目标 2 互相打架 → **AI 当场改稿**。冲突轴报：系统里已有"批量导出"能力（带 cite）→ 这条**需用户拍板**，并入下一步 |
 | 6 | **落盘确认门**：摆出关键取舍、非目标、验收口径、原型覆盖范围与样式依据 + 冲突轴那条待拍板项 + 原型里的 `question` 项，并**逐条列出"你定稿之后稿子改了什么"**（自洽轴那次改稿）。用户拍板"复用现有批量导出" → 落稿 |
 | 7 | 落盘：PRD 与原型写进 `docs/spec/`，**原型以预览副本为准整份写入**，用户批注与锚点一起进库 |
