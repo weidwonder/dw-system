@@ -11,7 +11,7 @@ description: "管理开发任务的工作区隔离、分支纪律与临时文件
 
 - **必须建 worktree**。任何文件落盘前 MUST 过隔离门并**全程使用独立 worktree**，门前例外见 `worktree开发纪律.md` §工作区隔离门。
 - **目录取自标记块 `worktree-dir`**：未声明默认仓库根 `./.worktrees/`。每次创建前重新读，MUST NOT 沿用上次会话记住的路径。
-- **过不了就中止**：主工作树有用户的未提交改动、不是 Git 仓库或建不出 worktree 时，MUST 中止并用业务语言说明。MUST NOT 替用户 stash、reset、checkout 或删除未知文件，也不得降级为直接改当前目录。检查细则见 `worktree开发纪律.md` §工作区隔离门。
+- **过不了就中止**。按 `worktree开发纪律.md` §工作区隔离门 排除有证据的本任务门前临时文件后，主工作树仍有任何未提交改动，或目标不是 Git 仓库、建不出 worktree 时，MUST 中止并用业务语言说明。不得按作者身份判断，MUST NOT 替用户 stash、reset、checkout 或删除未知文件，也不得替任何其他人清理或降级为直接改当前目录。
 - **进门之后**先结清初始化挂账（标记块、冲突处置、缺 registry 跑 `ctx init`），再开始本次任务。
 
 ## 读取条件（到点才读、只读那一节；MUST NOT 预读，MUST NOT 凭记忆代替）
@@ -30,4 +30,4 @@ description: "管理开发任务的工作区隔离、分支纪律与临时文件
 
 主工作树干净，项目采用本地合并，任务是给导出文件多加一列。本例主分支叫 `main`，用 `git worktree add ./.worktrees/csv-source -b feat/csv-source main` 创建工作区，在其中完成文档、代码、测试与提交。评审通过且变更日志、文档结算齐备后，在主工作树用 `git merge --no-ff feat/csv-source` 合并，按 `worktree开发纪律.md` §收尾步骤 处理。若合并时冲突，按 `worktree开发纪律.md` §失败与阻塞 保留现场，说明哪项能力尚未交付。
 
-合并并验证成功后，停止本任务的预览服务。把已发给拍板人的 `.tmp/preview.html` 迁到主工作树的 `.tmp/csv-source/preview.html`，删除本任务生成但没发过的 `.tmp/debug.log`。核对没有其他文件会被误删后即可移除 worktree 和分支。预览的新路径在工作区之外，拍板人可在完成报告里看到路径，再决定是否保留。
+合并并验证成功后，停止本任务的预览服务。把已发给拍板人的 `.tmp/preview.html` 迁到主工作树的 `.tmp/csv-source/preview.html`，删除本任务生成但没发过的 `.tmp/debug.log`。按收尾步骤核对所有待保全文件后，用不带 `--force` 的 `git worktree remove` 移除 worktree，成功后再删分支。预览的新路径在工作区之外，拍板人可在完成报告里看到路径，再决定是否保留。

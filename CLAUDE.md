@@ -70,7 +70,7 @@ engineering-context/        本仓库自己的代码事实层
 
 ## 改动规则
 
-- **本仓库用自己的流程**：任何落盘前先建 worktree；改动范围不含可执行代码文件时 PRD 即 spec，含可执行代码的部分照常写 spec；编码完成过代码评审门。字段见文末标记块。
+- **本仓库用自己的流程**。任何落盘前先建 worktree，门前例外见 `dw-worktree` 的 `worktree开发纪律.md` §工作区隔离门。改动范围不含可执行代码文件时 PRD 即 spec，含可执行代码的部分照常写 spec。编码完成过代码评审门。字段见文末标记块。
 - **改 skill 文档前 MUST 加载 `skill-principle` 与 `dw-prose`**，并读 `dw-system/skills/AGENTS.md`。
 - **新增或改动机器闸前读 `test/AGENTS.md`**。每条新闸 MUST 做反向自检：植入一个它该拦的样本确认判红，撤掉确认转绿。
 - **伴生 skill（`agentic-principle`、`skill-principle`）与 `codegraph` 是外部资产**，MUST NOT 把它们的内容搬进本仓库；本仓库只负责安装、接线与点名加载。
