@@ -8,6 +8,7 @@
 
 | 文档 | 生命周期 | 口径去了哪 |
 |---|---|---|
+| [临时文件位置与合并收尾清理](./spec/2026-11-26-临时文件位置与合并收尾清理-PRD.md) | merged | 现行口径见 `dw-worktree` 的临时文件清理判据与 `docs/REQUIREMENTS.md` |
 | [原型注解分层与文档日期前缀](./spec/2026-08-26-原型注解分层与文档日期前缀-PRD.md) | merged | 已归并进 `docs/REQUIREMENTS.md`；现行口径以需求真相源与实现为准 |
 | [ai-prd 批注框架缺陷报告](./report/2026-08-27-ai-prd-批注框架缺陷报告.md) | merged | 两处缺陷已修，口径进 [同名 lean spec](./spec/2026-08-27-原型批注框架绝对定位与图钉可见性-lean-change-spec.md) 与域卡 `cards/dw-system/原型工具.md`；层叠上下文遮挡那半在 `docs/TODO.md` |
 | [自有 AI 辅助开发体系实施计划](./plan/2026-07-06-ai-dev-system.md) | merged | 体系已建成，现行架构见 `CLAUDE.md` 与 `REQUIREMENTS.md` §这是什么 |

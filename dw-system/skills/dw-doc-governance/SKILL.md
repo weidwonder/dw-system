@@ -12,7 +12,7 @@ description: "项目文档放哪、活多久、怎么退场：输出目录与命
 - **目录固定**：spec → `docs/spec/`，plan → `docs/plan/`，report → `docs/report/`，决策记录 → `docs/decisions/`；需求与架构真相源、`docs/TODO.md` 在 `docs/` 根。MUST NOT 建工具专属目录，MUST NOT 把交付物散在项目根。
 - **真相源只写已实现的现状**：还没做的去 `docs/TODO.md`，来历与被否决的方案去决策记录。需求真相源在**准出时**归并，MUST NOT 在实现验收之前写入。
 - **新建文档 MUST 带 `lifecycle: active` 与 `authority_refs`**；`docs/index.md` 只索引现行口径、每条一行，非现行的进 `docs/index-archive.md`。
-- **归档按权威面触发，不按日期**；归档是降权，MUST NOT 删文件、MUST NOT 移动文件。
+- **归档按权威面触发，不按日期**；归档是降权，MUST NOT 删文件、MUST NOT 移动文件。任务临时草稿的保全见 `dw-worktree` 的 `worktree开发纪律.md` §临时文件清理判据。
 
 ## 读取条件（到点才读、只读那一节；MUST NOT 预读，MUST NOT 凭记忆代替）
 

@@ -18,7 +18,7 @@
 | 9 | 【命中判定才做】补端到端用例 / 固化测试样本：跨 ≥3 组件、异步多阶段、有中间产物，或手里有真实输入与凭证 | 用例断言每个环节的中间产物；样本进测试目录 | `测试资产纪律.md` |
 | 10 | **代码评审门**：每个参照物分组收敛到 **1 个子代理**跑精简版，报告仍逐轴分节 | P0/P1 修完，或按规则登记积压 | skill `dw-review-gate` |
 | 11 | 文档结算落盘；【bug 类才做】追加 bug 修复历史 | 文档轴的结论当场落盘 | skill `dw-doc-governance` |
-| 12 | **完成与自动合并门** | 按 `merge-gate` 合并 + 合并后验证 + 清理 worktree | skill `dw-worktree` |
+| 12 | **完成与自动合并门** | 按 `merge-gate` 合并 + 合并后验证 + 按清理判据收尾 | `dw-worktree` 的 `worktree开发纪律.md` §收尾步骤 |
 
 输入里有 UI 原型时，第 4 步 MUST 连元素批注一起读：界面内容用 `node <skills 根>/dw-prd/scripts/preview.mjs extract <原型文件>` 取，批注用 `node <skills 根>/dw-prd/scripts/preview.mjs annotations <原型文件>` 取（一次给出用户逐元素批注、文件末尾 `ANNOTATIONS:BEGIN … ANNOTATIONS:END` 的全局反馈、AI 侧 `data-anno` 说明三类），两条都跑完才算读过原型，MUST NOT 通读整份 HTML。`data-anno-kind="question"` 的每一条 MUST 在写这一页 spec 前向用户拍板，MUST NOT 自行替产品定。`<skills 根>` 的取法与两条命令跑不起来时的降级见 `00-流程总纲.md` §完整流程步骤索引 末段。
 
