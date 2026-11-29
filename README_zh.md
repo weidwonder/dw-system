@@ -37,7 +37,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 | 确认 | 列出这次改动会改变的每一条既有行为，以及 spec 的范围与验收标准 | 你拍板兼容取舍、确认 spec |
 | 实现 | 编码、当场删掉被取代的旧逻辑、写 CHANGELOG 条目、跑 spec 里的验证命令 | — |
 | 评审 | 子代理逐轴评审本次改动，P0 / P1 问题修完 | — |
-| 合并 | 按你初始化时的选择：本地合并并清理 worktree，或开 PR。门禁或合并失败时保留 worktree，不绕过 PR、CI 与保护分支 | 走 PR 时由你放行 |
+| 合并 | 按你初始化时的选择：本地合并并按[收尾判据](dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤)处置 worktree，或开 PR。门禁、合并或清理条件未满足时保留 worktree，不绕过 PR、CI 与保护分支 | 走 PR 时由你放行 |
 
 更大或风险更高的改动改走完整流程：PRD 澄清 → Overview（改动跨多个仓库或模块时）→ 技术 spec → coding plan → 编码 → 评审 → 测试 spec → 测试代码 → 端到端测试，门禁一道不少。
 

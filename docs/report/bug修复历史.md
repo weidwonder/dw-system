@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-09-21'
+last_confirmed: '2026-11-29'
 authority_refs:
   - '本仓库已处理过的 bug：现象、根因、处理方案、防回归落点'
 ---
@@ -10,6 +10,14 @@ authority_refs:
 # Bug 修复历史
 
 > 每修一个 bug 追加一条，按日期倒序。修 bug 前 MUST 先用关键词检索本文（`dw-bug-diagnosis` 的 Phase 0），MUST NOT 整份读进上下文。
+
+### [2026-11-29] 跨任务清扫误删待落盘 PRD 及其引用材料
+
+- 根因：清扫把没有同名 worktree、未合并分支或当天修改记录当成任务已结束，用只按类别确认的清单跨项目删除，未核对草稿是否待拍板、材料是否仍被引用，也没有可恢复副本。
+- 处理方案：`worktree开发纪律.md` §临时文件清理判据 限定自动清理范围，单列待确认材料，要求先验证恢复路径。移除 worktree 前也核对连带删除范围。
+- 修复版本：3.5.0 之后的未发布改动。
+- 回归测试：`test/worktree-cleanup.test.mjs`，核对清理范围、草稿与引用、恢复要求及入口接线。
+- 测试样本：`test/fixtures/worktree-cleanup/incident.md`（脱敏事故摘记）。
 
 ### [2026-09-21] 安装器每次都报 codegraph 有新版本，升完下次照旧再报
 

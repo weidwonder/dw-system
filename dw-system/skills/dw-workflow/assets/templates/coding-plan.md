@@ -81,4 +81,4 @@ authority_refs:            # 本 plan 的 Interfaces 节冻结了哪些权威面
 - [ ] worktree 状态干净，全部改动已提交
 - [ ] （`merge-gate="pr"` 时）发版件已备好（版本号已升位、CHANGELOG 版本节已改名并新开空的 `## 未发布`）；PR 已创建或更新，仓库要求的评审、持续集成、owner 或发布门禁全部通过；合并落地后已打 `v<版本>` tag 并推送
 - [ ] 无需再次询问用户，自动把任务分支合并到目标主分支并运行合并后验证
-- [ ] 合并成功后移除 worktree；失败则保留 worktree 和任务分支
+- [ ] 合并后按 `dw-worktree` 的 `worktree开发纪律.md` §收尾步骤 核对移除条件；合并失败或移除条件不满足时保留 worktree 和任务分支

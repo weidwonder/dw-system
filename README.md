@@ -37,7 +37,7 @@ What happens next, for that CSV example:
 | Confirm | Lists every existing behavior the change alters, plus the spec's scope and acceptance criteria | You decide compatibility and approve the spec |
 | Build | Implements, deletes superseded logic, writes the CHANGELOG entry, runs the spec's checks | — |
 | Review | Sub-agents review the change axis by axis; P0/P1 findings get fixed | — |
-| Merge | Merges locally and removes the worktree — or opens a PR, depending on your setup answer. If a gate or the merge fails, the worktree is kept, and PR, CI and branch-protection rules are never bypassed | With PRs, you approve |
+| Merge | Merges locally and applies the [closeout rules](dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤), or opens a PR, depending on your setup answer. The worktree is kept if a gate, merge, or cleanup condition is not met, and PR, CI and branch-protection rules are never bypassed | With PRs, you approve |
 
 A larger or riskier change takes the full pipeline instead: PRD clarification → Overview (when the change spans several repos or modules) → engineering spec → coding plan → coding → review → test spec → test code → end-to-end tests, with the same gates.
 
