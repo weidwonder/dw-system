@@ -398,7 +398,7 @@ function run() {
   } catch (e) {
     console.error(
       `ctx 运行失败：${e && e.message ? e.message : e}\n`
-      + '这不是"卡片层不可用"，MUST NOT 据此退回裸 grep。'
+      + '这不是"卡片层不可用"，engineering-context/ 里的事实仍然有效。'
       + '先检查 engineering-context/ 下文件的权限与编码，再用 `--dir <绝对路径>` 重试；'
       + '仍失败就带上这行报错反馈给 skill 维护者。',
     );

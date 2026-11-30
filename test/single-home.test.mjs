@@ -70,6 +70,8 @@ test('自检：登记过的放行；文件集超出登记范围、条目缺理�
 })
 
 test('自检：抽取确实抽得到东西——skills 树里的规范句不是零条', () => {
-  const sample = fs.readFileSync(path.join(skillsRoot, 'dw-workflow', 'SKILL.md'), 'utf8')
-  assert.ok(normativeSentences(sample).length > 5, '一条规范句都抽不到时，上面的零重复是假绿')
+  // 样本取整棵 skills 树：单份入口只放目录与指针，规范句多少随剪裁变化，不适合当样本。
+  const files = fs.readdirSync(skillsRoot, { recursive: true }).filter((f) => String(f).endsWith('.md'))
+  const count = files.reduce((n, f) => n + normativeSentences(fs.readFileSync(path.join(skillsRoot, String(f)), 'utf8')).length, 0)
+  assert.ok(count > 5, '一条规范句都抽不到时，上面的零重复是假绿')
 })

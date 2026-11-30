@@ -40,22 +40,6 @@
     "reason": "dependency.md 是照抄进目标项目的模板，命名规则 MUST 就地写——照模板建文件的人手边不一定有 skill"
   },
   {
-    "sentence": "**无 card 依据的 cite 视为幻觉，MUST NOT 编造**",
-    "files": [
-      "dw-prd/SKILL.md",
-      "dw-prd/references/00-prd生成流程.md"
-    ],
-    "reason": "入口的关键一句：dw-prd 入口自带完整纪律，展开在 00-prd生成流程.md"
-  },
-  {
-    "sentence": "> **本次读了源码才搞清楚的模块，MUST 在本次任务内落成 `engineering-context/cards/` 卡片**（域卡最小四节：职责 / 权威实现与对外接口 / 陷阱项 / 确认，判据见 `dw-code-facts` 的 `代码事实纪律.md` §4），并在末列写明补的是哪张卡片的哪个域",
-    "files": [
-      "dw-workflow/assets/templates/eng-spec.md",
-      "dw-workflow/assets/templates/overview.md"
-    ],
-    "reason": "两份模板各自被单独复制进目标项目，〈既有系统清单〉的填写说明 MUST 就地写"
-  },
-  {
     "sentence": "> 本表出现**\"同一逻辑的多处副本\"**时，MUST 在对应卡片的**陷阱项**里写清哪一处是权威、哪一处不该再用（`dw-code-facts` 的 `代码事实纪律.md` §4.1）——否则下一个零上下文 agent 还会改错那一份",
     "files": [
       "dw-workflow/assets/templates/eng-spec.md",
@@ -70,13 +54,5 @@
       "dw-prd/assets/templates/requirements-module.md"
     ],
     "reason": "两份 PRD 模板里同一句占位提示，各自被单独复制"
-  },
-  {
-    "sentence": "**`direct` 下 AI MUST NOT 替拍板人定版本号或打 tag",
-    "files": [
-      "dw-code-facts/references/代码事实纪律.md",
-      "dw-workflow/assets/config-snippets/base.md"
-    ],
-    "reason": "注入块是没加载 dw skill 的会话唯一看得到的地方；这条禁令不在块里，会话在合并前就可能替人打 tag。家在 代码事实纪律.md §10.1"
   }
 ]

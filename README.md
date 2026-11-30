@@ -32,7 +32,7 @@ What happens next, for that CSV example:
 | Stage | What the AI does | Where you come in |
 |---|---|---|
 | Isolate | Creates a dedicated git worktree; your main working tree is never touched | — |
-| Facts | On the first run, scaffolds `engineering-context/`. Looks up where export columns are defined with `ctx`; when no card covers it, reads the source and writes the card | — |
+| Facts | On the first run, scaffolds `engineering-context/`. Looks up where export columns are defined with `ctx`; when no card covers it, reads the source and records any trap it finds in a card | — |
 | Triage | Four questions route this change to a one-page Lean Change Spec | — |
 | Confirm | Lists every existing behavior the change alters, plus the spec's scope and acceptance criteria | You decide compatibility and approve the spec |
 | Build | Implements, deletes superseded logic, writes the CHANGELOG entry, runs the spec's checks | — |
@@ -67,9 +67,9 @@ The whole system follows two rules, and teaches them to your project:
 
 Every project that installs dw-system maintains `engineering-context/`: a capability registry, one map card per repo, and one domain card per business domain. There is no switch and no tier, regardless of project size or headcount.
 
-The first invocation scaffolds it inside the task worktree (`ctx init`). A scaffold holding nothing but template placeholders is the normal starting state. From then on the rule is: *need a fact about a module? Check the card first. No card? Read the source, then write the card on the spot* — committed on the same task branch, never deferred. The AI runs `ctx discover "<intent>"` to locate the authoritative implementation instead of grepping stale code.
+The first invocation scaffolds it inside the task worktree (`ctx init`). A scaffold holding nothing but template placeholders is the normal starting state. From then on the rule is: *when the registry has entries, check the cards first; otherwise read the source. When you find a trap, a cross-module contract, or a fact someone will look up again, write it into a card* — committed on the same task branch. Where cards exist, the AI runs `ctx discover "<intent>"` to locate the authoritative implementation instead of grepping stale code.
 
-The cost is honest: the first few tasks on an existing codebase are slower, because reading source and writing cards is real work. It gets faster from there, and remembering stops being your job.
+The cost is honest: the first few tasks on an existing codebase take a little longer while cards get written — only for what is worth looking up again. It gets faster as cards accumulate, and remembering stops being your job.
 
 > **Why it is mandatory**: any "which tier does this project need" rule lags behind the project's real risk. A 100,000-line legacy system maintained by one person has no cards yet — exactly the project a tier rule would wave through with "just grep the old code", which is the failure mode this system exists to kill. Whether AI coding lands in production is decided less by the process (anyone can copy a process) than by **whether you can hand the AI a trustworthy layer of code facts**.
 
