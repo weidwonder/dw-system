@@ -7,7 +7,7 @@
 // 第二个要守的是子代理数：正常路径零子代理，兜底各至多一个。
 //
 // 只查机械可判的那一半：判据在不在场、五类闭集有没有漂、`ctx init` 有没有真建目录、stub 与模板
-// 有没有漂。规则合不合理归评审门；本闸全绿 MUST NOT 被读成契约描述正确。
+// 有没有漂。规则合不合理归评审门；本闸全绿只说明契约各处在场。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'

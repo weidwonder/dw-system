@@ -393,7 +393,7 @@ const REGISTRY_STUB = `# Capability Registry — 产品能力到权威代码实�
 > 代码事实层（"信哪个"）的核心资产，**每个装了本体系的项目都维护它**。人工确认。
 > 事实以源码为准，PRD 仅作 scope + 业务语境。每条带 freshness 与理由链。
 > 只剩【】占位行是**正常起步态**：内容按任务渐进补齐（见 references/代码事实纪律.md §4），
-> MUST NOT 因为表是空的就告警、或退回裸 grep 找权威实现。
+> 表为空时不必告警，直接读源码或用代码图谱取事实。
 > 下面两张表**填哪张都算，解析器会合并**（表头首列命中 Capability/能力的表全部解析）：
 > 三列是 MUST，十列表里的其余列是 MAY——缺列跳过不报错，没有 freshness 列的条目输出标注「未声明新鲜度」。
 > **第三列 MUST NOT 省**——它是最小 schema 里唯一的防误用装置，省掉就挡不住"改错了那个"。
@@ -514,8 +514,8 @@ const CTX_README_STUB = `# engineering-context
 用 \`ctx\` 查询：discover / get-card / find-scenes / list-services；每条事实带 cite，
 本项目用了别人什么记在 dependencies/<上游名>.md（升级上游时与上游 CHANGELOG 取交集）；
 没写 freshness 的会标「未声明新鲜度」，不当作新鲜用。
-**内容渐进补齐**：要用某个模块的事实就先查卡片，查不到就读源码、读完当场补卡
+**内容渐进补齐**：登记表有数据时先查卡片，否则直接读源码；发现陷阱或跨模块约定时补卡
 （判据与最小形态见 dw-code-facts 的 references/代码事实纪律.md §4）。
-只剩【】模板占位行是正常起步态，MUST NOT 据此退回裸 grep。
+只剩【】模板占位行是正常起步态，不必告警。
 结构与字段设计见 dw-code-facts 的 references/engineering-context设计.md。
 `;

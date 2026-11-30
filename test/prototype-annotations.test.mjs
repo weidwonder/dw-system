@@ -250,15 +250,17 @@ test('dw-prd 侧接线：纪律 §7/§8 立判据，流程两步与质量清单�
   assert.match(discipline, /##\s*7\.\s*界面批注框架/, 'UI原型纪律 必须有批注框架一节')
   assert.match(discipline, /##\s*8\.\s*怎么往容器里填内容/, 'UI原型纪律 必须有插槽契约一节')
 
-  const sec7 = cut(discipline, '## 7.', '## 8.')
-  assert.match(sec7, /MUST NOT\s*\*{0,2}逐字重写/, '§7 必须禁止逐字重写固定实现')
-  assert.match(sec7, /data-anno=/, '§7 必须给出元素说明的写法')
-  assert.match(sec7, /ANNOTATIONS:BEGIN/, '§7 必须给出只读批注块的读法')
-  assert.match(sec7, /MUST NOT 为此通读整份 HTML/, '§7 必须禁止为取批注通读整份 HTML')
+  // §7 是指针，批注框架的判据住在 原型批注框架.md
+  assert.match(cut(discipline, '## 7.', '## 8.'), /原型批注框架\.md/, '§7 必须指向 原型批注框架.md')
+  const sec7 = read(prdRoot, 'references', '原型批注框架.md')
+  assert.match(sec7, /MUST NOT\s*\*{0,2}逐字重写/, '批注框架必须禁止逐字重写固定实现')
+  assert.match(sec7, /data-anno=/, '批注框架必须给出元素说明的写法')
+  assert.match(sec7, /ANNOTATIONS:BEGIN/, '批注框架必须给出只读批注块的读法')
+  assert.match(sec7, /MUST NOT 为此通读整份 HTML/, '批注框架必须禁止为取批注通读整份 HTML')
 
   const sec8 = cut(discipline, '## 8.')
   assert.match(sec8, /MUST NOT 通读容器/, '§8 必须明确产出原型不用读容器')
-  assert.match(sec8, /MUST NOT 被读成["“]?要求项目采用某个 UI 框架/, '§8 必须声明容器不构成对项目的技术要求')
+  assert.match(sec8, /不构成对项目技术栈或组件库的要求/, '§8 必须声明容器不构成对项目的技术要求')
 
   const flow = read(prdRoot, 'references', '00-prd生成流程.md')
   assert.match(flow, /MUST 走 `scripts\/preview\.mjs` 的 `init`/, '组稿生成原型那步必须要求走工具，而不是手工复制容器')

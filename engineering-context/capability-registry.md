@@ -4,7 +4,7 @@
 > 代码事实层（"信哪个"）的核心资产，**每个装了本体系的项目都维护它**。人工确认。
 > 事实以源码为准，PRD 仅作 scope + 业务语境。每条带 freshness 与理由链。
 > 只剩【】占位行是**正常起步态**：内容按任务渐进补齐（见 references/代码事实纪律.md §4），
-> MUST NOT 因为表是空的就告警、或退回裸 grep 找权威实现。
+> 表为空时不必告警，直接读源码或用代码图谱取事实。
 > 下面两张表**填哪张都算，解析器会合并**（表头首列命中 Capability/能力的表全部解析）：
 > 三列是 MUST，十列表里的其余列是 MAY——缺列跳过不报错，没有 freshness 列的条目输出标注「未声明新鲜度」。
 
@@ -26,5 +26,5 @@
 | 原型容器与批注框架 | 原型的唯一容器：分区标记 + 六个固定实现区的框架源码，`init` 时装配回单文件 | dw-system | `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/`（装配表在 `preview.mjs` 的 `FRAMEWORK`）；展开见 `cards/dw-system/原型工具.md` | 往容器 ui-prototype.html 的固定区里写正文（不可用：装配后同一段内容出现两次）；其余见 cards/dw-system/原型工具.md | — | 本人 | `test/prototype-framework.test.mjs` | 2026-09-17 | 容器里放示例会锚定产出 |
 | 原型产出与改稿工具 | init / screen / slot / extract / annotations / reply / check / serve 八条子命令 | dw-system | `dw-system/skills/dw-prd/scripts/preview.mjs`；展开见 `cards/dw-system/原型工具.md` | 手工编辑原型文件（不可用：会抹掉批注锚点）；`--drop-anchors`、`--anno-right`（已废弃）；其余见 cards/dw-system/原型工具.md | — | 本人 | `test/prototype-preview.test.mjs` | 2026-10-20 | 手工改稿会让用户批注失联 |
 | 文档命名与生命周期 | 产出文档的目录、命名、lifecycle / authority_refs 与索引门控 | dw-system | `dw-system/skills/dw-doc-governance/references/文档治理.md` §默认命名、`文档生命周期.md`；指针见 `cards/dw-system/skill文档.md` | 字段名 `status`（不可用：已被写作进度占用）；旧目录 `dw-workflow/references/core/`（已移除） | — | 本人 | `test/doc-index.test.mjs` | 2026-09-17 | 索引与真相源要可机检 |
-| 原型纪律（结构/自检/批注/写回） | 原型的产出、结构、自检、批注框架、写回路径与风格归属的权威判据 | dw-system | `dw-system/skills/dw-prd/references/UI原型纪律.md`；指针见 `cards/dw-system/skill文档.md` | 无 | — | 本人 | `test/prototype-annotations.test.mjs` | 2026-09-17 | 结构知识靠记必漏，收进 check |
+| 原型纪律（结构/自检/批注/写回） | 原型的产出、结构、自检、批注框架、写回路径与风格归属的权威判据 | dw-system | `dw-system/skills/dw-prd/references/UI原型纪律.md`（结构、自检、插槽）、`dw-system/skills/dw-prd/references/原型批注框架.md`（批注与写回）；指针见 `cards/dw-system/skill文档.md` | 无 | — | 本人 | `test/prototype-annotations.test.mjs` | 2026-11-30 | 结构知识靠记必漏，收进 check |
 | 流程门禁契约 | 完整流程与 Lean 共用的贯穿门与条件门：每道门插在哪、判据在哪一份文件 | dw-system | `dw-system/skills/dw-workflow/references/00-流程总纲.md` §五道门；各门判据的家见 `cards/dw-system/skill文档.md` | 计数词 `四道门`、`四轴`（已废弃；迁移历史指南里的旧表述是记账） | — | 本人 | `test/gate-sync.test.mjs` | 2026-09-17 | 门的复述散在多份文件，漏改一处不报错 |
