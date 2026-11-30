@@ -153,7 +153,7 @@ test('路由不探测 engineering-context——它是必备资产，不参与分
 test('注入片段里的代码事实条目给出 ctx 取事实顺序并指向 dw-code-facts', () => {
   const base = read(workflowRoot, 'assets', 'config-snippets', 'base.md')
   assert.match(base, /engineering-context/, 'base.md 必须声明本项目维护代码事实层')
-  assert.match(base, /ctx find-scenes/, 'base.md 必须给出取事实的固定顺序')
+  assert.match(base, /ctx find-scenes/, 'base.md 必须给出取事实的顺序')
   assert.match(base, /dw-code-facts/, 'base.md 的代码事实条目必须指向 dw-code-facts')
   // 标记块本身不许被动过
   assert.ok(base.startsWith('<!-- dw-workflow:start -->'))
@@ -199,7 +199,11 @@ test('代码事实纪律给出了补一张卡片的最小形态，且四项齐�
   for (const field of ['职责', '权威实现与对外接口', '陷阱项', '确认']) {
     assert.match(disc, new RegExp(`\\| ${field} \\|`), `域卡最小形态缺小节：${field}`)
   }
-  assert.match(disc, /MUST NOT 顺延/, '必须写明补卡不许顺延')
+  // 补卡是 SHOULD；"不许顺延"守的是依赖声明，所以只在 §10.2 里找
+  const depFrom = disc.indexOf('### 10.2 ')
+  assert.ok(depFrom > 0, '找不到 §10.2 依赖声明一节')
+  const depEnd = disc.indexOf('\n## ', depFrom)
+  assert.match(disc.slice(depFrom, depEnd < 0 ? undefined : depEnd), /MUST NOT 顺延/, '依赖声明不许顺延')
   assert.match(disc, /事实不丢/, '必须写明卡片事实不丢')
   assert.match(disc, /事实不丢，体积有上限/, '"事实不丢"必须带着体积上限一起出现')
   assert.match(disc, /新开域 MUST 先改地图卡/, '必须写明新开域先改地图卡')
