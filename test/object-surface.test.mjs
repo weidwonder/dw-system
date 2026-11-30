@@ -2,7 +2,7 @@
 //
 // 这套推导的家是 dw-review-gate。本闸查机械可判的那一半：三类面在不在场、映射写没写、
 // 几条硬规矩有没有被删；Lean 一页与注入块只许指过去，不许再展开一份。
-// 规则写得对不对是判断题，归评审门的文档轴与 skill 原则轴；本闸全绿 MUST NOT 被读成描述正确。
+// 规则写得对不对是判断题，归评审门的文档轴与 skill 原则轴；本闸全绿只说明结构没漂。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -41,7 +41,7 @@ test('三类对象面是闭集，且在每个复述它的文件里都齐全', ()
       )
       assert.ok(
         new RegExp(`\\*\\*${code}\\*\\*|${code} ${face.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(body),
-        `${name} 里对象面「${face}」缺代号 ${code}——报告首行要按代号写判定结论`,
+        `${name} 里对象面「${face}」缺代号 ${code}——轴表与例子表按代号对照`,
       )
     }
     assert.ok(
