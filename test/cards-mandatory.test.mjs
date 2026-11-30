@@ -150,22 +150,11 @@ test('路由不探测 engineering-context——它是必备资产，不参与分
   assert.doesNotMatch(routing, /capability-registry\.md 存在/, '探测步骤 MUST NOT 把 registry 是否有数据行当判据')
 })
 
-test('注入片段里的 ctx 条目是无条件的，没有退回条件式', () => {
+test('注入片段里的代码事实条目给出 ctx 取事实顺序并指向 dw-code-facts', () => {
   const base = read(workflowRoot, 'assets', 'config-snippets', 'base.md')
   assert.match(base, /engineering-context/, 'base.md 必须声明本项目维护代码事实层')
   assert.match(base, /ctx find-scenes/, 'base.md 必须给出取事实的固定顺序')
-  assert.match(base, /MUST NOT 退回 grep/, 'base.md 必须保留"不退回 grep"这条底线')
-  assert.match(
-    base,
-    /查不到卡片[\s\S]{0,200}?补[上卡]/,
-    'base.md 必须写明"查不到卡片就读源码并当场补卡"',
-  )
-  // 2.0.0 的条件式措辞：本项目若存在 …… 且其中至少有一行不含【】的真实数据行
-  assert.doesNotMatch(
-    base,
-    /本项目若存在|至少有一行不含/,
-    'base.md 的 ctx 条目 MUST NOT 再是条件式——卡片层是必备的',
-  )
+  assert.match(base, /dw-code-facts/, 'base.md 的代码事实条目必须指向 dw-code-facts')
   // 标记块本身不许被动过
   assert.ok(base.startsWith('<!-- dw-workflow:start -->'))
   assert.ok(base.trimEnd().endsWith('<!-- dw-workflow:end -->'))
@@ -200,20 +189,8 @@ test('分流默认倾向是无条件的，不再由任何东西分档', () => {
     /默认假设走 Lean|默认所有需求先假设|→ 默认走 Lean/,
     'MUST NOT 再保留"某类项目默认走 Lean"的分档说法',
   )
-  // 判据 3 恒为真是旧架构删掉这四条的原因，新架构必须显式挡住这个读法
-  assert.match(
-    section,
-    /MUST NOT 被读成"卡片里查不到就算说不清"/,
-    '必须显式挡住"查不到卡片就判说不清"——否则每个新项目都被无差别升级',
-  )
-})
-
-test('总纲的不裁剪护栏含"补卡不裁剪"这一条', () => {
-  const outline = read(workflowRoot, 'references', '00-流程总纲.md')
-  assert.match(outline, /七条"不裁剪"护栏/, '护栏从六条增至七条')
-  assert.match(outline, /7\. \*\*补卡不裁剪。\*\*/, '第 7 条必须是补卡不裁剪')
-  // 导航行也要同步，否则读者按目录跳不过去
-  assert.doesNotMatch(outline, /六条"不裁剪"护栏/, '导航行/正文里不该还留着"六条"')
+  // 卡片查不到时读源码取得的出处同样算数；少了这句，每个卡片还少的新项目都会被无差别升级
+  assert.match(section, /查不到[^。\n]*读源码/, '默认倾向必须写明卡片查不到时读源码取出处同样算数')
 })
 
 test('代码事实纪律给出了补一张卡片的最小形态，且四项齐全', () => {
