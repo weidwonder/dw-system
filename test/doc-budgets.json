@@ -4,19 +4,7 @@
     "dw-system/skills/dw-workflow/assets/config-snippets/base.md": 5500,
     "dw-system/skills/dw-workflow/assets/config-snippets/hint.md": 600,
     "dw-system/skills/dw-workflow/assets/config-snippets/collab-solo.md": 1400,
-    "dw-system/skills/dw-workflow/assets/config-snippets/collab-team.md": 1400,
-    "dw-system/skills/dw-prd/SKILL.md": {
-      "max": 18998,
-      "note": "dw-prd 本次只改名不改内容；入口无条件加载三份 references、自带完整纪律，冻结在 3.0 拆分时的体积，只许降。瘦身登记在 docs/TODO.md"
-    },
-    "dw-system/skills/dw-prd/references/00-prd生成流程.md": {
-      "max": 45536,
-      "note": "同上：3.0 不动 dw-prd 的内容，冻结在拆分时的体积，只许降"
-    },
-    "dw-system/skills/dw-prd/references/UI原型纪律.md": {
-      "max": 43601,
-      "note": "同上：3.0 不动 dw-prd 的内容，冻结在拆分时的体积，只许降"
-    }
+    "dw-system/skills/dw-workflow/assets/config-snippets/collab-team.md": 1400
   },
   "classes": [
     {
