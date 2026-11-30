@@ -22,12 +22,13 @@
 - 原型预览服务的测试起真进程真端口，不 mock。
 - 查出现位置的闸与查取值的闸要成对：只查取值，数字会被复制到别处；只查出现位置，权威处写错照样全绿。
 - 会调用安装器的测试 MUST 带 `--no-companions`、`--no-codegraph`、`--no-ctx-link`：这三段会动本机的用户级 skills 目录、全局 npm 安装与全局 `ctx` 命令。要测这三段本身，用"假 CLI + 假 npm 放进收窄的 PATH"加临时 HOME，MUST NOT 让任何测试碰真实全局安装。
-- 同一类机械可判的问题被评审门报到第二次，就固化成一条闸：闸每次查全量，子代理只看它这次读到的那部分。"已经有闸"MUST NOT 被读成"这一轴可以不派"。
-- 闸只守机械可判的那一半：全绿 MUST NOT 被读成各处描述都正确。
+- 同一类机械可判的问题被评审门报到第二次，就固化成一条闸：闸每次查全量，子代理只看它这次读到的那部分。有闸的那一轴照常派子代理。
+- 闸只守机械可判的那一半：全绿只说明结构与契约没漂，描述写得对不对仍由评审门判。
+- 闸守结构与契约（交叉引用、体积上限、安装器与 CLI 行为、跨文件一致），不守某句措辞在场：守措辞的断言让精简本身先要改闸。
 
 ## 每条闸守什么
 
-- `cards-mandatory.test.mjs`：卡片层必备这条线——路由不探测 `engineering-context`、注入片段的 ctx 条目无条件、初始化建完整骨架并禁 `--minimal`、默认倾向无条件、补卡最小形态四项、护栏条数与实际条目一致；另查 skills 树内相对链接不断、每个 skill 有入口且被 `dw-workflow` 点名、入口点名的 references 与实际文件双向一致。红了通常是删改了无条件表述，或新增 / 改名 references 没同步入口。
+- `cards-mandatory.test.mjs`：卡片层必备这条线——路由不探测 `engineering-context`、注入片段的代码事实条目给出 ctx 取事实顺序并指向 `dw-code-facts`、初始化建完整骨架并禁 `--minimal`、默认倾向无条件、补卡最小形态四项、护栏条数只在总纲出现且与实际条目一致；另查 skills 树内相对链接不断、每个 skill 有入口且被 `dw-workflow` 点名、入口点名的 references 与实际文件双向一致。红了通常是新增 / 改名 references 没同步入口，或别处写回了护栏条数。
 - `change-awareness.test.mjs`：CHANGELOG 五类闭集、不兼容条目三项必填、条目写在评审门之前、依赖声明五项、升级顺序与子代理上限、`ctx init` 真建 `dependencies/README.md`、stub 与模板同讲一套、本仓库根 `CHANGELOG.md` 结构。红了通常是压缩时丢了某条，或 stub 与 `dependency.md` 漂移。
 - `codegraph.test.mjs`：安装器的 codegraph 段（未装→npm 装、有新版→`upgrade`、已最新跳过、盲升不谎报、升级未生效→退回 npm、npm 也换不掉→告警本机有多份副本、退回过 npm 不再退第二次、太旧退回 npm、已有索引不重建、`init` 没建成补 `index`、`--codegraph-location`、`--no-codegraph`、`--dry-run`、失败只警告）。全程假 CLI。
 - `companion-skill.test.mjs`：伴生 skill 装到用户级两个入口、不进目标项目；已最新跳过、有新版更新、symlink 与 git 工作区不覆盖、远端不可达降级、无版本号的按内容判；`COMPANION_SKILLS` 指向真实仓库与子目录。红了通常是改了 `COMPANION_SKILLS` 或参数名。
@@ -46,7 +47,7 @@
 - `installer-legacy-upgrade.test.mjs`：旧名字安装升级——旧目录与旧戳删除、字段与入库决定逐字保留、新块不含 `mode`、二次运行零改写、`--dry-run` 字节不变、符号链接只删链接、旧名字只出现在 `LEGACY` 表内、ctx 归属判定认新旧两个 skill 路径段。
 - `installer-migration.test.mjs`：`VERSION` 是 x.y.z；`migrations/` 每份指南合法命名、含「需要的动作」、≤45 行；`VERSION` 不低于最高指南；无 stamp 的旧安装打印指南；全新安装写 stamp；同版本重装不提示。当前版本没有同名指南不算违规。
 - `npm-entrypoint.test.mjs`：`package.json` 的 `bin` / `files`、默认 ref 绑定自带 `VERSION`、显式 `--ref` 不回退、真打包到临时目录执行 `--help`。
-- `object-surface.test.mjs`：对象面 → 轴集合——三类面闭集、面→轴映射各处一致且取并集、伴生轴加载伴生 skill、文档说的伴生 skill 与 `COMPANION_SKILLS` 是同两个、D 轴触发与零对象面出口、档位无厂商型号、轴集合不可裁剪、判定结论写报告首行；Lean 一页与注入块只指过去。
+- `object-surface.test.mjs`：对象面 → 轴集合——三类面闭集、面→轴映射各处一致且取并集、伴生轴加载伴生 skill、文档说的伴生 skill 与 `COMPANION_SKILLS` 是同两个、D 轴触发与零对象面出口、档位有下限且无厂商型号、轴集合不可裁剪、纯 K 面跳过 spec 与 plan 且理由在场；Lean 一页与注入块只指过去。
 - `packaging.test.mjs`：ctx 的测试与 fixtures 不在 skill 目录里、确实在仓库根 `test/`。
 - `prd-review-gate.test.mjs`：`dw-prd` 三门顺序、定稿前禁派复核、落盘确认门退化规则、各处接线、组稿步骤号全仓一致（按门名动态取号）、prompt 模板三条硬约束、标签枚举三处同步、三个出口。
 - `prototype-annotations.test.mjs`：纪律与容器的一致性——插槽探针逐字一致、固定区标记成对、容器无示例业务内容、批注数据块可解析、零外链、内联脚本语法可解析、§8.3 class 表与图标 id 双向一致（用基线装配）；跨 skill 接线（下游每个打开原型的执行点都给了取批注命令）；图钉定位与层级。

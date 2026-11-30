@@ -7,7 +7,7 @@
 // 一起评、轴一条不裁。其中任一句被精简掉，那批积压就再也不会被评到，且没有任何报错。
 //
 // 只查机械可判的那一半：判据在不在场、阈值与比较方向有没有漂、禁令有没有被删。
-// 规则定得合不合理归评审门自己；本闸全绿 MUST NOT 被读成描述正确。
+// 规则定得合不合理归评审门自己；本闸全绿只说明结构没漂。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -232,7 +232,7 @@ test('结算路径：按含住积压的那个范围判面，过门并合并成�
     )
     assert.ok(
       /结算积压/.test(body),
-      `${name} 缺报告首行的〈结算积压〉一项`,
+      `${name} 缺报告里的〈结算积压〉一项`,
     )
   }
   assert.ok(
