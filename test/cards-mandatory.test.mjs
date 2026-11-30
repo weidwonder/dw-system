@@ -201,7 +201,7 @@ test('代码事实纪律给出了补一张卡片的最小形态，且四项齐�
   }
   assert.match(disc, /MUST NOT 顺延/, '必须写明补卡不许顺延')
   assert.match(disc, /事实不丢/, '必须写明卡片事实不丢')
-  assert.match(disc, /MUST NOT 被读成"卡片可以无限长"/, '"事实不丢"必须带着体积上限一起出现')
+  assert.match(disc, /事实不丢，体积有上限/, '"事实不丢"必须带着体积上限一起出现')
   assert.match(disc, /新开域 MUST 先改地图卡/, '必须写明新开域先改地图卡')
 })
 
