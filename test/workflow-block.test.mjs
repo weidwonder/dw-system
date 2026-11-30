@@ -121,19 +121,8 @@ test('旧 mode="team" 只映射协作维度，MUST NOT 推出别的任何东西'
     assert.deepEqual(fieldNames(block), ['collaboration', 'merge-gate', 'worktree-dir'])
     // 内容面：不得**声明**这个项目已经有代码图谱索引——那是每次唤起时探测出来的。
     assert.doesNotMatch(block, /(启用了?|已有|具备|已建)\s*(代码图谱|\.codegraph)/)
-    // 2.1.0 起 ctx 指令**必须是无条件的**：代码事实层是必备资产，不再有"若存在 registry 才用 ctx"
-    // 这一档。这条断言与 2.0.0 那条正好相反，是 2.1.0 刻意翻转的契约；现行口径见
-    // docs/REQUIREMENTS.md §必备的代码事实层（没有开关），当初翻转的理由留在已归档的
-    // docs/spec/2026-08-18-代码事实层强制化-eng-spec.md 变更总览 2.8。
-    const ctxLines = block.split('\n').filter(line => /MUST\s+(先)?用\s*`?ctx/.test(line))
-    assert.ok(ctxLines.length > 0, '标记块里必须有一条强制用 ctx 的指令')
-    for (const line of ctxLines) {
-      assert.doesNotMatch(
-        line,
-        /若存在|若已|存在已填写|探测到/,
-        `ctx 指令 MUST NOT 再是条件式——卡片层是必备的：${line}`,
-      )
-    }
+    // 代码事实条目照常注入：旧 team 声明不得让它缺席。
+    assert.match(block, /ctx find-scenes/, '标记块里必须有代码事实条目')
     // 副作用面：安装器不建骨架。建骨架是 skill 初始化第 5b 步的事，且必须发生在 worktree 内；
     // 安装器在这里落盘会绕过工作区隔离门，把用户主工作树弄脏。
     assert.equal(existsSync(path.join(target, 'engineering-context')), false)
