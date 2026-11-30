@@ -40,14 +40,6 @@
     "reason": "dependency.md 是照抄进目标项目的模板，命名规则 MUST 就地写——照模板建文件的人手边不一定有 skill"
   },
   {
-    "sentence": "**无 card 依据的 cite 视为幻觉，MUST NOT 编造**",
-    "files": [
-      "dw-prd/SKILL.md",
-      "dw-prd/references/00-prd生成流程.md"
-    ],
-    "reason": "入口的关键一句：dw-prd 入口自带完整纪律，展开在 00-prd生成流程.md"
-  },
-  {
     "sentence": "> **本次读了源码才搞清楚的模块，MUST 在本次任务内落成 `engineering-context/cards/` 卡片**（域卡最小四节：职责 / 权威实现与对外接口 / 陷阱项 / 确认，判据见 `dw-code-facts` 的 `代码事实纪律.md` §4），并在末列写明补的是哪张卡片的哪个域",
     "files": [
       "dw-workflow/assets/templates/eng-spec.md",
