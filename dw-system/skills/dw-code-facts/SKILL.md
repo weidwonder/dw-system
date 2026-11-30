@@ -10,7 +10,7 @@ description: "代码事实层 engineering-context 与 ctx CLI：查某个能力�
 ## 恒定规则
 
 - `engineering-context/` 必备、没有开关。起步时只有模板占位是正常状态，不告警，也不阻断流程。
-- **取事实的顺序**：`engineering-context/capability-registry.md` 有真实数据行时，查权威实现先用 `ctx`：未限定单仓时先 `ctx find-scenes <关键词>`，再 `ctx discover "<意图>"`，再 `ctx get-card <repo> [域]`。登记表为空或只有模板占位时，直接读源码或用代码图谱。
+- **取事实的顺序**：`engineering-context/capability-registry.md` 有真实数据行时，查权威实现 SHOULD 先用 `ctx`：未限定单仓时先 `ctx find-scenes <关键词>`，再 `ctx discover "<意图>"`，再 `ctx get-card <repo> [域]`。登记表为空或只有模板占位时，直接读源码或用代码图谱。
 - 每条据此得到的事实 MUST 附 cite（来自卡片的给 `路径#符号` 与确认时间，现读源码的给 `文件:行`）；无出处的接口与字段视为幻觉。
 - 卡片按业务域分：每仓一张地图卡 `cards/<repo>.md`，每个业务域一张域卡 `cards/<repo>/<域>.md`，只写现状、只记判断。外部上游的事实落 `dependencies/<上游名>/<域>.md`（依赖仓事实卡），不放进 `cards/`；`ctx` 同等检索它，输出带 `[依赖]` 前缀。
 - **补卡（SHOULD）**：读源码时发现陷阱、跨模块约定，或下次还会有人来查的事实，当场补进卡片并随本次分支提交。不要求每读一个模块都补。
