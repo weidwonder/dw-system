@@ -5,7 +5,7 @@ description: "项目文档放哪、活多久、怎么退场：输出目录与命
 
 # dw-doc-governance：文档放哪、活多久、怎么退场
 
-本 skill 管**目标项目 `docs/` 下每类文档的家、生命周期与索引**，以及**权威面清单**——评审门文档轴与刷卡判据共用的那一份，只在 `references/文档生命周期.md` §3 第 1 步。一段文字该写什么、该删什么归 `dw-prose`；`engineering-context/` 的卡片与仓库根 `CHANGELOG.md` 归 `dw-code-facts`；流程里什么时候产出哪份文档归 `dw-workflow`。按 RFC 2119 解释规范词。
+本 skill 管目标项目 `docs/` 下每类文档的家、生命周期与索引，以及评审门文档轴与刷卡判据共用的权威面清单（在 `references/文档生命周期.md` §3 第 1 步）。一段文字该写什么、该删什么归 `dw-prose`；`engineering-context/` 的卡片与仓库根 `CHANGELOG.md` 归 `dw-code-facts`；流程里什么时候产出哪份文档归 `dw-workflow`。按 RFC 2119 解释规范词。
 
 ## 四条恒定规则
 
@@ -14,7 +14,7 @@ description: "项目文档放哪、活多久、怎么退场：输出目录与命
 - **新建文档 MUST 带 `lifecycle: active` 与 `authority_refs`**；`docs/index.md` 只索引现行口径、每条一行，非现行的进 `docs/index-archive.md`。
 - **归档按权威面触发，不按日期**；归档是降权，MUST NOT 删文件、MUST NOT 移动文件。任务临时草稿的保全见 `dw-worktree` 的 `worktree开发纪律.md` §临时文件清理判据。
 
-## 读取条件（到点才读、只读那一节；MUST NOT 预读，MUST NOT 凭记忆代替）
+## 读取条件
 
 | 什么时候 | 读什么 |
 |---|---|
@@ -31,4 +31,4 @@ description: "项目文档放哪、活多久、怎么退场：输出目录与命
 
 ## 案例
 
-**一次改动如何结算文档**：订单退款规则从"7 天内可退"改成"签收后 7 天内可退"。文档轴按 `文档生命周期.md` §3 第 1 步的权威面清单判定本次碰了"用户可感知的行为规则"这一面 → 全仓检索声明了该面的 `lifecycle: active` 文档，命中去年的退款 spec → 它描述的口径已失准，按 `文档归档与账本收敛.md` 插归档头注，同一次提交内从 `docs/index.md` 移到 `docs/index-archive.md`；准出时把新口径写进 `docs/requirements/退款.md`，只写现在的规则，不写"原来是 7 天"。
+**一次改动如何结算文档**：订单退款规则从"7 天内可退"改成"签收后 7 天内可退"。文档轴按 `文档生命周期.md` §3 第 1 步的权威面清单判定本次碰了"对外契约与字段枚举"这一面，检索声明了该面或正文描述退款规则的 `lifecycle: active` 文档，命中去年的退款 spec，它描述的口径已失准，按 `文档归档与账本收敛.md` 插归档头注，同一次提交内从 `docs/index.md` 移到 `docs/index-archive.md`；准出时把新口径写进 `docs/requirements/退款.md`，只写现在的规则，不写"原来是 7 天"。
