@@ -76,8 +76,8 @@ const CHECKED_WORDS = [
   {
     word: '七条"不裁剪"护栏',
     variants: ['七条"不裁剪"护栏', '七条“不裁剪”护栏', '七条「不裁剪」护栏'],
-    // 护栏条目本身逐条列在总纲的 §七条"不裁剪"护栏 一节。
-    authority: 'dw-workflow/references/00-流程总纲.md',
+    // 护栏小节标题已不带条数（§"不裁剪"护栏），条数词降为过时值，与 `四轴` 同性质：全仓禁用。
+    authority: null,
     rewrite: '按 `00-流程总纲.md` §"不裁剪"护栏 指名引用（MUST NOT 保留条数）',
   },
 ]

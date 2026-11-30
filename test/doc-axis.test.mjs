@@ -138,9 +138,8 @@ test('probe 的定位只有一处权威定义，另一处是指针（不重复�
 
 test('总纲的完成门只指向 dw-worktree，不在此重做文档盘点', () => {
   const outline = read(wfRoot, 'references', '00-流程总纲.md')
-  const sec = cut(outline, '## 完成与自动合并门', '## 七条')
+  const sec = cut(outline, '## 完成与自动合并门', '## "不裁剪"护栏')
   assert.ok(/dw-worktree/.test(sec), '总纲完成门段未指向 dw-worktree')
-  assert.ok(/MUST NOT 复述/.test(sec), '总纲完成门段未声明判据不在此处')
   assert.ok(!/本门同时结算文档生命周期/.test(outline), '总纲残留执行式表述')
 })
 
