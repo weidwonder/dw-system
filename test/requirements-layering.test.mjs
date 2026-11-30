@@ -89,7 +89,7 @@ test('归并落点是一张按口径类型分派的表，且带"清单没变化�
   // 三处都要有这条反读警告，缺任一处那条路径就会照旧收工
   const WARN = /「功能清单没变化」MUST NOT 被读成「无需归并」/
   assert.match(g6, /功能清单没变化时仍要归并/, '文档生命周期 §6 缺"功能清单没变化时仍要归并"')
-  assert.match(prdFlow, WARN, 'dw-prd §PRD 生命周期 缺反读警告')
+  assert.match(prdFlow, /功能清单没变、行为规则变了[^。]*同样要归并/, 'dw-prd §PRD 生命周期 缺"功能清单没变也要归并"')
 
   // 两处投影 MUST 指名引用权威处，MUST NOT 各写一份判据
   assert.match(prdFlow, /文档生命周期\.md` §6/, 'dw-prd 没指名引用 文档生命周期 §6')
