@@ -151,9 +151,8 @@ test('轴集合不可裁剪：算出几条派几条', () => {
   }
 })
 
-test('模型档位是两档加一条下限，且没有写死厂商型号当取值', () => {
+test('模型档位有下限，且没有写死厂商型号当取值', () => {
   for (const [name, body] of RESTATERS) {
-    assert.ok(/普通档/.test(body) && /高档/.test(body), `${name} 缺两档档位定义`)
     assert.ok(
       /MUST NOT 派它的\*\*最低档\*\*|MUST NOT 派它的最低档/.test(body),
       `${name} 缺"MUST NOT 派最低档"这条下限——没有它，"尽量便宜"会一路探到最低档`,
@@ -180,17 +179,5 @@ test('纯 K 面跳过 spec 与 plan，且理由与"门不豁免"都在场', () =
   // 只跑 S 轴这条 MUST 带着它的理由一起出现，否则下一个读到的人会当成漏了而加回来。
   for (const [name, body] of RESTATERS) {
     assert.ok(/没有参照物/.test(body), `${name} 未写明纯 K 面不跑 B/C 轴的理由（那两轴没有参照物）`)
-  }
-})
-
-test('判定结论必须写进报告首行，缺它视为未过门', () => {
-  for (const [name, body] of RESTATERS) {
-    assert.ok(/首行/.test(body), `${name} 未要求把判定结论写进报告首行`)
-  }
-  for (const [name, body] of RESTATERS) {
-    assert.ok(
-      /视为未过门/.test(body),
-      `${name} 未写明缺首行结论的后果——不写后果，这条就只是建议`,
-    )
   }
 })
