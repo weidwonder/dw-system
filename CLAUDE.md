@@ -29,7 +29,7 @@
 落到日常：
 
 - 写一条规则前先找它的家。家以外只写名字加指针，指针写成「反引号包住的文件名 + § + 小节名」（例：`确认门.md` §spec 过稿门）——`test/cross-reference.test.mjs` 核对目标真实存在。
-- 删除、合并或搬走一个含 MUST / SHOULD 的小节，MUST 在 `docs/report/*规范去向清单.md` 里交代去向，`test/rule-destinations.test.mjs` 逐节核对。
+- 删除或改名一整份含 MUST / SHOULD 的规范文件（skills 树下的 markdown 与本文件），MUST 在 `docs/report/*规范去向清单.md` 里交代去向，`test/rule-destinations.test.mjs` 核对。文件内部的小节删改不登记，命题保没保住由评审门的 skill 原则轴判。
 - 压缩文字按 `dw-prose` 的完整命题规则：每条命题留住，来历搬进 `docs/decisions/`。字数变少本身不算改进。
 
 ## 常用命令
@@ -100,7 +100,7 @@ engineering-context/        本仓库自己的代码事实层
 > - **路由**：唤起 `dw-workflow` / `dw-prd` 时按本块字段路由，不再问一次。有没有代码图谱索引由 skill 每次运行探测，不写进本块。
 > - **两条总纲**（展开在 `dw-workflow` 入口）：一个事实只有一个家，别处只放链接；规范文本有体积上限，超限先搬走、再压缩、最后才抬上限。
 > - **任何文件落盘前 MUST 先建独立 worktree**，多仓每仓一个。目录取 `worktree-dir`，换址时更新它。MUST NOT 改主工作树或 stash / reset 用户改动。临时文件放 `.tmp/`，只自动清本任务，见 `dw-worktree` 的 `worktree开发纪律.md` §临时文件清理判据。
-> - **分流**：不改变任何可观察行为的微改（错别字、措辞、注释、格式）免兼容取舍确认门与 spec 过稿门，其余改动按 Triage 走 Lean 或完整流程（`dw-workflow` 的 `00-流程总纲.md` §微改）。
+> - **分流**：不改变任何可观察行为的微改（错别字、措辞、注释、格式、规则命题不变的文档内部重组）免兼容取舍确认门与 spec 过稿门，其余改动按 Triage 走 Lean 或完整流程（`dw-workflow` 的 `00-流程总纲.md` §微改）。
 > - **代码事实**（`dw-code-facts`）：`engineering-context/` 登记表有数据时先用 `ctx`（`ctx find-scenes <关键词>`、`ctx discover "<意图>"`、`ctx get-card <repo> [域]`），否则读源码；每条关键事实附 cite（`路径#符号` + 确认时间）。发现陷阱或跨模块约定时 SHOULD 补卡并随本次分支提交。`ctx` 命令找不到时用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`。
 > - **bug、回归、异常行为**：改代码前 MUST 先造出能变红的复现回路（`dw-bug-diagnosis`）。
 > - **AI MUST NOT 默认向后兼容**：改变既有可观察行为时，spec 定稿前逐条列出送拍板；被取代的旧函数、文件、配置、开关当场删除，保留项带理由与到期日登记进替换清单（`dw-workflow` 的 `确认门.md`、`dw-review-gate` 的 `替换清单.md`）。

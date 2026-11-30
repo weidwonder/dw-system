@@ -55,7 +55,7 @@
 - `prototype-preview.test.mjs`：`preview.mjs` 全部子命令的行为，真进程真端口不 mock——写回落盘、非原型 payload 拒绝、只服务回环、版本校验与并发写、`slot` 保批注与锚点、丢锚点拒写与 `--agreed` 放行、`check` 各类结构问题、`extract`、已废除参数报错、`import` 无副作用、并发写临时文件名唯一。
 - `requirements-layering.test.mjs`：需求真相源只写现状、两层承载禁二级目录、拆分阈值只在权威处、归并落点表与"清单没变化不等于无需归并"、归并时机只在准出门、TODO 四类闭集与模板逐字一致、AI 不得自删条目、本仓库自己也有真相源与 TODO。
 - `review-backlog.test.mjs`：积压通路——阈值只在 `dw-review-gate` 一处、五个阈值取值与比较方向、单次与累计是两个范围、禁止积压三类且不看行数、积压三件事、只豁免评审门一道、结算后才移动 tag、tag 缺失是降级不是错误、旧措辞零残留；配套测试不单独构成 P 面的两条口径与反向条款；注入片段里没有字段声明形态。
-- `rule-destinations.test.mjs`：分支起点（与 `main` / `origin/main` 的 merge-base）里每个含 MUST / SHOULD 的小节，要么仍在原处，要么在 `docs/report/*规范去向清单.md` 的「原位置 | 去向 | 说明」表里有交代（去向存在；`删除` 必须写理由）。粒度是小节不是句子。取不到分支起点时本闸不生效，只打印一行提示。
+- `rule-destinations.test.mjs`：分支起点（与 `main` / `origin/main` 的 merge-base）里含 MUST / SHOULD 的 skills 树 markdown 与 `CLAUDE.md`，现在已不存在的（删除或改名），在 `docs/report/*规范去向清单.md` 的「原位置 | 去向 | 说明」表里要有一行以文件路径或 `<前缀>/**` 子树为原位置的交代（去向存在；`删除` 必须写理由）。粒度是整份文件，小节行照常解析但不核对，既有清单继续合法。取不到分支起点时本闸不生效，只打印一行提示。
 - `template-contract.test.mjs`：模板 / README ↔ 解析器往返——原样新建的 card 不输出可信新鲜度、说明行不变废弃项、未填 spec 判 `authority_refs` 未填、probe-set 与 registry 模板表头与 `ctx init` stub 同构、test-coverage 模板行要么空骨架要么标示例、README 教的失败串与判级表与实现一致。
 - `worktree-cleanup.test.mjs`：清理判据的任务边界、待拍板材料、恢复副本与移除工作区前的连带检查；分发模板和项目入口均须指向同一判据。
 - `workflow-block.test.mjs`：标记块字段模型——新块幂等、`mode` 只映射协作维度、两条迁移路径正文差异只在协作语义、四种混合状态以 `CLAUDE.md` 为准、字段值非法报错中止零改动、读不出已知字段中止、stamp 落后于新字段格式时显式报告。
