@@ -177,11 +177,13 @@ test('预览服务：非原型 payload 不写盘，回环之外一律拒绝', as
   }
 })
 
-test('容器在 http 下走自动回写，在 file:// 下降级到手动', () => {
+test('容器在 http 下走同步端点自动回写，在 file:// 下降级到手动', () => {
   const template = composedTemplate
-  assert.match(template, /location\.protocol === "http:"/, '容器必须能识别自己是被预览服务提供的')
-  assert.match(template, /fetch\("save"/, 'http 模式下必须把批注 POST 回服务')
-  assert.match(template, /if \(SERVED\) return;/, '自动回写时不该再弹"为什么要点保存"的说明')
+  assert.match(template, /location\.protocol !== "http:" && location\.protocol !== "https:"/, '容器必须能识别自己是被预览服务提供的')
+  assert.match(template, /\/__anno\/status\?page=/, 'http 模式下必须先探测状态端点')
+  assert.match(template, /\/__anno\/sync\?page=/, 'http 模式下必须把批注数据 POST 到同步端点')
+  assert.doesNotMatch(template, /fetch\("save"/, '整页写回的旧方式 MUST 删除')
+  assert.doesNotMatch(template, /function explainOnce\(/, '首次弹窗已由未保存横幅取代')
   // file:// 的两条降级路径都还在
   assert.match(template, /showOpenFilePicker/, 'file:// 下仍要保留手动授权写回')
   assert.match(template, /a\.download = FILE/, '不支持直写的浏览器仍要能下载副本')

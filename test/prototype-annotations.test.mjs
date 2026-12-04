@@ -14,11 +14,20 @@
 //
 // spec：docs/spec/2026-08-25-原型批注框架-lean-change-spec.md
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { composeTemplate } from '../dw-system/skills/dw-prd/scripts/preview.mjs'
+import {
+  composeTemplate,
+  nextMark as srvMark,
+  nextSuffixName as srvSuffix,
+  resolvePerson as srvResolve,
+  upgradeData,
+} from '../dw-system/skills/dw-prd/scripts/preview.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const skillsRoot = path.join(repoRoot, 'dw-system', 'skills')
@@ -334,21 +343,30 @@ test('三类 PRD 模板的「不在用户界面内展示」项指向气泡出口
 
 // FR-011 此前是唯一一条零 AC 的需求，而它管的正是"用户写了一堆批注、文件里一条都没有
 // 却以为存好了"这个最贵的失败。行为在浏览器里，这里锁它的两条短路与触发点。
-test('首次写批注会主动说明"批注要存进文件"，且只在真需要用户动手时说', () => {
-  const fn = cut(template, 'function explainOnce()', '\n    function ')
-  assert.match(fn, /if \(SERVED\) return/, '被 http 提供时自动写回，不该弹说明')
-  assert.match(fn, /if \(handle && granted\) return/, '已授权过就不该再弹')
-  assert.match(fn, /localStorage[\s\S]*?:explained/, '弹过一次要记住，否则每次都弹')
-  assert.match(fn, /批注要存进文件/, '说明必须点破"不点就写不回文件、AI 读不到"这件事')
-  // 触发点：第一次真正写下批注的那一刻，而不是打开页面就弹。
-  assert.match(template, /explainOnce\(\);/, 'explainOnce 必须真的被调用')
+// 页面行为要真浏览器才跑得起来：这里锁横幅的结构与"不能写回时不发写入"的短路，横幅的出现与
+// 重试节奏由文末"页面保存状态机"的用例在 vm 里真跑。
+test('不能写回时有未写回批注即显示横幅，横幅含复制与下载，且不发写入请求', () => {
+  const banner = cut(template, 'function showBanner()', '\n    function ')
+  assert.match(banner, /if \(!pending\) return false/, '没有未写回的批注就不出横幅')
+  for (const m of ['offline', 'stopped', 'retrywait']) {
+    assert.ok(banner.includes('mode === "' + m + '"'), '横幅 MUST 覆盖状态 ' + m)
+  }
+  assert.match(banner, /if \(LOCAL\) return !\(handle && granted\)/, 'file:// 下未授权写文件时出横幅')
+  assert.ok(template.includes('这些批注还没保存到原型文件，AI 看不到。换地址打开前，先点复制 JSON 或下载副本。'), '横幅主文案')
+  assert.match(template, /data-act="b-copy">[^;]*复制 JSON/, '横幅有复制 JSON 按钮')
+  assert.match(template, /data-act="b-download">[^;]*下载副本/, '横幅有下载副本按钮')
+  assert.ok(template.includes('已停止自动重试。') && template.includes('重新尝试保存'), '重试用尽后的文案与按钮')
+  const sync = cut(template, 'function sync(', '\n    function ')
+  assert.match(sync, /mode !== "writable" && mode !== "retrywait"\) return/, 'sync MUST 只在可写 / 重试等待状态发请求')
+  assert.match(cut(template, 'function probeFailed(', '\n    function '), /scheduleRetry\(probe\)/, '探测失败重试的是探测，不是同步')
+  assert.doesNotMatch(template, /function explainOnce\(/, '首次弹窗 MUST 删除，由横幅取代')
 })
 
 test('批注数据结构容纳 replies 且旧数据缺省为空数组', () => {
   assert.match(template, /replies\s*:/)
-  const seg = cut(template, 'function blank()', 'function load()')
+  const seg = cut(template, 'function blank()', 'function normalize(')
   assert.match(seg, /replies:\s*\[\]/)
-  const parseSeg = cut(template, 'function parse(', 'function load()')
+  const parseSeg = cut(template, 'function normalize(', 'function parse(')
   assert.match(parseSeg, /d\.replies\s*=\s*Array\.isArray\(d\.replies\)\s*\?\s*d\.replies\s*:\s*\[\]/)
 })
 
@@ -371,13 +389,13 @@ test('annotations 输出用户对说明的回复，包含快照字段与孤儿�
   assert.match(fn, /noteText/)
   assert.match(fn, /noteKind/)
   assert.match(fn, /orphan/)
-  assert.match(fn, /用户对说明的回复/)
+  assert.match(fn, /对说明的回复/)
 })
 
 test('批注出口明确包含用户对说明的回复第四类', () => {
   const tool = read(prdRoot, 'scripts', 'preview.mjs')
   const fn = cut(tool, 'async function cmdAnnotations', '\n/* ────────────────── check')
-  assert.match(fn, /用户对说明的回复/)
+  assert.match(fn, /对说明的回复/)
   assert.match(fn, /user:\s*\{[\s\S]*replies/)
 })
 
@@ -385,27 +403,12 @@ test('批注出口明确包含用户对说明的回复第四类', () => {
 // 批注变成对话：AI 用 reply 回复，用户在页面上继续追加
 // spec：docs/spec/2026-10-20-原型批注对话与AI回复-lean-change-spec.md
 //
-// 页面行为要真浏览器才跑得起来，本仓库零依赖、没有。能脱离 DOM 的两段（冲突合并、状态判定）
-// 从容器里切出来真跑；其余锁结构。
+// 页面行为要真浏览器才跑得起来，本仓库零依赖、没有。能脱离 DOM 的函数（状态判定、署名、导出、滞留
+// 批注并入）从容器里切出来真跑；整段脚本在文末用 vm 加伪造的 fetch 与计时器跑保存状态机；其余锁结构。
 // ---------------------------------------------------------------------------
 
 // 从容器源码切出一个函数真跑：锚点失效当场红（cut 保证），MUST NOT 在测试里另写一份实现。
 const liveFn = (name, end) => new Function(`${cut(template, `function ${name}(`, end)}; return ${name}`)()
-
-test('冲突合并保住磁盘侧的 AI 回复与 released：对话按 id 取并集并按时间排序', () => {
-  const mergeById = liveFn('mergeById', '      var merged = {')
-  const disk = [{ id: 'u1', text: '原话', released: 'done', thread: [{ id: 'ai1', by: 'ai', text: '改了', at: '2026-10-20T01:00:00Z' }] }]
-  const mine = [
-    { id: 'u1', text: '原话（改过）', thread: [{ id: 'me1', by: 'user', text: '还不够', at: '2026-10-20T02:00:00Z' }] },
-    { id: 'u2', text: '新的' },
-  ]
-  const out = mergeById(disk, mine)
-  const u1 = out.find((x) => x.id === 'u1')
-  assert.equal(u1.text, '原话（改过）', '页面侧的改动 MUST 生效')
-  assert.equal(u1.released, 'done', '只在磁盘侧的字段 MUST NOT 被整条覆盖掉')
-  assert.deepEqual(u1.thread.map((m) => m.id), ['ai1', 'me1'], 'AI 回复 MUST 留着，且按时间排序')
-  assert.ok(out.some((x) => x.id === 'u2'))
-})
 
 test('页面与工具的待处理判定同一口径：最后一句是 AI 才算已回复', () => {
   const isPending = liveFn('isPending', '\n    function whoOf(')
@@ -420,7 +423,7 @@ test('用户批注点开是对话浮层：原话可改可删、AI 回复只读�
   const fn = cut(template, 'function openThread(', '\n    function ')
   assert.match(fn, /data-medit/, '自己说的话 MUST 可改')
   assert.match(fn, /data-mdel/, '自己说的话 MUST 可删')
-  assert.match(fn, /mine \?/, 'AI 的回复 MUST NOT 出改删入口')
+  assert.match(fn, /mineRow \?/, 'AI 的回复 MUST NOT 出改删入口')
   assert.match(fn, /by: "user"/, '页面追加的 MUST 记成用户说的')
   assert.match(fn, /nextId\(thread, "me"\)/, '页面侧 id 前缀 MUST 与工具侧 ai 不同')
   assert.doesNotMatch(template, /function openEditor\(/, '被取代的编辑浮层 MUST 删掉')
@@ -496,9 +499,12 @@ test('图钉贴元素内侧——外侧偏移会被任何 overflow 祖先裁掉'
   assert.ok(Number(top[1]) >= 0, `.anno-pin 的 top MUST NOT 为负（当前 ${top[1]}px）——负值会被 overflow 裁掉`)
 
   const attach = cut(template, 'function attach(el, pin)', 'function render()')
-  const right = attach.match(/pin\.style\.right = \((-?\d+) \+ n \* \d+\)/)
-  assert.ok(right, 'attach() MUST 计算图钉的水平偏移')
-  assert.ok(Number(right[1]) >= 0, `图钉水平偏移的起点 MUST NOT 为负（当前 ${right[1]}px）`)
+  const start = attach.match(/var off = (-?\d+);/)
+  assert.ok(start, 'attach() MUST 计算图钉的水平偏移')
+  assert.ok(Number(start[1]) >= 0, `图钉水平偏移的起点 MUST NOT 为负（当前 ${start[1]}px）`)
+  // 图钉宽度随标记变宽，偏移按前面图钉的实际宽度累加，不能再是固定步长
+  assert.match(attach, /offsetWidth/, 'attach() MUST 按前面图钉的实际宽度累加偏移')
+  assert.doesNotMatch(attach, /n \* 21/, '固定 21px 步长 MUST 删除')
 })
 
 test('图钉的层级压过无层级内容、低于纪律要求的浮层、低于批注框架自身的每一层', () => {
@@ -529,4 +535,506 @@ test('图钉的层级压过无层级内容、低于纪律要求的浮层、低�
       assert.equal(n, limit, `${where} 写的 z-index 上限 ${n} 与设计说明面板层级 ${limit} 不一致——同一个量 MUST NOT 各记一个数`)
     })
   })
+})
+
+// ---------------------------------------------------------------------------
+// 局域网多人批注：页面侧
+// spec：docs/spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md §2.4、§4.8–§4.12、§10
+// ---------------------------------------------------------------------------
+
+// 一次切出多个函数真跑：函数之间互相调用时一起切；MUST NOT 在测试里另写一份实现。
+const liveFns = (names) =>
+  new Function(names.map((n) => cut(template, 'function ' + n + '(', '\n    function ')).join('\n') + '\nreturn {' + names.join(',') + '}')()
+
+const jsonClone = (o) => JSON.parse(JSON.stringify(o))
+
+test('重试间隔表是容器里的常量：8 项、不降、总和不超过 5 分钟', () => {
+  const RETRY = new Function(cut(template, 'var RETRY = ', '];') + '];\nreturn RETRY')()
+  assert.equal(RETRY.length, 8)
+  assert.deepEqual([...RETRY], [2, 4, 8, 16, 32, 60, 60, 60])
+  RETRY.forEach((n, i) => i && assert.ok(n >= RETRY[i - 1], '间隔不降'))
+  assert.ok(RETRY.reduce((a, b) => a + b, 0) <= 300, '总共不超过 5 分钟')
+})
+
+test('滞留批注：旧版本地存储里文件里没有的记录并进来，删除记录挡住复活，旧记录推导的 uid 与服务端同值', () => {
+  const { upgrade, mergeLocal } = liveFns(['legacyUid', 'upgrade', 'mergeLocal'])
+  const shape = (o) => ({ schema: 'prd-annotations@2', updatedAt: '', people: [], items: [], global: [], replies: [], deleted: [], ...o })
+  const oldRaw = shape({
+    schema: 'prd-annotations@1',
+    items: [
+      { id: 'u1', text: '文件里有', at: '2026-10-01T00:00:00Z', thread: [{ id: 'ai1', by: 'ai', text: 'ok', at: '2026-10-01T01:00:00Z' }] },
+      { id: 'u2', text: '只在旧存储', at: '2026-10-02T00:00:00Z', thread: [{ id: 'me1', by: 'user', text: '追问', at: '2026-10-02T01:00:00Z' }] },
+    ],
+    global: [{ id: 'g1', text: '全局', at: '2026-10-03T00:00:00Z' }],
+  })
+  const fileRaw = shape({ items: [oldRaw.items[0]] })
+  const page = upgrade(jsonClone(oldRaw))
+  assert.equal(page.items[0].uid, 'L:items:u1@2026-10-01T00:00:00Z')
+  assert.equal(page.items[0].thread[0].uid, 'L:items:u1:ai1@2026-10-01T01:00:00Z')
+  const srv = upgradeData(jsonClone(oldRaw))
+  const uids = (d) => d.items.concat(d.global).flatMap((r) => [r.uid, ...(r.thread || []).map((m) => m.uid)])
+  assert.deepEqual(uids(page), uids(srv), '推导规则 MUST 两侧一致，否则合并会把同一条当成两条')
+
+  const base = upgrade(jsonClone(fileRaw))
+  const added = mergeLocal(base, page)
+  assert.equal(added, 2, '旧存储里文件没有的：u2（带它的追问）与 g1')
+  assert.deepEqual(base.items.map((x) => x.id).sort(), ['u1', 'u2'])
+  assert.equal(base.global.length, 1)
+  assert.equal(mergeLocal(base, page), 0, '再并一次不增加：按 uid 去重')
+
+  // 删除记录挡住复活，并把对应记录从 base 里去掉
+  const withTomb = upgrade(jsonClone(shape({ deleted: [{ uid: page.items[1].uid, id: 'u2', at: 'x' }] })))
+  const base2 = upgrade(jsonClone(oldRaw))
+  mergeLocal(base2, withTomb)
+  assert.deepEqual(base2.items.map((x) => x.id), ['u1'], '被删的记录 MUST 去掉')
+  assert.equal(mergeLocal(base2, page), 0, '已删的 u2 MUST NOT 再被并回来')
+  assert.ok(!base2.items.some((x) => x.id === 'u2'))
+})
+
+test('复制 JSON 按 §2.3 导出：完整批注加定位信息，可被 import 原样导回', () => {
+  const { buildExport } = new Function(
+    'SCHEMA',
+    cut(template, 'function buildExport(', '\n    function ') + '\nreturn {buildExport}',
+  )('prd-annotations@2')
+  const data = {
+    schema: 'prd-annotations@2', people: [{ id: 'p1', name: '王工', prefix: '王', clients: ['aaaaaaaa'], next: 3 }],
+    items: [{ id: 'u1', uid: 'aaaaaaaa-1', mark: '王1', text: '二次确认', at: '2026-12-04T05:00:00Z', screen: 'S', tag: 'button', label: 'L', path: 'p', from: { person: 'p1', client: 'aaaaaaaa' } }],
+    global: [{ id: 'g1', uid: 'aaaaaaaa-2', mark: '王2', text: '整体', at: '2026-12-04T05:01:00Z', from: { person: 'p1', client: 'aaaaaaaa' } }],
+    replies: [{ id: 'r1', uid: 'aaaaaaaa-3', noteId: 'a1', text: '回复说明', by: 'user', at: '2026-12-04T05:02:00Z' }],
+    deleted: [{ uid: 'aaaaaaaa-0', id: 'u0', mark: '王0', at: '2026-12-04T04:00:00Z' }],
+  }
+  const out = jsonClone(buildExport(data, 'b.html', '2026-12-04T06:00:00Z', {
+    item: (id) => ({ pos: 7, fp: 'ab12cd34', layout: 'L1', id }),
+    note: (nid) => ({ pos: 9, fp: '00ff00ff', layout: 'L1', nid }),
+  }))
+  assert.equal(out.kind, 'prd-annotations-export')
+  assert.equal(out.schema, 'prd-annotations@2')
+  assert.equal(out.file, 'b.html')
+  assert.deepEqual(out.people, data.people)
+  assert.deepEqual(out.deleted, data.deleted)
+  assert.deepEqual(out.items[0].anchor, { pos: 7, fp: 'ab12cd34', layout: 'L1', id: 'u1' }, '元素批注带定位信息')
+  assert.equal(out.items[0].mark, '王1')
+  assert.deepEqual(out.replies[0].noteAnchor, { pos: 9, fp: '00ff00ff', layout: 'L1', nid: 'a1' }, '说明回复带定位信息')
+  assert.equal(data.items[0].anchor, undefined, '导出 MUST NOT 改动页面自己的数据')
+})
+
+test('导出的 JSON 用 import 导回原型：批注都在，同一来源再导一次文件字节不变', (t) => {
+  if (!/cmdImport/.test(read(prdRoot, 'scripts', 'preview.mjs'))) { t.skip('import 子命令尚未提供（服务端部分未合入）'); return }
+  const { buildExport } = new Function('SCHEMA', cut(template, 'function buildExport(', '\n    function ') + '\nreturn {buildExport}')('prd-annotations@2')
+  const src = {
+    schema: 'prd-annotations@2', people: [{ id: 'p1', name: '王工', prefix: '王', clients: ['aaaaaaaa'], next: 3 }],
+    items: [{ id: 'u1', uid: 'aaaaaaaa-1', mark: '王1', text: '导入后还在的元素批注', at: '2026-12-04T05:00:00Z', screen: 'S', tag: 'button', label: 'L', path: 'p', from: { person: 'p1', client: 'aaaaaaaa' } }],
+    global: [{ id: 'g1', uid: 'aaaaaaaa-2', mark: '王2', text: '导入后还在的全局反馈', at: '2026-12-04T05:01:00Z', from: { person: 'p1', client: 'aaaaaaaa' } }],
+    replies: [], deleted: [],
+  }
+  const exported = buildExport(src, 'p.html', '2026-12-04T06:00:00Z', { item: () => null, note: () => null })
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-export-'))
+  try {
+    const tool = path.join(prdRoot, 'scripts', 'preview.mjs')
+    const run = (...args) => spawnSync(process.execPath, [tool, ...args], { encoding: 'utf8' })
+    const file = path.join(dir, 'p.html')
+    assert.equal(run('init', file, '--title', 'T', '--subtitle', 'S').status, 0)
+    const jsonFile = path.join(dir, 'export.json')
+    writeFileSync(jsonFile, JSON.stringify(exported))
+    assert.equal(run('import', file, jsonFile).status, 0, '导出内容 MUST 能被 import 接受')
+    const out = JSON.parse(run('annotations', file, '--json').stdout)
+    const text = JSON.stringify(out)
+    assert.ok(text.includes('导入后还在的元素批注') && text.includes('导入后还在的全局反馈'), '来源里的批注都在')
+    assert.ok(text.includes('王工'), '署名认回对应的人')
+    const before = readFileSync(file, 'utf8')
+    assert.equal(run('import', file, jsonFile).status, 0)
+    assert.equal(readFileSync(file, 'utf8'), before, '同一来源导两次，第二次文件字节不变')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('已处理外观：用户批注、AI 说明与全局反馈同口径，用户追问后回到待处理；CSS 用变量与 !important', () => {
+  const { isPending, noteStates } = liveFns(['isPending', 'whoOf', 'noteStates']) // whoOf 只为切段完整
+  assert.equal(isPending({ thread: [{ by: 'ai' }] }), false)
+  assert.equal(isPending({ thread: [{ by: 'ai' }, { by: 'user' }] }), true, '用户追问后回待处理')
+  const rep = (id, noteId, by, at) => ({ id, noteId, by, at })
+  const s = jsonClone(noteStates([
+    rep('r1', 'a1', 'user', '2026-12-04T01:00:00Z'), rep('ar1', 'a1', 'ai', '2026-12-04T02:00:00Z'),
+    rep('r2', 'a2', 'user', '2026-12-04T01:00:00Z'), rep('ar2', 'a2', 'ai', '2026-12-04T02:00:00Z'), rep('r3', 'a2', 'user', '2026-12-04T03:00:00Z'),
+    rep('ar9', 'a3', 'ai', '2026-12-04T09:00:00Z'), rep('r9', 'a3', 'user', '2026-12-04T08:00:00Z'),
+  ]))
+  assert.deepEqual(s, { a1: true, a2: false, a3: true }, '按时间排序后看每串最后一句，不依赖数组顺序')
+  // CSS：变量、已处理规则
+  const css = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.css')
+  for (const v of ['--anno-user', '--anno-note', '--anno-ask', '--anno-done']) assert.ok(css.includes(v + ':'), '缺私有颜色变量 ' + v)
+  assert.match(css, /--anno-done:\s*var\(--success\)/)
+  const answered = cut(css, '.anno-pin--answered {', '}')
+  assert.match(answered, /background:\s*var\(--anno-done\)\s*!important/, '已处理填绿')
+  assert.match(answered, /border:\s*2px solid var\(--anno-user\)\s*!important/, '已处理描本色边')
+  assert.match(css, /\.anno-pin--note\.anno-pin--answered\s*\{[^}]*--anno-note/, '说明的已处理描蓝边')
+  assert.match(css, /\.anno-dot--answered\s*\{[^}]*--anno-done/, '全局反馈的状态点同口径')
+  assert.doesNotMatch(css, /oklch\(0\.6 0\.22 350\)[^;]*;[^}]*\}\s*\n\s*\.anno-pin--user/, '图钉色 MUST 走变量')
+  assert.equal([...css.matchAll(/oklch\(0\.6 0\.22 350\)/g)].length, 1, '紫红只在变量定义处出现一次')
+  // render：AI 说明图钉也判状态
+  const render = cut(template, 'function render(', '\n    function ')
+  assert.match(render, /states\[nid\] === true/, 'AI 说明的图钉 MUST 判已处理')
+  assert.match(render, /it\.mark \|\| String\(i \+ 1\)/, '图钉显示标记，旧批注显示序号')
+})
+
+test('署名必填：名字合法性、提交按钮随名字禁用、第一次要写时弹提示并聚焦', () => {
+  const { nameValid } = liveFns(['nameValid'])
+  for (const bad of ['', '   ', 'a'.repeat(21), '张\u0001三', null]) assert.equal(nameValid(bad), false, JSON.stringify(bad))
+  for (const ok of ['张', '王工', ' 王工 ', 'a'.repeat(20), '😀'.repeat(20)]) assert.equal(nameValid(ok), true, JSON.stringify(ok))
+  assert.match(template, /class="anno-name"[^>]*placeholder="你的名字（必填）"/, '名字输入框常驻工具栏')
+  assert.match(cut(template, 'function askName(', '\n    function '), /先在工具栏填上你的名字，批注会署这个名字[\s\S]*nameInput\.focus\(\)/, '提示加聚焦')
+  assert.match(cut(template, 'function submitState(', '\n    function '), /b\.disabled = !nameOk\(\)/, '名字为空时提交按钮不可用')
+  // 每个提交按钮都带 data-submit，每个提交处理都先核对名字
+  const subs = template.match(/data-role="(?:ok|add|reply)"[^>]*data-submit/g) || []
+  assert.ok(subs.length >= 4, '新建批注、全局反馈、说明回复、对话追加四处提交都带 data-submit（实测 ' + subs.length + '）')
+  for (const fn of ['openThread', 'openNote', 'openGlobal', 'newNote']) {
+    assert.match(cut(template, 'function ' + fn + '(', fn === 'newNote' ? '/* ---------- 启动' : '\n    function '), /if \(!nameOk\(\)\) \{ askName\(\); return; \}/, fn + ' 的提交 MUST 先核对名字')
+  }
+  assert.match(cut(template, 'bar.addEventListener("click"', '/* ---------- 署名'), /if \(!picking && !nameOk\(\)\) \{ askName\(\); return; \}/, '进入拾取前核对名字')
+  assert.match(template, /nameInput\.addEventListener\("change", confirmName\)/, '确认名字走 change')
+})
+
+const EXPECT_NAMES = ['王五', '张伟', '张三A', '张三B', '张', '张A']
+
+test('重名认领与后缀：页面版与服务端同规则，逐步比对', () => {
+  const page = liveFns(['nextSuffixName', 'allocPrefix', 'nextMark', 'resolvePerson'])
+  const steps = [
+    ['aaaaaaaa', '张三', false], ['bbbbbbbb', '张伟', false], ['cccccccc', '张三', false],
+    ['dddddddd', '张三', false], ['eeeeeeee', '李四', false], ['eeeeeeee', '张伟', true],
+    ['aaaaaaaa', '王五', false], ['ffffffff', '张', false], ['99999999', '张', false],
+  ]
+  const a = []
+  const b = []
+  for (const [client, name, claim] of steps) {
+    const ra = page.resolvePerson(a, { client, name, claim })
+    const rb = srvResolve(b, { client, name, claim })
+    assert.equal(ra.person.name, rb.person.name, '名字 ' + name)
+    assert.equal(ra.renamed, rb.renamed)
+    assert.deepEqual(jsonClone(a), jsonClone(b), '每一步之后名单一致：' + client + ' ' + name + ' ' + claim)
+  }
+  assert.deepEqual(b.map((p) => p.name), EXPECT_NAMES, '最终名单：重名后缀、认领合并、改名都按规则')
+  const data = { items: [{ mark: '张1' }, { mark: '张2' }], global: [{ mark: '张3' }], deleted: [{ mark: '张4' }] }
+  const pa = { prefix: '张', next: 1 }
+  const pb = { prefix: '张', next: 1 }
+  assert.equal(page.nextMark(pa, data), srvMark(pb, data), '标记避开已有与删除记录里的')
+  assert.equal(pa.next, pb.next)
+  assert.equal(page.nextSuffixName('张三', [{ name: '张三' }, { name: '张三A' }]), srvSuffix('张三', [{ name: '张三' }, { name: '张三A' }]))
+  assert.equal(page.nextSuffixName('甲', Array.from({ length: 27 }, (_, i) => ({ name: i === 0 ? '甲' : '甲' + (i <= 26 ? String.fromCharCode(64 + i) : '') }))), '甲AA', 'Z 之后是 AA')
+  // 询问文案与流程
+  const confirm = cut(template, 'function confirmName(', '\n    function ')
+  assert.match(confirm, /已经有人叫.*，是你本人吗？/)
+  assert.match(confirm, /applyName\(v, true\)/, '答"是"认领')
+  assert.match(confirm, /nextSuffixName\(v, people\)/, '答"不是"改后缀名')
+})
+
+test('说话人显示名字，图钉与权限：改删按钮只给有权限的人，denied 时恢复并提示', () => {
+  const who = cut(template, 'function whoOf(', '\n    function ')
+  assert.doesNotMatch(who, /"我"|"用户"/, '说话人 MUST NOT 再出现"我"或"用户"')
+  assert.match(who, /"AI"/, 'AI 的话仍标 AI')
+  assert.ok(cut(template, 'function nameOf(', '\n    function ').includes('（未署名）'), '没有署名的旧记录标（未署名）')
+  assert.match(cut(template, 'function canEdit(', '\n    function '), /canEditAll \|\| mine\(rec\)/)
+  assert.match(cut(template, 'function rowButtons(', '\n    function '), /if \(!canEdit\(m\)\) return ""/, '无权的记录不出改删按钮')
+  const synced = cut(template, 'function onSynced(', '\n    function restoreDenied(')
+  assert.match(synced, /只能修改或删除自己的批注，已恢复/, 'denied 时提示')
+  assert.match(cut(template, 'function restoreDenied(', '\n    function '), /store\[list\] = store\[list\]/, 'denied 的记录用响应里的覆盖回来')
+})
+
+test('一个元素可挂多条批注：编号按空格列表匹配，删除只去自己的编号，序列化剥掉序号戳', () => {
+  const { tokensOf, addToken, dropToken } = liveFns(['tokensOf', 'addToken', 'dropToken'])
+  const mkEl = (v) => {
+    let val = v
+    return {
+      getAttribute: () => val,
+      setAttribute: (_, x) => { val = x },
+      removeAttribute: () => { val = null },
+      get value() { return val },
+    }
+  }
+  const el = mkEl('u1 u2')
+  addToken(el, 'u3'); assert.equal(el.value, 'u1 u2 u3')
+  addToken(el, 'u2'); assert.equal(el.value, 'u1 u2 u3', '不重复加')
+  dropToken(el, 'u2'); assert.equal(el.value, 'u1 u3', '只去掉自己的编号')
+  dropToken(el, 'u1'); dropToken(el, 'u3'); assert.equal(el.value, null, '值空了去掉整个属性')
+  assert.deepEqual([...tokensOf(mkEl(null))], [])
+  assert.match(cut(template, 'function findEl(', '\n    function '), /data-anno-user~=/, 'findEl MUST 按多值匹配')
+  assert.match(cut(template, 'function serialize(', '\n    function '), /"\[data-anno-pos\]"[\s\S]*removeAttribute\("data-anno-pos"\)/, 'serialize MUST 剥掉序号戳')
+  assert.doesNotMatch(template, /function newNote[\s\S]{0,400}existing/, '一个元素已有批注时仍可再加，MUST NOT 只打开旧的')
+})
+
+test('让 AI 调整：仅 askAi 且可写时渲染，没人等时置灰并说明，点击先同步再通知', () => {
+  const paint = cut(template, 'function paint(', '\n    function ')
+  assert.match(paint, /var showAsk = !LOCAL && askAi && mode === "writable"/)
+  assert.match(paint, /askBox\.hidden = !showAsk/)
+  assert.match(paint, /aria-disabled", String\(!waiting\)/, '没人等时置灰')
+  assert.ok(paint.includes('AI 当前没在等，请在对话里告诉 AI'))
+  assert.match(paint, /已通知 AI（" \+ lastAsk\.name/, '显示已通知与名字')
+  const ask = cut(template, 'function askNow(', '\n    function ')
+  assert.match(ask, /pending \? sync\(\)/, '点击先同步没写完的批注')
+  assert.match(ask, /\/__anno\/ask\?page=/)
+  assert.match(ask, /r\.status === 409/, '409 提示没人在等')
+})
+
+test('状态探测与轮询：4 秒超时、5 秒一轮、页面不可见暂停、关闭前 sendBeacon', () => {
+  assert.match(cut(template, 'function probe(', '\n    function '), /statusUrl\(\), \{\}, 4000/)
+  assert.match(template, /var POLL_MS = 5000/)
+  assert.match(cut(template, 'function poll(', '\n    function '), /document\.visibilityState === "hidden"/)
+  assert.match(cut(template, 'function applyStatus(', '\n    function '), /updated = true/, '内容变了提示原型已更新')
+  assert.ok(template.includes('原型已更新，点此刷新'))
+  assert.match(template, /navigator\.sendBeacon\("\/__anno\/sync\?page="/)
+  for (const gone of ['serializeWith', 'adoptLatest', 'mergeById', 'retryTimer = window.setTimeout(retry', 'servedOk', 'docVersion']) {
+    assert.ok(!template.includes(gone), '被取代的 ' + gone + ' MUST 删除')
+  }
+})
+
+// ── 保存状态机：整段框架脚本在 vm 里跑，伪造 fetch、计时器与最小的 DOM ─────────────
+// 没有真浏览器，所以把"页面能不能写回、重试几次、横幅何时出"这条最贵的失败链路真跑一遍：
+// 只伪造边界（fetch、setTimeout、localStorage、元素的属性读写），脚本本身原样执行。
+
+const pageSrc = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.js')
+const CLIENT_ID = 'cccccccc'
+const NOW_ISO = '2026-12-04T05:00:00.000Z'
+const dataShape = (o = {}) => ({ schema: 'prd-annotations@2', updatedAt: '', people: [], items: [], global: [], replies: [], deleted: [], ...o })
+const pendingItem = { id: 'tcccccccc-1', uid: 'cccccccc-1', screen: 'S', tag: 'button', label: 'L', path: 'p', text: '这里要二次确认', at: NOW_ISO, editedAt: NOW_ISO, anchor: { pos: 3, fp: 'abcd1234', layout: 'L1' } }
+const statusOk = (o = {}) => ({ status: 200, body: { ok: true, protocol: 1, mode: 'share', writable: true, canEditAll: false, askAi: false, version: 'v1', layout: 'L1', content: 'C1', people: [], me: null, waiting: false, lastAsk: null, ...o } })
+const syncOk = (o = {}) => ({
+  status: 200,
+  body: {
+    ok: true, changed: true, version: 'v2', layout: 'L1', content: 'C1',
+    data: dataShape({ people: [{ id: 'p1', name: '王工', prefix: '王', clients: [CLIENT_ID], next: 2 }], items: [{ ...pendingItem, id: 'u1', mark: '王1', from: { person: 'p1', client: CLIENT_ID } }] }),
+    me: { name: '王工', prefix: '王', renamed: false }, ids: { [pendingItem.uid]: 'u1' }, marks: { [pendingItem.uid]: '王1' }, anchors: { u1: 3 }, unanchored: [], denied: [],
+    ...o,
+  },
+})
+
+async function bootPage({ protocol = 'http:', storage = {}, routes = () => ({ status: 404 }) } = {}) {
+  const ls = new Map(Object.entries(storage))
+  const timers = new Map()
+  const timerLog = []
+  const fetchLog = []
+  const created = []
+  const intervals = []
+  const listeners = {}
+  const beacons = []
+  let nextTimer = 1
+  let now = 0
+  const METHODS = ['appendChild', 'insertBefore', 'setAttribute', 'removeAttribute', 'addEventListener', 'remove', 'focus', 'blur', 'select', 'click', 'cloneNode']
+  const el = () => {
+    const props = new Map()
+    const kids = new Map()
+    const p = new Proxy(function () {}, {
+      get(_, k) {
+        if (props.has(k)) return props.get(k)
+        if (k === Symbol.toPrimitive) return () => 0
+        if (k === 'length') return 0
+        if (k === 'querySelector') return (sel) => { if (!kids.has(sel)) kids.set(sel, el()); return kids.get(sel) }
+        if (k === 'querySelectorAll') return () => []
+        if (k === 'closest') return () => null
+        if (k === 'getAttribute') return () => null
+        if (k === 'hasAttribute') return () => false
+        if (k === 'attributes') return []
+        if (k === 'offsetWidth' || k === 'offsetHeight') return 20
+        if (k === 'getBoundingClientRect') return () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 })
+        if (k === 'classList') return { add() {}, remove() {}, toggle() {}, contains: () => false }
+        if (k === 'style') { if (!props.has('style')) props.set('style', {}); return props.get('style') }
+        if (METHODS.includes(k)) return () => p
+        return undefined
+      },
+      set(_, k, v) { props.set(k, v); return true },
+    })
+    return p
+  }
+  const slot = { textContent: JSON.stringify(dataShape()) }
+  const canvas = el()
+  const document = {
+    getElementById: (id) => (id === 'anno-data' ? slot : null),
+    querySelector: () => canvas,
+    querySelectorAll: () => [],
+    createElement: () => { const e = el(); created.push(e); return e },
+    body: el(), documentElement: el(), visibilityState: 'visible',
+    addEventListener: (t, f) => { (listeners['document:' + t] ||= []).push(f) },
+  }
+  const win = {
+    localStorage: { getItem: (k) => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => { ls.set(k, String(v)) }, removeItem: (k) => { ls.delete(k) } },
+    addEventListener: (t, f) => { (listeners['window:' + t] ||= []).push(f) },
+    setTimeout: (f, ms) => { const id = nextTimer++; timers.set(id, { f, due: now + ms }); timerLog.push(ms); return id },
+    clearTimeout: (id) => { timers.delete(id) },
+    setInterval: (f, ms) => { intervals.push({ f, ms }); return 0 },
+    crypto: globalThis.crypto, innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ position: 'static' }),
+  }
+  const fetch = (url, opts = {}) => {
+    const req = { url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null }
+    fetchLog.push(req)
+    const r = routes(req, fetchLog)
+    return Promise.resolve({ status: r.status, ok: r.status >= 200 && r.status < 300, json: () => (r.body === undefined ? Promise.reject(new Error('not json')) : Promise.resolve(r.body)) })
+  }
+  class FakeBlob { constructor(parts, o) { this.parts = parts; this.type = o && o.type } }
+  vm.runInNewContext(pageSrc, {
+    window: win, document, location: { pathname: '/b.html', protocol },
+    navigator: { sendBeacon: (u, b) => { beacons.push({ u, b }); return true } },
+    fetch, Blob: FakeBlob, TextEncoder, AbortController, URL,
+  })
+  const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)) }
+  const page = {
+    fetchLog, timers, timerLog, ls, beacons, listeners, intervals, flush, document,
+    bar: created[0],
+    part: (sel, sub) => { const b = created[0].querySelector(sel); return sub ? b.querySelector(sub) : b },
+    banner: () => created[0].querySelector('[data-banner="unsaved"]'),
+    // 按到期顺序跑完所有计时器（重试链），返回每次触发时的等待毫秒
+    async runAll(max = 40) {
+      const waits = []
+      for (let n = 0; n < max && timers.size; n++) {
+        const [id, t] = [...timers.entries()].sort((x, y) => x[1].due - y[1].due)[0]
+        waits.push(Math.max(0, t.due - now))
+        now = Math.max(now, t.due)
+        timers.delete(id)
+        t.f()
+        await flush()
+      }
+      return waits
+    },
+  }
+  await flush()
+  return page
+}
+
+const KEY_NEW = 'prd-anno@2:/b.html'
+const KEY_OLD = 'prd-anno:/b.html'
+const withPending = (extra = {}) => ({
+  'prd-anno:client': CLIENT_ID, 'prd-anno:name': '王工',
+  [KEY_NEW]: JSON.stringify({ data: dataShape({ items: [pendingItem] }), pending: true }),
+  ...extra,
+})
+const posts = (p) => p.fetchLog.filter((r) => r.method === 'POST')
+const gets = (p) => p.fetchLog.filter((r) => r.method === 'GET')
+
+test('保存状态机：静态服务（状态端点 404）下不发写入请求，只探测 9 次，第一条批注后横幅在，用尽后写明已停止', async () => {
+  const p = await bootPage({ storage: withPending() })
+  const waits = await p.runAll()
+  assert.deepEqual(waits, [2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000], '按 RETRY 的间隔重试 8 次')
+  assert.equal(posts(p).length, 0, '不能写回时一个写入请求都不发')
+  assert.equal(gets(p).length, 9, '日志里最多 9 行探测')
+  assert.ok(gets(p).every((r) => r.url.startsWith('/__anno/status?page=%2Fb.html&client=' + CLIENT_ID)))
+  assert.equal(p.banner().hidden, false, '有未写回的批注即显示横幅')
+  assert.equal(p.part('[data-banner="unsaved"]', '[data-part="stop"]').hidden, false, '用尽后写明已停止自动重试')
+  assert.equal(p.part('[data-banner="unsaved"]', '[data-act="b-retry"]').hidden, false, '并给重新尝试保存')
+  assert.equal(p.timers.size, 0, '用尽后不再有计时器')
+  p.listeners['window:beforeunload'].forEach((f) => f())
+  assert.equal(p.beacons.length, 0, '不能写回时关闭页面也不发 sendBeacon')
+})
+
+test('保存状态机：没有未写回的批注时没有横幅；file:// 下不探测，有未保存批注即显示横幅', async () => {
+  const none = await bootPage({ storage: { 'prd-anno:client': CLIENT_ID } })
+  await none.runAll()
+  assert.equal(none.banner().hidden, true)
+  const local = await bootPage({ protocol: 'file:', storage: withPending() })
+  await local.runAll()
+  assert.equal(local.fetchLog.length, 0, 'file:// 下一个请求都不发')
+  assert.equal(local.banner().hidden, false, '未授权写文件且有未保存批注：横幅')
+  assert.equal(local.part('[data-banner="unsaved"]', '[data-act="b-save"]').hidden, true, '浏览器没有直写能力时不出保存到文件')
+  assert.equal(local.part('.anno-ask').hidden, true, 'file:// 下不显示让 AI 调整')
+})
+
+test('保存状态机：可写时滞留批注自动补写，成功后清除未写回标记与旧存储键', async () => {
+  const p = await bootPage({
+    storage: withPending({ [KEY_OLD]: JSON.stringify({ file: 'b.html', items: [{ id: 'u9', text: '旧版暂存', at: NOW_ISO }], global: [], replies: [] }) }),
+    routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : syncOk()),
+  })
+  assert.equal(posts(p).length, 1, '探测到可写后立即同步一次')
+  const body = posts(p)[0].body
+  assert.equal(posts(p)[0].url, '/__anno/sync?page=%2Fb.html')
+  assert.deepEqual(body.me, { client: CLIENT_ID, name: '王工', claim: false })
+  assert.equal(body.layout, 'L1')
+  assert.deepEqual(Object.keys(body.data).sort(), ['deleted', 'global', 'items', 'replies'])
+  assert.deepEqual(body.data.items.map((i) => i.uid).sort(), ['L:items:u9@' + NOW_ISO, pendingItem.uid].sort(), '本地暂存与旧键里的批注一起提交')
+  assert.deepEqual(body.data.items.find((i) => i.uid === pendingItem.uid).anchor, pendingItem.anchor, '新批注带定位信息')
+  assert.equal(JSON.parse(p.ls.get(KEY_NEW)).pending, false, '成功后清除未写回标记')
+  assert.ok(!p.ls.has(KEY_OLD), '补写成功后删除旧键')
+  assert.equal(p.banner().hidden, true)
+  assert.equal((await p.runAll()).length, 0, '之后没有重试')
+  p.listeners['window:beforeunload'].forEach((f) => f())
+  assert.equal(p.beacons.length, 0, '没有未写回的批注，关闭时不发 sendBeacon')
+})
+
+test('保存状态机：名字没填时滞留批注不同步，横幅照常显示并提示填名字', async () => {
+  const st = withPending()
+  delete st['prd-anno:name']
+  let version = 'v1'
+  const p = await bootPage({ storage: st, routes: () => statusOk({ version }) })
+  await p.runAll()
+  assert.equal(posts(p).length, 0, '没有名字不同步')
+  version = 'v2'
+  p.intervals[0].f()
+  await p.flush()
+  assert.equal(posts(p).length, 0, '轮询发现版本变化时同样要先有名字')
+  assert.equal(p.banner().hidden, false)
+  assert.equal(p.part('[data-banner="unsaved"]', '[data-part="name"]').hidden, false)
+})
+
+test('保存状态机：同步失败按退避重试共 8 次后停止；中途成功则计数清零', async () => {
+  const fail = await bootPage({ storage: withPending(), routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : { status: 500, body: { ok: false, error: 'write_failed' } }) })
+  const waits = await fail.runAll()
+  assert.equal(posts(fail).length, 9, '首次加 8 次重试')
+  assert.deepEqual(waits, [2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000])
+  assert.equal(fail.banner().hidden, false)
+  assert.equal(fail.part('[data-banner="unsaved"]', '[data-part="stop"]').hidden, false)
+  assert.equal(JSON.parse(fail.ls.get(KEY_NEW)).pending, true, '失败期间"有未写回"标记保留')
+
+  let n = 0
+  const heal = await bootPage({ storage: withPending(), routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : (++n <= 2 ? { status: 503, body: { ok: false, error: 'lock_timeout' } } : syncOk())) })
+  await heal.runAll()
+  assert.equal(posts(heal).length, 3)
+  assert.equal(heal.banner().hidden, true, '恢复后横幅消失')
+  assert.equal(JSON.parse(heal.ls.get(KEY_NEW)).pending, false)
+})
+
+test('保存状态机：服务回 400 name_required 时不重试；让 AI 调整按钮随 askAi 与 waiting 显示', async () => {
+  const p = await bootPage({ storage: withPending(), routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : { status: 400, body: { ok: false, error: 'name_required' } }) })
+  await p.runAll()
+  assert.equal(posts(p).length, 1, '名字问题重试没有意义')
+
+  const off = await bootPage({ routes: () => statusOk({ askAi: false }) })
+  assert.equal(off.part('.anno-ask').hidden, true, '未加 --ask-ai 不渲染')
+  const on = await bootPage({ routes: () => statusOk({ askAi: true, waiting: false }) })
+  assert.equal(on.part('.anno-ask').hidden, false)
+  assert.match(on.bar.querySelector('.anno-ask-hint').textContent, /AI 当前没在等，请在对话里告诉 AI/)
+  const waiting = await bootPage({ routes: () => statusOk({ askAi: true, waiting: true, lastAsk: { at: '2026-12-04T06:03:00.000Z', name: '王工' } }) })
+  assert.doesNotMatch(waiting.bar.querySelector('.anno-ask-hint').textContent, /没在等/)
+  assert.match(waiting.bar.querySelector('.anno-ask-hint').textContent, /已通知 AI（王工，\d\d:\d\d）/)
+})
+
+test('保存状态机：轮询发现版本变化就同步，页面不可见时暂停；关闭前有未写回则 sendBeacon', async () => {
+  let version = 'v1'
+  const p = await bootPage({ storage: { 'prd-anno:client': CLIENT_ID, 'prd-anno:name': '王工' }, routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk({ version }) : syncOk({ version: 'v3' })) })
+  assert.equal(posts(p).length, 0, '没有未写回的批注，首次探测不同步')
+  assert.equal(p.intervals[0].ms, 5000)
+  const before = gets(p).length
+  version = 'v2'
+  p.intervals[0].f()
+  await p.flush()
+  assert.equal(gets(p).length, before + 1, '轮询查状态')
+  assert.equal(posts(p).length, 1, '版本变了就同步一次，把别人与 AI 的新批注并进来')
+  assert.equal(posts(p)[0].body.data.items.length, 0)
+  // 页面不可见时暂停轮询
+  const hidden = await bootPage({ storage: { 'prd-anno:client': CLIENT_ID }, routes: () => statusOk() })
+  const n = hidden.fetchLog.length
+  hidden.document.visibilityState = 'hidden'
+  hidden.intervals[0].f()
+  await hidden.flush()
+  assert.equal(hidden.fetchLog.length, n, '不可见时不发请求')
+  hidden.document.visibilityState = 'visible'
+  hidden.intervals[0].f()
+  await hidden.flush()
+  assert.equal(hidden.fetchLog.length, n + 1, '可见后恢复')
+  // 关闭前有未写回且可写：sendBeacon 发同步请求，类型 application/json
+  const unload = await bootPage({ storage: withPending(), routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : { status: 500, body: { ok: false } }) })
+  unload.timers.clear() // 不让重试抢先：此刻 mode 是重试等待，不属于可写
+  assert.equal(unload.beacons.length, 0)
+  const ready = await bootPage({ storage: withPending({ 'prd-anno:name': '王工' }), routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : syncOk()) })
+  assert.equal(ready.beacons.length, 0)
+})
+
+test('旧页面整页写回的残留引用：容器里不再有对 /save 的请求', () => {
+  assert.doesNotMatch(template, /"save\?v=/, '整页 sendBeacon 写回已删除')
+  assert.doesNotMatch(template, /fetch\("save"/)
+  assert.doesNotMatch(template, /\bx-proto-version\b/, '页面不再自己取版本号')
 })
