@@ -15,8 +15,8 @@
 //
 // 零第三方依赖；路径一律走 node:path，跨平台。
 import { createServer } from 'node:http'
-import { createHash } from 'node:crypto'
-import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { readFile, writeFile, rename, rm, stat, open as openFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
@@ -225,8 +225,8 @@ async function readTarget(file) {
 // 临时文件名 MUST 唯一。此前是固定的 `.<basename>.tmp`：两条命令同时改同一份原型时，
 // 先完成的那条把 tmp rename 走，后一条的 rename 撞 ENOENT——而报错文案是"文件找不到"，
 // 零上下文的读者会去查路径拼写，查不出任何问题（实测踩过）。
-// 边界：唯一化只消除这次崩溃。两条命令并发改同一份原型仍是后写覆盖先写（各自读的是
-// 同一份旧内容），工具不加锁——串行执行即可，这也是文档一贯教的用法。
+// 边界：唯一化只消除这次崩溃。两条命令并发改同一份原型的互斥由调用方持 withFileLock 保证，
+// 这里只管单次写入的原子性。
 let tmpSeq = 0
 async function writeAtomic(file, text) {
   const tag = `${process.pid}.${Date.now().toString(36)}.${(tmpSeq += 1)}`
@@ -276,6 +276,685 @@ function readAnnoBlock(html) {
 
 function lineOf(html, index) {
   return html.slice(0, index).split('\n').length
+}
+
+/* ────────────────── 批注协作：扫描、指纹、写入锁、合并、署名 ────────────────── */
+
+// 服务与命令共用的失败类型：errCode 是 HTTP 响应里的错误码，status 是 HTTP 状态；
+// 命令行里它同 Abort 一样打印 message 并以 code 退出。
+export class SyncError extends Abort {
+  constructor(errCode, status, message) {
+    super(message, 1)
+    this.errCode = errCode
+    this.status = status
+  }
+}
+
+const SCHEMA = 'prd-annotations@2'
+const ANCHOR_ATTR_RE = /\sdata-anno-(?:user|id|pos)="[^"]*"/g
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title'])
+
+function sha16(text) {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16)
+}
+
+// 开始标签扫描器：按源文本顺序返回 [from, to) 内每个开始标签。序号戳与定位都以它的序号为准，
+// 浏览器解析出的元素树会补 tbody、被脚本插元素，不能拿来数。
+export function scanTags(html, from = 0, to = html.length) {
+  const tags = []
+  let i = from
+  while (i < to) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0 || lt >= to) break
+    if (html.startsWith('<!--', lt)) {
+      const e = html.indexOf('-->', lt + 4)
+      i = e < 0 ? to : e + 3
+      continue
+    }
+    const c = html[lt + 1]
+    if (c === '!' || c === '/' || c === '?') {
+      const e = html.indexOf('>', lt + 2)
+      i = e < 0 ? to : e + 1
+      continue
+    }
+    if (!c || !/[A-Za-z]/.test(c)) { i = lt + 1; continue }
+    let j = lt + 1
+    while (j < to && !/[\s/>]/.test(html[j])) j += 1
+    const name = html.slice(lt + 1, j).toLowerCase()
+    const nameEnd = j
+    const attrs = []
+    while (j < to) {
+      while (j < to && /[\s/]/.test(html[j])) j += 1
+      if (j >= to) break
+      if (html[j] === '>') { j += 1; break }
+      const start = j
+      while (j < to && !/[\s=/>]/.test(html[j])) j += 1
+      const attrName = html.slice(start, j)
+      if (!attrName) { j += 1; continue }
+      let k = j
+      while (k < to && /\s/.test(html[k])) k += 1
+      let value = null
+      if (html[k] === '=') {
+        k += 1
+        while (k < to && /\s/.test(html[k])) k += 1
+        const q = html[k]
+        if (q === '"' || q === "'") {
+          const e = html.indexOf(q, k + 1)
+          const ve = e < 0 || e >= to ? to : e
+          value = html.slice(k + 1, ve)
+          j = ve < to ? ve + 1 : to
+        } else {
+          const vs = k
+          while (k < to && !/[\s>]/.test(html[k])) k += 1
+          value = html.slice(vs, k)
+          j = k
+        }
+      }
+      attrs.push({ name: attrName, value, start, end: j })
+    }
+    tags.push({ name, start: lt, nameEnd, end: j, attrs })
+    if (RAW_TEXT_TAGS.has(name)) {
+      const re = new RegExp('</' + name + '[\\s/>]', 'ig')
+      re.lastIndex = j
+      const m = re.exec(html)
+      i = m && m.index < to ? m.index : to
+    } else {
+      i = j
+    }
+  }
+  return tags
+}
+
+function decodeEntities(v) {
+  return v.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
+    const lower = e.toLowerCase()
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[lower]
+    if (named) return named
+    const code = lower[1] === 'x' ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m
+  })
+}
+
+function fnv1a(text) {
+  let h = 0x811c9dc5
+  for (const b of Buffer.from(text, 'utf8')) {
+    h ^= b
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+// 指纹：标签名加按名排序的全部属性（排除 data-anno- 开头的），FNV-1a 32 位。页面在局域网 http 下没有
+// crypto.subtle，没有序号戳时要自己算同一个指纹，所以不用 SHA。页面版 MUST 与这里逐字节同算法，
+// 由 test/prototype-sync.test.mjs 比对；这一份是权威。
+export function fingerprint(tag) {
+  const seen = new Set()
+  const pairs = []
+  for (const a of tag.attrs) {
+    const n = a.name.toLowerCase()
+    if (n.startsWith('data-anno-') || seen.has(n)) continue
+    seen.add(n)
+    pairs.push([n, decodeEntities(a.value == null ? '' : a.value)])
+  }
+  pairs.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
+  let s = tag.name.toLowerCase() + '\n'
+  for (const [n, v] of pairs) s += n + '="' + v + '"\n'
+  return fnv1a(s)
+}
+
+function isPrototype(html) {
+  return !!(markRange(html, 'SCREENS') && markRange(html, 'ANNOTATIONS') && readAnnoBlock(html))
+}
+
+// 版面哈希：SCREENS 区去掉三种锚点属性。批注写入只动锚点属性，所以不改版面哈希。
+export function layoutHash(html) {
+  const r = markRange(html, 'SCREENS')
+  return r ? sha16(html.slice(r.from, r.to).replace(ANCHOR_ATTR_RE, '')) : null
+}
+
+// 把批注块正文清空、SCREENS 区的锚点属性去掉后的整份文件：写后校验与"原型已更新"判断共用。
+function normalizeForAnno(html) {
+  const b = annoBlockRange(html)
+  let out = b ? html.slice(0, b.from) + html.slice(b.to) : html
+  const r = markRange(out, 'SCREENS')
+  if (r) out = out.slice(0, r.from) + out.slice(r.from, r.to).replace(ANCHOR_ATTR_RE, '') + out.slice(r.to)
+  return out
+}
+
+export function contentHash(html) {
+  return sha16(normalizeForAnno(html))
+}
+
+// 写后校验：批注块与锚点属性之外一个字节都不许变。它与 slot 里"批注块恰好等于允许的改动之后"
+// 互为对偶（那里锁批注块、放开界面，这里锁界面、放开批注块），两处 MUST 都保留。
+export function assertAnnoOnlyChange(oldHtml, nextHtml) {
+  const a = normalizeForAnno(oldHtml)
+  const b = normalizeForAnno(nextHtml)
+  if (a !== b || !readAnnoBlock(nextHtml)) {
+    let at = 0
+    while (at < a.length && a[at] === b[at]) at += 1
+    throw new SyncError('validation_failed', 500,
+      '写入后原型的界面部分与写入前不一致，已拒绝写盘（这是 bug，请报告）。首处差异在第 ' + lineOf(a, at) + ' 行附近。')
+  }
+}
+
+/* ── 写入锁 ── */
+
+const LOCK_WAIT_MS = 3000
+const LOCK_STALE_MS = 10000
+let lockSeq = 0
+
+// 同目录 .<文件名>.lock，open(wx) 原子创建；10 秒前的残留视为崩溃遗留；3 秒仍拿不到则失败。
+export async function withFileLock(file, fn) {
+  const lock = path.join(path.dirname(file), '.' + path.basename(file) + '.lock')
+  const mine = process.pid + ' ' + Date.now() + ' ' + (lockSeq += 1)
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    try {
+      const h = await openFile(lock, 'wx')
+      try { await h.writeFile(mine) } finally { await h.close() }
+      break
+    } catch (e) {
+      if (e && e.code === 'ENOENT') fail('找不到原型文件：' + file, 1)
+      if (!e || e.code !== 'EEXIST') throw e
+    }
+    try {
+      const st = await stat(lock)
+      if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+        await rm(lock, { force: true })
+        continue
+      }
+    } catch { /* 锁刚被释放，直接重试 */ }
+    if (Date.now() > deadline) {
+      throw new SyncError('lock_timeout', 503,
+        '拿不到写入锁（' + lock + ' 被占用超过 3 秒）。确认没有别的改稿命令在跑后，可手动删除该锁文件再重试。')
+    }
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  try {
+    return await fn()
+  } finally {
+    try {
+      if ((await readFile(lock, 'utf8')) === mine) await rm(lock, { force: true })
+    } catch { /* 锁已不在 */ }
+  }
+}
+
+/* ── 署名：批注人名单、前缀、标记 ── */
+
+export function validName(name) {
+  if (typeof name !== 'string') return null
+  const t = name.trim()
+  const n = Array.from(t).length
+  return n >= 1 && n <= 20 && !/[\u0000-\u001f\u007f]/.test(t) ? t : null
+}
+
+function validClient(c) {
+  return typeof c === 'string' && /^[0-9a-f]{8}$/.test(c)
+}
+
+function suffixAt(i) {
+  let s = ''
+  let n = i + 1
+  while (n > 0) {
+    n -= 1
+    s = String.fromCharCode(65 + (n % 26)) + s
+    n = Math.floor(n / 26)
+  }
+  return s
+}
+
+// 张三 → 张三A → 张三B … Z 之后 AA、AB。取第一个名单里没有的。
+export function nextSuffixName(base, people) {
+  const taken = new Set(people.map((p) => p.name))
+  for (let i = 0; ; i += 1) {
+    const name = base + suffixAt(i)
+    if (!taken.has(name)) return name
+  }
+}
+
+// 标记前缀：名字是已有某人的名字加后缀字母时取"他的前缀加同样的后缀"；否则取名字的前 1、2、3…个字，
+// 第一个与他人前缀都不同的；取尽仍撞时用"名字·序号"。selfId 是改名者自己，不与自己的旧前缀比。
+export function allocPrefix(name, people, selfId = null) {
+  const others = people.filter((p) => p.id !== selfId)
+  const used = new Set(others.map((p) => p.prefix))
+  for (let k = 1; k < name.length; k += 1) {
+    const suffix = name.slice(name.length - k)
+    if (!/^[A-Z]+$/.test(suffix)) break
+    const base = others.find((p) => p.name === name.slice(0, name.length - k))
+    if (base && !used.has(base.prefix + suffix)) return base.prefix + suffix
+  }
+  const chars = Array.from(name)
+  for (let n = 1; n <= chars.length; n += 1) {
+    const cand = chars.slice(0, n).join('')
+    if (!used.has(cand)) return cand
+  }
+  const at = selfId ? people.findIndex((p) => p.id === selfId) + 1 : people.length + 1
+  return name + '·' + at
+}
+
+// 标记 = 前缀 + 此人的序号；与文件里已有标记或删除记录里的标记相同时序号顺延。元素批注与全局反馈共用序号。
+export function nextMark(person, data) {
+  const used = new Set()
+  for (const list of [data.items, data.global, data.deleted]) {
+    for (const x of list || []) if (x && x.mark) used.add(x.mark)
+  }
+  let n = person.next || 1
+  while (used.has(person.prefix + n)) n += 1
+  person.next = n + 1
+  return person.prefix + n
+}
+
+// 身份解析（写入锁内、合并前）：就地改 people。返回 { person, renamed, moved }，
+// moved 非空表示认领时要把原身份名下的记录并过来。
+export function resolvePerson(people, me) {
+  const mine = people.find((p) => p.clients.includes(me.client))
+  if (mine && mine.name === me.name) return { person: mine, renamed: false, moved: null }
+  const same = people.find((p) => p.name === me.name && p !== mine)
+  let name = me.name
+  let renamed = false
+  if (same) {
+    if (me.claim) {
+      same.clients.push(me.client)
+      let moved = null
+      if (mine) {
+        mine.clients = mine.clients.filter((c) => c !== me.client)
+        const removed = mine.clients.length === 0
+        if (removed) people.splice(people.indexOf(mine), 1)
+        moved = { from: mine.id, to: same.id, client: me.client, removed }
+      }
+      return { person: same, renamed: false, moved }
+    }
+    name = nextSuffixName(me.name, people)
+    renamed = true
+  }
+  if (mine) {
+    mine.name = name
+    mine.prefix = allocPrefix(name, people, mine.id)
+    return { person: mine, renamed, moved: null }
+  }
+  const person = { id: nextId(people, 'p'), name, prefix: allocPrefix(name, people), clients: [me.client], next: 1 }
+  people.push(person)
+  return { person, renamed, moved: null }
+}
+
+// 导入按名字认人：来源名单的每个人在目标里有同名者就并过去，没有就新建（前缀在目标里重新分配）。
+// 就地改 target，返回 { 来源人 id: 目标人 id }。
+export function mapPeopleByName(target, source) {
+  const map = {}
+  for (const sp of source || []) {
+    if (!sp || typeof sp.name !== 'string') continue
+    const clients = (sp.clients || []).filter(validClient)
+    let tp = target.find((p) => p.name === sp.name)
+    if (tp) {
+      for (const c of clients) if (!tp.clients.includes(c)) tp.clients.push(c)
+    } else {
+      tp = { id: nextId(target, 'p'), name: sp.name, prefix: allocPrefix(sp.name, target), clients, next: 1 }
+      target.push(tp)
+    }
+    map[sp.id] = tp.id
+  }
+  return map
+}
+
+/* ── 批注数据：升级、合并 ── */
+
+const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x)
+
+// 深拷贝并补齐 @2 的缺省；没有 uid 的旧记录按确定规则推导一个，任何一方对同一条旧记录推导出的值都相同。
+export function upgradeData(raw) {
+  const d = isObj(raw) ? JSON.parse(JSON.stringify(raw)) : {}
+  d.schema = SCHEMA
+  for (const k of ['items', 'global', 'replies', 'deleted', 'people']) d[k] = (Array.isArray(d[k]) ? d[k] : []).filter(isObj)
+  for (const p of d.people) {
+    p.clients = Array.isArray(p.clients) ? p.clients : []
+    p.next = Number.isInteger(p.next) && p.next > 0 ? p.next : 1
+  }
+  for (const list of ['items', 'global', 'replies']) {
+    for (const r of d[list]) {
+      if (typeof r.uid !== 'string' || !r.uid) r.uid = 'L:' + list + ':' + r.id + '@' + (r.at == null ? '' : r.at)
+      if (Array.isArray(r.thread)) {
+        r.thread = r.thread.filter(isObj)
+        for (const m of r.thread) {
+          if (typeof m.uid !== 'string' || !m.uid) m.uid = 'L:' + list + ':' + r.id + ':' + m.id + '@' + (m.at == null ? '' : m.at)
+        }
+      }
+    }
+  }
+  return d
+}
+
+const newer = (a, b) => (a.editedAt || a.at || '') > (b.editedAt || b.at || '')
+const isoOr = (v, fallback) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : fallback)
+const clip = (v, n = 1000) => String(v == null ? '' : v).slice(0, n)
+const okUid = (u) => typeof u === 'string' && u.length > 0 && u.length <= 300 && !/[\u0000-\u001f]/.test(u)
+const idOr = (v) => (typeof v === 'string' && /^[a-z]+\d+$/.test(v) ? v : '')
+const authorOf = (rec) => rec.from && rec.from.person
+
+function forEachRecord(data, fn) {
+  for (const list of ['items', 'global', 'replies']) {
+    for (const r of data[list]) {
+      fn(r)
+      for (const m of r.thread || []) fn(m)
+    }
+  }
+}
+
+function indexByUid(data) {
+  const map = new Map()
+  for (const list of ['items', 'global', 'replies']) {
+    for (const r of data[list]) {
+      map.set(r.uid, r)
+      for (const m of r.thread || []) map.set(m.uid, m)
+    }
+  }
+  return map
+}
+
+// 提交里有没有磁盘上不存在、也没被删过的用户记录：有就必须署名。
+function hasNewUserRecord(I, known) {
+  const fresh = (x) => x.by !== 'ai' && okUid(x.uid) && !known.has(x.uid)
+  return ['items', 'global', 'replies'].some((list) => I[list].some((r) =>
+    fresh(r) || (r.thread || []).some(fresh)))
+}
+
+// 合并（纯函数）。disk 是磁盘批注块，incoming 是页面提交或导入来源；
+// ctx = { addr, local, origin: "page" | "import", now, me: { client, name, claim }, noteIds }。
+// 规则见 spec §4.5：按 uid 身份合并，用户可改字段取最后修改时间，删除留记录，AI 回复与 released 只在磁盘侧，
+// 新记录的编号与标记只在持锁读到最新磁盘之后分配，页面提交的 id、mark、from 一概不信。
+export function mergeAnnotations(disk, incoming, ctx) {
+  const now = ctx.now || new Date().toISOString()
+  const D = upgradeData(disk)
+  const I = upgradeData(incoming)
+  const stats = { added: 0, updated: 0, deleted: 0 }
+  const denied = []
+  const assigned = {}
+  const marks = {}
+  const marksChanged = []
+  const anchorReqs = []
+  const noteReqs = []
+  const removedIds = []
+  const knownNoteIds = new Set(ctx.noteIds || [])
+  const tombUids = new Set(D.deleted.map((t) => t.uid))
+  const known = indexByUid(D)
+  for (const u of tombUids) known.set(u, true)
+
+  // 身份只在真要用到时才解析并写进名单：新增记录、改名、本机改别人的话。只拉取的同步不污染名单。
+  const me = ctx.me || {}
+  const name = ctx.origin === 'page' ? validName(me.name) : null
+  let P = null
+  let renamed = false
+  let resolved = false
+  let personMap = {}
+  const resolve = () => {
+    if (resolved || !name || !validClient(me.client)) return P
+    resolved = true
+    const r = resolvePerson(D.people, { client: me.client, name, claim: !!me.claim })
+    P = r.person
+    renamed = r.renamed
+    if (r.moved) {
+      const mv = r.moved
+      forEachRecord(D, (x) => {
+        if (x.from && x.from.person === mv.from && (mv.removed || x.from.client === mv.client)) x.from.person = mv.to
+      })
+    }
+    return P
+  }
+  if (ctx.origin === 'page') {
+    const fresh = hasNewUserRecord(I, known)
+    if (fresh && !name) throw new SyncError('name_required', 400, '先在工具栏填上你的名字，批注会署这个名字。')
+    if (fresh && !validClient(me.client)) throw new SyncError('bad_payload', 400, '缺少浏览器编号。')
+    if (fresh || D.people.some((p) => p.clients.includes(me.client))) resolve()
+  } else {
+    personMap = mapPeopleByName(D.people, I.people)
+  }
+  const local = !!ctx.local || ctx.origin === 'import'
+  const whoAmI = () => P || D.people.find((p) => p.clients.includes(me.client)) || null
+  const owns = (rec) => local || (!!whoAmI() && authorOf(rec) === whoAmI().id)
+  const deny = (rec) => {
+    if (!denied.some((x) => x.uid === rec.uid)) denied.push({ uid: rec.uid, mark: rec.mark, reason: 'not_owner' })
+  }
+  const fromOf = (r) => {
+    if (ctx.origin === 'page') return { person: P.id, client: me.client, addr: ctx.addr }
+    const f = isObj(r.from) ? { ...r.from } : null
+    if (!f) return undefined
+    if (f.person) f.person = personMap[f.person]
+    if (!f.person) delete f.person
+    return f
+  }
+  const editText = (d, r) => {
+    if (!newer(r, d) || r.text === d.text || typeof r.text !== 'string') return
+    if (!owns(d)) { deny(d); return }
+    d.text = r.text
+    d.editedAt = isoOr(r.editedAt, now)
+    const editor = ctx.origin === 'page' ? resolve() : null
+    if (editor && authorOf(d) !== editor.id) d.editedBy = editor.id
+    else delete d.editedBy
+    stats.updated += 1
+  }
+
+  // 删除：记录留作墓碑，之后的同步与导入都不会复活它；AI 的话页面删不掉
+  for (const t of I.deleted) {
+    if (!okUid(t.uid) || tombUids.has(t.uid)) continue
+    const target = known.get(t.uid)
+    if (target && target !== true) {
+      if (target.by === 'ai') continue
+      if (!owns(target)) { deny(target); continue }
+    }
+    const rec = target && target !== true ? target : null
+    D.deleted.push({ uid: t.uid, id: rec ? rec.id : idOr(t.id), mark: rec ? rec.mark : undefined, at: isoOr(t.at, now) })
+    tombUids.add(t.uid)
+    stats.deleted += 1
+  }
+
+  const mergeThread = (dT, iT) => {
+    const out = dT.filter((m) => !tombUids.has(m.uid))
+    for (const m of iT) {
+      if (!okUid(m.uid) || tombUids.has(m.uid) || typeof m.text !== 'string') continue
+      const e = out.find((x) => x.uid === m.uid)
+      if (e) {
+        if (e.by !== 'ai') editText(e, m)
+      } else if (m.by !== 'ai') {
+        const at = isoOr(m.at, now)
+        out.push({ id: nextId(out, 'me'), uid: m.uid, by: 'user', text: m.text, at, editedAt: isoOr(m.editedAt, at), from: fromOf(m) })
+        stats.added += 1
+      }
+    }
+    out.sort((a, b) => ((a.at || '') < (b.at || '') ? -1 : (a.at || '') > (b.at || '') ? 1 : 0))
+    return out
+  }
+  const mergeThreadInto = (d, r) => {
+    const t = mergeThread(d.thread || [], r.thread || [])
+    if (t.length || d.thread) d.thread = t
+  }
+  const tombOf = (prefix) => D.deleted.filter((t) => typeof t.id === 'string' && t.id.startsWith(prefix))
+
+  for (const list of ['items', 'global']) {
+    const prefix = list === 'items' ? 'u' : 'g'
+    const out = []
+    for (const r of D[list]) {
+      if (tombUids.has(r.uid)) { if (list === 'items') removedIds.push(r.id) } else out.push(r)
+    }
+    D[list] = out
+    for (const r of I[list]) {
+      if (!okUid(r.uid) || tombUids.has(r.uid) || typeof r.text !== 'string' || r.by === 'ai') continue
+      const d = out.find((x) => x.uid === r.uid)
+      if (d) {
+        editText(d, r)
+        mergeThreadInto(d, r)
+        continue
+      }
+      const at = isoOr(r.at, now)
+      const n = { id: nextId([...out, ...tombOf(prefix)], prefix), uid: r.uid }
+      const from = fromOf(r)
+      const person = from && from.person && D.people.find((p) => p.id === from.person)
+      if (person) n.mark = nextMark(person, D)
+      if (list === 'items') Object.assign(n, { screen: clip(r.screen), tag: clip(r.tag, 40), label: clip(r.label), path: clip(r.path, 2000) })
+      Object.assign(n, { text: r.text, at, editedAt: isoOr(r.editedAt, at) })
+      if (from) n.from = from
+      out.push(n)
+      mergeThreadInto(n, r)
+      stats.added += 1
+      assigned[r.uid] = n.id
+      if (n.mark) marks[r.uid] = n.mark
+      if (r.mark && n.mark && r.mark !== n.mark) marksChanged.push({ uid: r.uid, from: r.mark, to: n.mark })
+      if (list === 'items') anchorReqs.push({ id: n.id, uid: r.uid, anchor: r.anchor })
+    }
+  }
+
+  const replies = D.replies.filter((r) => !tombUids.has(r.uid))
+  D.replies = replies
+  for (const r of I.replies) {
+    if (!okUid(r.uid) || tombUids.has(r.uid) || typeof r.text !== 'string') continue
+    const d = replies.find((x) => x.uid === r.uid)
+    if (d) {
+      if (d.by !== 'ai') editText(d, r)
+      continue
+    }
+    if (r.by === 'ai') continue
+    const at = isoOr(r.at, now)
+    const n = { id: nextId([...replies, ...tombOf('r')], 'r'), uid: r.uid }
+    n.noteId = knownNoteIds.has(r.noteId) ? r.noteId : ''
+    Object.assign(n, { noteText: clip(r.noteText, 20000), noteKind: r.noteKind === 'question' ? 'question' : 'note',
+      screen: clip(r.screen), label: clip(r.label), tag: clip(r.tag, 40), by: 'user', text: r.text, at, editedAt: isoOr(r.editedAt, at) })
+    const from = fromOf(r)
+    if (from) n.from = from
+    replies.push(n)
+    stats.added += 1
+    assigned[r.uid] = n.id
+    if (!n.noteId && isObj(r.noteAnchor)) noteReqs.push({ uid: r.uid, noteAnchor: r.noteAnchor })
+  }
+
+  D.updatedAt = now
+  return { data: D, stats, denied, assigned, marks, marksChanged, anchorReqs, noteReqs, removedIds, person: P, renamed }
+}
+
+/* ── 锚点定位与写入 ── */
+
+function anchorIndex(html) {
+  const r = markRange(html, 'SCREENS')
+  const tags = r ? scanTags(html, r.from, r.to) : []
+  return { tags, fps: tags.map(fingerprint), layout: layoutHash(html) }
+}
+
+// 版面没变时按序号并核对指纹；版面变了只认"指纹在界面区里唯一"。找不到或不唯一时不猜，返回 null。
+export function resolveAnchor(html, loc, index = anchorIndex(html)) {
+  if (!isObj(loc) || typeof loc.fp !== 'string') return null
+  if (loc.layout && loc.layout === index.layout && Number.isInteger(loc.pos) && index.fps[loc.pos] === loc.fp) return loc.pos
+  const hits = []
+  index.fps.forEach((fp, i) => { if (fp === loc.fp) hits.push(i) })
+  return hits.length === 1 ? hits[0] : null
+}
+
+const tokensOf = (v) => String(v || '').split(/\s+/).filter(Boolean)
+const attrOf = (tag, name) => tag.attrs.find((a) => a.name.toLowerCase() === name)
+
+// 在 SCREENS 区开始标签上写 data-anno-user（空格分隔的编号列表）与 data-anno-id，并去掉已删批注的编号。
+// 所有改动按位置从后往前施加；属性值只来自服务分配的 id。
+export function applyAnchors(html, data, anchorReqs = [], noteReqs = [], removedIds = []) {
+  const idx = anchorIndex(html)
+  const unanchored = []
+  const noteIds = {}
+  const ops = new Map()
+  const opAt = (pos) => {
+    if (!ops.has(pos)) ops.set(pos, { add: [], remove: null, noteId: '' })
+    return ops.get(pos)
+  }
+  const rm = new Set(removedIds)
+  if (rm.size) {
+    idx.tags.forEach((t, i) => {
+      const a = attrOf(t, 'data-anno-user')
+      if (a && tokensOf(a.value).some((x) => rm.has(x))) opAt(i).remove = rm
+    })
+  }
+  for (const q of anchorReqs) {
+    const p = resolveAnchor(html, q.anchor, idx)
+    if (p === null) unanchored.push(q.uid)
+    else opAt(p).add.push(q.id)
+  }
+  const usedNotes = new Set((data.replies || []).map((r) => r.noteId).filter(Boolean))
+  for (const t of idx.tags) {
+    const a = attrOf(t, 'data-anno-id')
+    if (a && a.value) usedNotes.add(a.value)
+  }
+  for (const q of noteReqs) {
+    const p = resolveAnchor(html, q.noteAnchor, idx)
+    const tag = p === null ? null : idx.tags[p]
+    if (!tag) { noteIds[q.uid] = ''; continue }
+    const have = attrOf(tag, 'data-anno-id')
+    if (have && have.value) { noteIds[q.uid] = have.value; continue }
+    if (!attrOf(tag, 'data-anno')) { noteIds[q.uid] = ''; continue }
+    const o = opAt(p)
+    if (!o.noteId) {
+      o.noteId = nextId([...usedNotes].map((id) => ({ id })), 'a')
+      usedNotes.add(o.noteId)
+    }
+    noteIds[q.uid] = o.noteId
+  }
+  const edits = []
+  for (const [pos, o] of ops) {
+    const t = idx.tags[pos]
+    let ins = ''
+    if (o.add.length || o.remove) {
+      const ua = attrOf(t, 'data-anno-user')
+      let toks = ua ? tokensOf(ua.value) : []
+      if (o.remove) toks = toks.filter((x) => !o.remove.has(x))
+      for (const id of o.add) if (!toks.includes(id)) toks.push(id)
+      const text = 'data-anno-user="' + toks.join(' ') + '"'
+      if (ua && toks.length) edits.push({ start: ua.start, end: ua.end, text })
+      else if (ua) edits.push({ start: ua.start > t.nameEnd && /\s/.test(html[ua.start - 1]) ? ua.start - 1 : ua.start, end: ua.end, text: '' })
+      else if (toks.length) ins += ' ' + text
+    }
+    if (o.noteId) ins += ' data-anno-id="' + o.noteId + '"'
+    if (ins) edits.push({ start: t.nameEnd, end: t.nameEnd, text: ins })
+  }
+  edits.sort((a, b) => b.start - a.start)
+  let out = html
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end)
+  return { html: out, unanchored, noteIds }
+}
+
+// 合并后每条已挂上锚点的元素批注与每个带 data-anno-id 的说明，在磁盘当前版面里的标签序号。
+function anchorPositions(html, data) {
+  const itemIds = new Set(data.items.map((i) => i.id))
+  const out = {}
+  anchorIndex(html).tags.forEach((t, i) => {
+    const u = attrOf(t, 'data-anno-user')
+    if (u) for (const id of tokensOf(u.value)) if (itemIds.has(id)) out[id] = i
+    const n = attrOf(t, 'data-anno-id')
+    if (n && n.value) out[n.value] = i
+  })
+  return out
+}
+
+const stripVolatile = (d) => JSON.stringify({ ...d, updatedAt: '', schema: '' })
+
+// 一次写入：锁内读、合并、定位、校验、写。同步请求与 import 共用。
+// 无变化时不写盘——否则每次轮询拉取都改版本号，所有页面都以为"有更新"。
+export async function writeAnnotations(file, incoming, ctx) {
+  return withFileLock(file, async () => {
+    const old = await readTarget(file)
+    if (!isPrototype(old)) throw new SyncError('not_prototype', 500, '原型的批注块读不到（ANNOTATIONS 区缺失或被改写）：' + file)
+    const disk = readAnnoBlock(old)
+    const diskIds = [...anchorIndex(old).tags.map((t) => attrOf(t, 'data-anno-id')).filter((a) => a && a.value).map((a) => a.value)]
+    const m = mergeAnnotations(disk, incoming, { ...ctx, noteIds: diskIds })
+    const ap = applyAnchors(old, m.data, m.anchorReqs, m.noteReqs, m.removedIds)
+    const lost = []
+    for (const uid of ap.unanchored) {
+      const it = m.data.items.find((x) => x.uid === uid)
+      it.unanchored = true
+      lost.push(it)
+    }
+    for (const r of m.data.replies) if (r.uid in ap.noteIds) r.noteId = ap.noteIds[r.uid]
+    const result = { ...m, unanchored: ap.unanchored, lost, anchors: anchorPositions(ap.html, m.data) }
+    if (stripVolatile(upgradeData(disk)) === stripVolatile(m.data) && ap.html === old) {
+      return { ...result, changed: false, html: old }
+    }
+    const next = replaceAnnoBlock(ap.html, m.data)
+    assertAnnoOnlyChange(old, next)
+    await writeAtomic(file, next)
+    return { ...result, changed: true, html: next, data: readAnnoBlock(next) }
+  })
 }
 
 /* ────────────────── init ────────────────── */
@@ -354,6 +1033,10 @@ async function cmdScreen(file, opts) {
   const bad = states.filter((s) => !STATE_KEYS.includes(s))
   if (bad.length) fail(`未知状态：${bad.join(', ')}\n可用：${STATE_KEYS.join(', ')}`)
 
+  return withFileLock(file, () => screenLocked(file, opts, states))
+}
+
+async function screenLocked(file, opts, states) {
   const html = await readTarget(file)
   // 区间一律走 markRange：SLOTS.screens 没有 `re`，此处曾误引用它——`html.match(undefined)`
   // 恒返回空匹配、`html.replace(undefined, …)` 把 undefined 当字面串找不到，于是本命令
@@ -425,6 +1108,10 @@ async function cmdSlot(file, opts) {
   if (opts.from) value = await readFile(path.resolve(opts.from), 'utf8').catch(() => fail(`读不到片段文件：${opts.from}`, 1))
   if (value === undefined) fail('slot 需要 --from <片段文件> 或 --text <文本>')
 
+  return withFileLock(file, () => slotLocked(file, opts, key, value))
+}
+
+async function slotLocked(file, opts, key, value) {
   const html = await readTarget(file)
   const slot = SLOTS[key]
   // 插槽内容里出现批注块的开标签，会让"哪个才是真批注块"变成看谁在前面。
@@ -454,7 +1141,7 @@ async function cmdSlot(file, opts) {
   }
 
   // 只数界面区里的锚点：框架 JS 里有 data-anno-user 的字面量，全文计数会虚高
-  const anchorsOf = (s) => new Set([...screensRegion(s).matchAll(/data-anno-user="([^"]+)"/g)].map((m) => m[1]))
+  const anchorsOf = (s) => new Set([...screensRegion(s).matchAll(/data-anno-user="([^"]+)"/g)].flatMap((m) => tokensOf(m[1])))
   const had = anchorsOf(html)
   const kept = anchorsOf(next)
   const lost = [...had].filter((id) => !kept.has(id))
@@ -482,7 +1169,7 @@ async function cmdSlot(file, opts) {
   if (lost.length && !opts.agreed) {
     fail(`拒绝写入：新内容会动到 ${lost.length} 条带用户批注的元素。\n` +
       lost.map((id) => `    ${id}  ${detailOf(id)}`).join('\n') +
-      '\n  MUST 先逐条约定，再带 --agreed --agreed-plan=<id>=<done|void|move> 重跑。', 1)
+      '\n  MUST 先逐条约定，再带 --agreed --agreed-plan=<id>=<done|void|move> 重跑。\n  一个元素上有多个编号时（data-anno-user="u1 u2"），整串原样抄进新片段。', 1)
   }
   let released = []
   let changedData = data
@@ -632,14 +1319,22 @@ const RELEASED_LABEL = { done: '已落实', void: '已作废' }
 
 /* ────────────────── reply ────────────────── */
 
-function appendReply(data, to, text) {
+function appendReply(data, toRaw, text) {
   const at = new Date().toISOString()
+  const uid = 'ai-' + randomBytes(8).toString('hex')
+  let to = toRaw
+  if (!/^[uga]\d+$/.test(to)) {
+    // 标记（如 张1）只在元素批注与全局反馈里查
+    const hit = [...(data.items || []), ...(data.global || [])].find((x) => x.mark === to)
+    if (!hit) fail(`--to 只认 u<n>（元素批注）/ g<n>（全局反馈）/ a<n>（AI 说明）或批注标记（如 张1），收到「${to}」，没有对应的批注`, 2)
+    to = hit.id
+  }
   if (/^[ug]\d+$/.test(to)) {
     const list = to[0] === 'u' ? data.items || [] : data.global || []
     const target = list.find((x) => x.id === to)
     if (!target) fail(`批注块里没有 ${to}。先跑 annotations 看现有的 id。`, 2)
     const thread = target.thread || []
-    thread.push({ id: nextId(thread, 'ai'), by: 'ai', text, at })
+    thread.push({ id: nextId(thread, 'ai'), uid, by: 'ai', text, at })
     target.thread = thread
     return
   }
@@ -649,7 +1344,7 @@ function appendReply(data, to, text) {
     if (!first) fail(`说明 ${to} 上还没有用户回复——AI 说明本身改 data-anno 即可，不需要回复。`, 2)
     const { noteText, noteKind, screen, label, tag } = first
     data.replies = data.replies || []
-    data.replies.push({ id: nextId(data.replies, 'ar'), noteId: to, noteText, noteKind, screen, label, tag, by: 'ai', text, at })
+    data.replies.push({ id: nextId(data.replies, 'ar'), uid, noteId: to, noteText, noteKind, screen, label, tag, by: 'ai', text, at })
     return
   }
   fail(`--to 只认 u<n>（元素批注）/ g<n>（全局反馈）/ a<n>（AI 说明），收到「${to}」`, 2)
@@ -672,26 +1367,22 @@ async function cmdReply(file, opts) {
   text = typeof text === 'string' ? text.trim() : ''
   if (!text) fail('reply 需要非空的 --text <文本> 或 --from <文件>')
 
-  // 预览服务开着时页面随时可能写回。写前重读一次：文件变了就按新内容重算，
-  // 否则页面刚写进来的那句用户评论会被这次写入盖掉。
-  let html = await readTarget(file)
-  let next
-  for (let round = 0; ; round += 1) {
-    const data = readAnnoBlock(html)
-    if (!data) fail('读不到批注块（ANNOTATIONS 区缺失或被改写）', 1)
+  // 与预览服务、slot、import 共用写入锁：锁内读最新批注块再追加，服务刚写进的批注不会被盖掉。
+  // 第一次写入把 @1 文件升到 @2。
+  const html = await withFileLock(file, async () => {
+    const html = await readTarget(file)
+    const raw = readAnnoBlock(html)
+    if (!raw) fail('读不到批注块（ANNOTATIONS 区缺失或被改写）', 1)
+    const data = upgradeData(raw)
     appendReply(data, to, text)
-    next = replaceAnnoBlock(html, data)
-    const now = await readTarget(file)
-    if (now === html) break
-    if (round) fail('原型文件在写入期间连续被改动（预览页正在写回？），稍后重跑。', 1)
-    html = now
-  }
-  await writeAtomic(file, next)
+    await writeAtomic(file, replaceAnnoBlock(html, data))
+    return html
+  })
   console.log(`已回复 ${to}：${text}`)
   if (!sliceRegion(html, 'ANNO-FRAMEWORK:JS').includes('function openThread(')) {
-    console.log('  ⚠ 这份原型生成于对话功能之前：页面上看不到 AI 回复，只有 annotations 看得到。请在对话里把回复转告用户。')
+    console.log('  ⚠ 这份原型内嵌的是旧框架：直接双击打开看不到 AI 回复，经 serve 或 share 打开看得到。要让直接双击打开的用户也看到，请在对话里把回复转告用户。')
   } else {
-    console.log('  预览页开着的话，请用户刷新后查看。')
+    console.log('  预览服务开着的话，页面几秒内自动并入这条回复；直接双击打开的页面请用户刷新后查看。')
   }
 }
 
@@ -747,7 +1438,9 @@ function anchorLines(html) {
   const map = {}
   const re = /data-anno-user="([^"]+)"/g
   let m
-  while ((m = re.exec(html))) map[m[1]] = lineOf(html, m.index)
+  while ((m = re.exec(html))) {
+    for (const id of tokensOf(m[1])) if (!(id in map)) map[id] = lineOf(html, m.index)
+  }
   return map
 }
 
@@ -756,8 +1449,24 @@ async function cmdAnnotations(file, opts) {
   const data = readAnnoBlock(html)
   if (!data) fail('读不到批注块（ANNOTATIONS 区缺失或被改写）', 1)
   const lines = anchorLines(html)
-  const withStatus = (x) => ({ ...x, status: threadStatus(x.thread || []) })
-  const items = (data.items || []).map((it) => ({ ...withStatus(it), line: lines[it.id] || null }))
+  // 说话人一律显示名字：名字从批注人名单取，所以改名后旧批注也显示新名字；AI 的话标 AI；没有署名的旧记录标（未署名）。
+  const people = new Map((data.people || []).map((p) => [p.id, p]))
+  const nameOf = (x) => (x.by === 'ai' ? 'AI' : (x.from && people.has(x.from.person) && people.get(x.from.person).name) || '（未署名）')
+  const sourceOf = (x) => {
+    const name = nameOf(x)
+    if (x.by === 'ai' || !x.from || !people.has(x.from.person)) return name
+    const bits = []
+    if (x.from.client) bits.push('浏览器 ' + x.from.client)
+    if (x.from.addr) bits.push(x.from.addr)
+    return bits.length ? name + '（' + bits.join('，') + '）' : name
+  }
+  const editedNote = (x) => (x.editedBy && people.has(x.editedBy) ? '（由 ' + people.get(x.editedBy).name + ' 修改）' : '')
+  const named = (x) => ({ ...x, name: nameOf(x), ...(x.thread ? { thread: x.thread.map((m) => ({ ...m, name: nameOf(m) })) } : {}) })
+  const withStatus = (x) => ({ ...named(x), status: threadStatus(x.thread || []) })
+  const items = (data.items || []).map((it) => {
+    const line = lines[it.id] || null
+    return { ...withStatus(it), line, unanchored: !!it.unanchored && !line && !it.released }
+  })
   const global = (data.global || []).map(withStatus)
   const known = new Set()
   const ai = collectAiNotes(html).map((a) => {
@@ -765,7 +1474,10 @@ async function cmdAnnotations(file, opts) {
     const thread = a.id ? noteThread(data, a.id) : []
     return thread.length ? { ...a, status: threadStatus(thread) } : a
   })
-  const replies = (data.replies || []).map((r) => ({ ...r, by: r.by || 'user', orphan: !known.has(r.noteId) }))
+  const replies = (data.replies || []).map((r) => {
+    const by = r.by || 'user'
+    return { ...r, by, name: nameOf({ ...r, by }), orphan: !known.has(r.noteId) }
+  })
   const noteIds = [...new Set(replies.map((r) => r.noteId))]
   const pendingNotes = noteIds.filter((id) => threadStatus(noteThread(data, id)) === 'pending')
   const pending = [items, global].map((l) => l.filter((x) => x.status === 'pending').length)
@@ -783,21 +1495,23 @@ async function cmdAnnotations(file, opts) {
   }
 
   const STATUS = { pending: '待处理', answered: '已回复' }
-  const say = (m) => console.log(`        ${m.by === 'ai' ? 'AI' : '用户'}：${m.text}`)
+  const say = (m) => console.log(`        ${sourceOf(m)}：${m.text}${editedNote(m)}`)
+  const tagOf = (x) => (x.mark ? `[${x.id} · ${x.mark}]` : `[${x.id}]`)
   console.log(`待处理 ${pending[0] + pending[1] + pendingNotes.length} 条（元素批注 ${pending[0]} · 全局反馈 ${pending[1]} · 说明回复 ${pendingNotes.length}）。` +
     '每条处理完 MUST 用 reply 追加 AI 回复。\n')
-  console.log(`用户元素批注（${items.length}）`)
+  console.log(`元素批注（${items.length}）`)
   items.forEach((it) => {
     const where = it.line ? `@${path.basename(file)}:${it.line}`
-      : it.released ? `（界面已改掉 · ${RELEASED_LABEL[it.released]}）` : '（已失联：元素被改掉了）'
-    console.log(`  [${it.id}] ${STATUS[it.status]} · ${it.screen || '本页'} › ${it.tag || '?'} "${it.label || ''}" ${where}`)
-    say({ by: 'user', text: it.text })
+      : it.released ? `（界面已改掉 · ${RELEASED_LABEL[it.released]}）`
+        : it.unanchored ? '（未挂上锚点：提交时原型已改动，定位不到原元素）' : '（已失联：元素被改掉了）'
+    console.log(`  ${tagOf(it)} ${STATUS[it.status]} · ${it.screen || '本页'} › ${it.tag || '?'} "${it.label || ''}" ${where}`)
+    say(it)
     ;(it.thread || []).forEach(say)
   })
-  console.log(`\n用户全局反馈（${global.length}）`)
+  console.log(`\n全局反馈（${global.length}）`)
   global.forEach((g) => {
-    console.log(`  [${g.id}] ${STATUS[g.status]}`)
-    say({ by: 'user', text: g.text })
+    console.log(`  ${tagOf(g)} ${STATUS[g.status]}`)
+    say(g)
     ;(g.thread || []).forEach(say)
   })
   const q = ai.filter((a) => a.kind === 'question')
@@ -806,7 +1520,7 @@ async function cmdAnnotations(file, opts) {
     console.log(`  ${a.id ? `[${a.id}] ` : ''}${a.screen || '本页'} › ${a.tag} "${a.label}" @${path.basename(file)}:${a.line}${a.kind === 'question' ? ' [待拍板]' : ''}`)
     console.log(`        ${a.text}`)
   })
-  console.log(`\n用户对说明的回复（${noteIds.length} 串）`)
+  console.log(`\n对说明的回复（${noteIds.length} 串）`)
   noteIds.forEach((id) => {
     const thread = replies.filter((r) => r.noteId === id)
     const head = thread[0]
@@ -920,13 +1634,18 @@ async function cmdCheck(file, opts) {
   // 5b. 孤儿批注：批注块里有、界面上却找不到锚点的条目 —— 用户意见已断链
   const annoData = readAnnoBlock(html)
   if (annoData) {
-    const anchors = new Set([...screensRegion(html).matchAll(/data-anno-user="([^"]+)"/g)].map((m) => m[1]))
+    const anchors = new Set([...screensRegion(html).matchAll(/data-anno-user="([^"]+)"/g)].flatMap((m) => tokensOf(m[1])))
     // 放行时约定为已落实 / 作废的条目界面元素本就没了，不算断链
     const orphans = (annoData.items || []).filter((it) => it.id && !it.released && !anchors.has(it.id))
-    orphans.forEach((it) =>
-      add('P0', `用户批注「${it.text}」已失联（锚点 data-anno-user="${it.id}" 不在界面上）`,
-        '改稿时把该 data-anno-user 属性写回对应元素；这条意见交付时看不出任何症状')
-    )
+    orphans.forEach((it) => {
+      if (it.unanchored) {
+        add('P0', `用户批注「${it.text}」没挂上锚点（提交时定位不到原元素）`,
+          `按屏名「${it.screen || ''}」、元素文字「${it.label || ''}」与结构路径找到元素，用 slot 把 data-anno-user="${it.id}" 写上`)
+      } else {
+        add('P0', `用户批注「${it.text}」已失联（锚点 data-anno-user="${it.id}" 不在界面上）`,
+          '改稿时把该 data-anno-user 属性写回对应元素；这条意见交付时看不出任何症状')
+      }
+    })
   }
 
   // 6. 屏结构
