@@ -16,8 +16,9 @@
 // 零第三方依赖；路径一律走 node:path，跨平台。
 import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFile, writeFile, rename, rm, stat, open as openFile } from 'node:fs/promises'
+import { readFile, writeFile, rename, rm, stat, readdir, open as openFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
@@ -46,7 +47,6 @@ export const FRAMEWORK = [
   { mark: 'ANNO-FRAMEWORK:JS',  files: ['anno.js'],        open: '<script>',                                      close: '</script>' },
 ]
 const MAX_BODY = 32 * 1024 * 1024
-const LOOPBACK = /^(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?$/
 
 /* ────────────────── 插槽契约（与容器逐字对应） ────────────────── */
 
@@ -126,20 +126,24 @@ export async function composeTemplate({ baseline = false } = {}) {
   for (const it of [...FRAMEWORK].reverse()) {
     const r = markRange(html, it.mark)
     if (!r) fail(`容器缺固定区标记：${it.mark}（${TEMPLATE}）`, 1)
-    const files = [...it.files, ...(baseline && it.baselineFiles ? it.baselineFiles : [])]
-    const parts = []
-    for (const f of files) {
-      const p = path.join(FRAMEWORK_DIR, f)
-      try {
-        parts.push(await readFile(p, 'utf8'))
-      } catch {
-        fail(`框架源文件读不到：${it.mark} → ${p}`, 1)
-      }
-    }
-    const body = parts.join('')
-    html = html.slice(0, r.from) + FRAMEWORK_PRE + it.open + body + it.close + FRAMEWORK_POST + html.slice(r.to)
+    html = html.slice(0, r.from) + (await frameworkSection(it, baseline)) + html.slice(r.to)
   }
   return html
+}
+
+// 一个固定区的正文：框架源文件顺序拼成，包上该区的开闭标签。composeTemplate 建新原型与服务发出旧原型时换框架共用它。
+async function frameworkSection(it, baseline = false) {
+  const files = [...it.files, ...(baseline && it.baselineFiles ? it.baselineFiles : [])]
+  const parts = []
+  for (const f of files) {
+    const p = path.join(FRAMEWORK_DIR, f)
+    try {
+      parts.push(await readFile(p, 'utf8'))
+    } catch {
+      fail(`框架源文件读不到：${it.mark} → ${p}`, 1)
+    }
+  }
+  return FRAMEWORK_PRE + it.open + parts.join('') + it.close + FRAMEWORK_POST
 }
 
 // 判空 MUST 在去注释之后：出厂容器的 `<!-- SCREENS -->` 占位注释否则会被当成已有内容。
@@ -948,7 +952,7 @@ export async function writeAnnotations(file, incoming, ctx) {
     for (const r of m.data.replies) if (r.uid in ap.noteIds) r.noteId = ap.noteIds[r.uid]
     const result = { ...m, unanchored: ap.unanchored, lost, anchors: anchorPositions(ap.html, m.data) }
     if (stripVolatile(upgradeData(disk)) === stripVolatile(m.data) && ap.html === old) {
-      return { ...result, changed: false, html: old }
+      return { ...result, changed: false, html: old, data: { ...m.data, updatedAt: upgradeData(disk).updatedAt } }
     }
     const next = replaceAnnoBlock(ap.html, m.data)
     assertAnnoOnlyChange(old, next)
@@ -1789,7 +1793,7 @@ async function cmdCheck(file, opts) {
   process.exitCode = problems.some((p) => p.level === 'P0') ? 1 : 0
 }
 
-/* ────────────────── serve ────────────────── */
+/* ────────────────── serve / share ────────────────── */
 
 function openInBrowser(url) {
   const isWin = process.platform === 'win32'
@@ -1802,140 +1806,507 @@ function openInBrowser(url) {
   }
 }
 
+class BodyTooLarge extends Error {}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > MAX_BODY) { reject(new BodyTooLarge()); return }
     const chunks = []
     let size = 0
+    let over = false
     req.on('data', (c) => {
       size += c.length
       if (size > MAX_BODY) {
-        reject(new Error('body too large'))
-        req.destroy()
+        if (!over) reject(new BodyTooLarge())
+        over = true
+        chunks.length = 0
         return
       }
-      chunks.push(c)
+      if (!over) chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks).toString('utf8')) })
     req.on('error', reject)
   })
 }
 
-async function cmdServe(rel, opts) {
-  const file = path.resolve(rel)
-  await readTarget(file)
-  let saves = 0
-  async function versionOf(target) {
-    const buf = await readFile(target)
-    return createHash('sha256').update(buf).digest('hex').slice(0, 16)
+const normAddr = (a) => String(a || '').replace(/^::ffff:/i, '')
+const isLoopbackAddr = (a) => /^127\./.test(a) || a === '::1'
+const WILDCARD_HOSTS = ['0.0.0.0', '::']
+const sha16Of = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16)
+
+function hostLabel(addr) {
+  return addr.includes(':') ? '[' + addr + ']' : addr
+}
+
+// 本机全部网卡地址（去掉 IPv6 的 %网卡 后缀）。internal 为 true 的是回环。
+function localAddresses() {
+  const out = []
+  for (const list of Object.values(networkInterfaces())) {
+    for (const a of list || []) out.push({ address: a.address.replace(/%.*$/, ''), family: String(a.family).replace('IPv', ''), internal: a.internal })
   }
-  let writeChain = Promise.resolve()
-  function serializeWrite(fn) {
-    const next = writeChain.then(fn, fn)
-    writeChain = next.catch(() => {})
-    return next
+  return out
+}
+
+// 允许的 Host：本机回环名、监听地址本身、监听全接口时本机全部地址、--host 给的主机名。端口 MUST 等于实际监听端口。
+function makeHostCheck(host, port) {
+  const names = new Set(['localhost', '127.0.0.1', '[::1]'])
+  if (WILDCARD_HOSTS.includes(host)) for (const a of localAddresses()) names.add(hostLabel(a.address).toLowerCase())
+  else names.add(hostLabel(host).toLowerCase())
+  return (header) => {
+    const h = String(header || '').toLowerCase()
+    const m = h.startsWith('[') ? h.match(/^(\[[^\]]+\])(?::(\d+))?$/) : h.match(/^([^:]+)(?::(\d+))?$/)
+    return !!m && names.has(m[1]) && Number(m[2] || 80) === port
+  }
+}
+
+// 站点表。serve：'/' 与 '/index.html' 指向那个文件；share：按请求现场解析目录第一层的网页文件。
+// 返回 { file } | { listing: true } | null。
+async function resolveShared(dirReal, urlPath) {
+  let p
+  try { p = decodeURIComponent(urlPath) } catch { return null }
+  if (p === '/') {
+    return (await resolveShared(dirReal, '/index.html')) || { listing: true }
+  }
+  if (!/^\/[^/\\\0]+$/.test(p)) return null
+  const name = p.slice(1)
+  if (name.startsWith('.') || !/\.html?$/i.test(name)) return null
+  let real
+  try {
+    real = realpathSync(path.join(dirReal, name))
+    if (path.dirname(real) !== dirReal || !(await stat(real)).isFile()) return null
+  } catch {
+    return null
+  }
+  return { file: real }
+}
+
+function makeSite(mode, target) {
+  if (mode === 'serve') {
+    return { mode, resolve: async (p) => (p === '/' || p === '/index.html' ? { file: target } : null) }
+  }
+  return { mode, resolve: (p) => resolveShared(target, p) }
+}
+
+async function sharedPrototypes(dirReal) {
+  const out = []
+  for (const name of (await readdir(dirReal)).sort()) {
+    const hit = await resolveShared(dirReal, '/' + encodeURIComponent(name))
+    if (!hit) continue
+    const html = await readFile(hit.file, 'utf8')
+    if (isPrototype(html)) out.push({ name, title: ((html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || name).trim() })
+  }
+  return out
+}
+
+function listingPage(pages) {
+  const rows = pages.map((p) => '<li><a href="/' + encodeURIComponent(p.name) + '">' + esc(p.title) + '</a> <small>' + esc(p.name) + '</small></li>').join('\n')
+  return '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><title>原型列表</title>' +
+    '<style>body{font:16px/1.6 system-ui,sans-serif;margin:2rem auto;max-width:40rem;padding:0 1rem}small{color:#888}</style></head>' +
+    '<body><h1>原型列表</h1>' + (pages.length ? '<ul>\n' + rows + '\n</ul>' : '<p>这个目录里还没有原型页。</p>') + '</body></html>'
+}
+
+// 发给浏览器的原型页：磁盘文件不变，响应里换上当前框架（CSS 与 JS 两区），再给 SCREENS 区每个开始标签打序号戳。
+// 缺分区标记的区原样发出并回调一次。
+export async function renderServedPage(html, onMissing = () => {}) {
+  if (!isPrototype(html)) return html
+  let out = html
+  for (const it of [...FRAMEWORK].reverse()) {
+    if (it.mark !== 'ANNO-FRAMEWORK:CSS' && it.mark !== 'ANNO-FRAMEWORK:JS') continue
+    const r = markRange(out, it.mark)
+    if (!r) { onMissing(it.mark); continue }
+    out = out.slice(0, r.from) + (await frameworkSection(it)) + out.slice(r.to)
+  }
+  const r = markRange(out, 'SCREENS')
+  const tags = scanTags(out, r.from, r.to)
+  for (let i = tags.length - 1; i >= 0; i -= 1) {
+    const at = tags[i].nameEnd
+    out = out.slice(0, at) + ' data-anno-pos="' + i + ':' + fingerprint(tags[i]) + '"' + out.slice(at)
+  }
+  return out
+}
+
+function checkPayload(data) {
+  const bad = (m) => new SyncError('bad_payload', 400, m)
+  if (!isObj(data)) throw bad('缺少 data')
+  let total = 0
+  for (const k of ['items', 'global', 'replies', 'deleted']) {
+    if (data[k] === undefined) continue
+    if (!Array.isArray(data[k])) throw bad(k + ' 不是数组')
+    for (const r of data[k]) {
+      if (!isObj(r)) throw bad(k + ' 里有不是对象的条目')
+      for (const x of [r, ...(Array.isArray(r.thread) ? r.thread : [])]) {
+        total += 1
+        if (x && typeof x.text === 'string' && x.text.length > 20000) throw bad('单条文字超过 20,000 字符')
+      }
+    }
+  }
+  if (total > 10000) throw bad('记录总数超过 10,000')
+}
+
+const HTTP_JSON = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+
+// 起 serve / share 共用的服务。mode: "serve"（target 是文件）| "share"（target 是目录的实路径）。
+async function startService({ mode, target, host, port, strictPort, askAi }) {
+  const site = makeSite(mode, target)
+  let saves = 0
+  const warned = new Set()
+  const rejected = new Map()
+  let legacyAt = 0
+  const waiters = new Set()
+  const ask = { lastWaitEnd: 0, pending: null, last: null }
+  let hostOk = () => true
+  const say = (s) => process.stdout.write(s + '\n')
+
+  const logReject = (req, code, message, addr) => {
+    const key = code + ' ' + addr
+    const e = rejected.get(key)
+    const now = Date.now()
+    if (e && now - e.t < 60000) { e.n += 1; return }
+    say('  ⚠ 拒绝 ' + req.method + ' ' + String(req.url).split('?')[0] + '（' + code + '）：' + message + '（来自 ' + addr + '）' + (e && e.n ? '（60 秒内又 ' + e.n + ' 次）' : ''))
+    rejected.set(key, { t: now, n: 0 })
   }
 
   const server = createServer(async (req, res) => {
-    const host = req.headers.host || ''
-    if (!LOOPBACK.test(host)) {
-      res.writeHead(403).end('forbidden')
-      return
+    const addr = normAddr(req.socket.remoteAddress)
+    const sendJson = (status, obj) => res.writeHead(status, HTTP_JSON).end(JSON.stringify(obj))
+    const reject = (status, code, message) => {
+      logReject(req, code, message, addr)
+      sendJson(status, { ok: false, error: code, message })
     }
-    // 跨站写入防护：浏览器给同源请求发 same-origin，别的页面发 cross-site。
-    // 老浏览器不发这个头，那时退回 Origin 比对。
-    const site = req.headers['sec-fetch-site']
-    const origin = req.headers.origin
-    if (req.method === 'POST') {
-      const sameOrigin = !origin || LOOPBACK.test(origin.replace(/^https?:\/\//, ''))
-      if ((site && site !== 'same-origin') || !sameOrigin) {
-        res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
-          .end('{"ok":false,"error":"cross-site write rejected"}')
+    try {
+      if (!hostOk(req.headers.host)) { reject(403, 'forbidden_host', 'Host 不在允许的地址里'); return }
+      if (req.method === 'POST') {
+        // 跨站写入防护：浏览器给同源请求发 same-origin，别的页面发 cross-site；老浏览器不发这个头，退回 Origin 比对。
+        const fetchSite = req.headers['sec-fetch-site']
+        const origin = req.headers.origin
+        const sameOrigin = !origin || origin.replace(/^https?:\/\//, '').toLowerCase() === String(req.headers.host).toLowerCase()
+        if ((fetchSite && fetchSite !== 'same-origin') || !sameOrigin) { reject(403, 'cross_site', '拒绝跨站写入'); return }
+      }
+      const u = new URL(req.url || '/', 'http://x')
+      const route = u.pathname
+
+      if (req.method === 'POST' && route === '/save') {
+        req.resume()
+        if (Date.now() - legacyAt > 60000) {
+          legacyAt = Date.now()
+          say('  ⚠ 有页面在用旧版写回方式（来自 ' + addr + '），请让用户刷新页面')
+        }
+        sendJson(410, { ok: false, error: 'protocol_replaced', message: '写回方式已更换，请刷新页面' })
         return
       }
-    }
-    const url = (req.url || '/').split('?')[0]
 
-    if (req.method === 'GET' && url === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end('{"ok":true}')
-      return
-    }
+      if (route.startsWith('/__anno/')) {
+        await anno(req, res, u, addr, { sendJson, reject })
+        return
+      }
 
-    if ((req.method === 'GET' || req.method === 'HEAD') && (url === '/' || url === '/index.html')) {
-      try {
-        const html = await readFile(file, 'utf8')
-        const headers = {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store',
-          'x-proto-version': await versionOf(file),
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const hit = await site.resolve(route)
+        if (!hit) { res.writeHead(404).end('not found'); return }
+        const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
+        let body
+        if (hit.listing) {
+          body = listingPage(await sharedPrototypes(target))
+        } else {
+          const raw = await readFile(hit.file)
+          const html = raw.toString('utf8')
+          headers['x-proto-version'] = sha16Of(raw)
+          if (isPrototype(html)) {
+            headers['x-proto-layout'] = layoutHash(html)
+            body = await renderServedPage(html, (mark) => {
+              if (warned.has(hit.file)) return
+              warned.add(hit.file)
+              say('  ⚠ ' + path.basename(hit.file) + ' 缺批注框架分区标记（' + mark + '），页面用的是文件里的旧框架，批注写不回')
+            })
+          } else {
+            body = html
+          }
         }
         if (req.method === 'HEAD') res.writeHead(200, headers).end()
-        else res.writeHead(200, headers).end(html)
-      } catch (e) {
-        res.writeHead(500).end(String(e && e.message))
+        else res.writeHead(200, headers).end(body)
+        return
       }
+      res.writeHead(404).end('not found')
+    } catch (e) {
+      if (res.headersSent) { res.end(); return }
+      if (e instanceof BodyTooLarge) {
+        res.writeHead(413, { ...HTTP_JSON, connection: 'close' }).end(JSON.stringify({ ok: false, error: 'payload_too_large', message: '请求体超过 32 MiB' }))
+        req.resume()
+        setTimeout(() => req.destroy(), 2000).unref()
+      } else if (e instanceof SyncError) {
+        reject(e.status, e.errCode, e.message)
+      } else {
+        reject(500, 'write_failed', String((e && e.message) || e))
+      }
+    }
+  })
+
+  // 页面状态、同步、让 AI 调整的四个端点
+  async function anno(req, res, u, addr, { sendJson, reject }) {
+    const route = u.pathname
+    const method = req.method
+    const pageOf = async () => {
+      const hit = await site.resolve(u.searchParams.get('page') || '/')
+      if (!hit || hit.listing) throw new SyncError('page_not_found', 404, '找不到这个页面')
+      return hit.file
+    }
+    const askDisabled = () => reject(404, 'ask_ai_disabled', '这个服务启动时没加 --ask-ai')
+    const waiting = () => askAi && (waiters.size > 0 || (ask.lastWaitEnd > 0 && Date.now() - ask.lastWaitEnd < 5000))
+    const ended = () => { ask.lastWaitEnd = Date.now() }
+    const nameByClient = (data, client) => {
+      const p = data && Array.isArray(data.people) ? data.people.find((x) => Array.isArray(x.clients) && x.clients.includes(client)) : null
+      return p ? p.name : ''
+    }
+
+    if (method === 'GET' && route === '/__anno/status') {
+      const file = await pageOf()
+      const raw = await readFile(file)
+      const html = raw.toString('utf8')
+      const proto = isPrototype(html)
+      const data = proto ? readAnnoBlock(html) : null
+      const people = data && Array.isArray(data.people) ? data.people : []
+      const mine = people.find((p) => Array.isArray(p.clients) && p.clients.includes(u.searchParams.get('client')))
+      sendJson(200, {
+        ok: true, protocol: 1, mode: site.mode, writable: proto, canEditAll: isLoopbackAddr(addr), askAi: !!askAi,
+        version: sha16Of(raw), layout: proto ? layoutHash(html) : null, content: proto ? contentHash(html) : null,
+        people: people.map((p) => ({ name: p.name, prefix: p.prefix })),
+        me: mine ? { name: mine.name, prefix: mine.prefix } : null,
+        waiting: !!waiting(), lastAsk: askAi ? ask.last : null,
+      })
       return
     }
 
-    if (req.method === 'POST' && url === '/save') {
-      try {
-        const body = await readBody(req)
-        if (!/^\s*<!doctype html>/i.test(body) || !body.includes('ANNOTATIONS')) {
-          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
-            .end('{"ok":false,"error":"payload is not a prototype document"}')
-          return
-        }
-        const query = (req.url || '').split('?')[1] || ''
-        const want = req.headers['if-match'] || new URLSearchParams(query).get('v') || ''
-        const outcome = await serializeWrite(async () => {
-          const now = await versionOf(file)
-          if (!want || want !== now) return { stale: true, now, latest: await readFile(file, 'utf8') }
-          await writeAtomic(file, body)
-          return { stale: false, version: await versionOf(file) }
-        })
-        if (outcome.stale) {
-          res.writeHead(409, { 'content-type': 'application/json; charset=utf-8' })
-            .end(JSON.stringify({ ok: false, error: 'stale', version: outcome.now, html: outcome.latest }))
-          process.stdout.write(`  ⚠ 拒绝一次过期写回（页面版本 ${want || '未带'}，磁盘 ${outcome.now}）\n`)
-          return
-        }
+    if (method === 'POST' && route === '/__anno/sync') {
+      const file = await pageOf()
+      if (!isPrototype(await readFile(file, 'utf8'))) throw new SyncError('read_only_page', 403, '这个页面不是原型，只读')
+      let payload
+      try { payload = JSON.parse(await readBody(req)) } catch (e) {
+        if (e instanceof BodyTooLarge) throw e
+        throw new SyncError('bad_payload', 400, '请求体不是 JSON')
+      }
+      if (!isObj(payload)) throw new SyncError('bad_payload', 400, '请求体不是对象')
+      checkPayload(payload.data)
+      const pageLayout = payload.layout === undefined ? null : payload.layout
+      const incoming = { items: [], global: [], replies: [], deleted: [], ...payload.data }
+      const withLayout = (a) => (isObj(a) && !('layout' in a) ? { ...a, layout: pageLayout } : a)
+      incoming.items = incoming.items.map((r) => (isObj(r.anchor) ? { ...r, anchor: withLayout(r.anchor) } : r))
+      incoming.replies = incoming.replies.map((r) => (isObj(r.noteAnchor) ? { ...r, noteAnchor: withLayout(r.noteAnchor) } : r))
+      const result = await writeAnnotations(file, incoming, {
+        origin: 'page', local: isLoopbackAddr(addr), addr, me: payload.me, now: new Date().toISOString(),
+      })
+      if (result.changed) {
         saves += 1
-        process.stdout.write(`  ✓ 第 ${saves} 次写回 ${path.basename(file)}（${body.length} 字节）\n`)
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-          .end(JSON.stringify({ ok: true, version: outcome.version }))
-      } catch (e) {
-        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
-          .end(JSON.stringify({ ok: false, error: String(e && e.message) }))
+        const s = result.stats
+        say('  ✓ ' + path.basename(file) + ' 写入批注：新增 ' + s.added + ' · 更新 ' + s.updated + ' · 删除 ' + s.deleted +
+          ' · 未挂上锚点 ' + result.unanchored.length + '（' + (result.person ? result.person.name : '未署名') + '，' + addr + '）')
       }
+      sendJson(200, {
+        ok: true, changed: result.changed,
+        // 版本是磁盘文件字节的哈希：无变化时是原文件，有变化时是刚写下的这份
+        version: sha16Of(Buffer.from(result.html, 'utf8')), layout: layoutHash(result.html), content: contentHash(result.html),
+        data: result.data,
+        me: result.person ? { name: result.person.name, prefix: result.person.prefix, renamed: result.renamed } : null,
+        ids: result.assigned, marks: result.marks, anchors: result.anchors, unanchored: result.unanchored,
+        denied: result.denied,
+      })
       return
     }
 
+    if (method === 'POST' && route === '/__anno/ask') {
+      if (!askAi) { askDisabled(); return }
+      const file = await pageOf()
+      const html = await readFile(file, 'utf8')
+      if (!isPrototype(html)) throw new SyncError('read_only_page', 403, '这个页面不是原型，只读')
+      let client = ''
+      try { client = String(JSON.parse(await readBody(req)).client || '') } catch (e) { if (e instanceof BodyTooLarge) throw e }
+      const name = nameByClient(readAnnoBlock(html), client)
+      const at = new Date().toISOString()
+      const page = u.searchParams.get('page') || '/'
+      const click = { page, url: 'http://' + req.headers.host + page, file, at, by: { client, name, addr } }
+      if (waiters.size === 0 && !waiting()) throw new SyncError('no_waiter', 409, 'AI 当前没在等，请在对话里告诉 AI')
+      ask.last = { at, name }
+      if (waiters.size) {
+        for (const w of [...waiters]) { clearTimeout(w.timer); waiters.delete(w); w.res.writeHead(200, HTTP_JSON).end(JSON.stringify(click)) }
+        ended()
+      } else {
+        ask.pending = click
+      }
+      say('  → 已通知等待中的 AI：' + path.basename(file) + '，' + (name || '未署名'))
+      sendJson(200, { ok: true, at })
+      return
+    }
+
+    if (method === 'GET' && route === '/__anno/wait') {
+      if (!askAi) { askDisabled(); return }
+      if (!isLoopbackAddr(addr)) { reject(403, 'not_local', '等待命令只接受本机发来的请求'); return }
+      if (ask.pending) {
+        const click = ask.pending
+        ask.pending = null
+        ended()
+        res.writeHead(200, HTTP_JSON).end(JSON.stringify(click))
+        return
+      }
+      const w = { res, timer: setTimeout(() => { waiters.delete(w); ended(); res.writeHead(204).end() }, 25000) }
+      waiters.add(w)
+      res.on('close', () => { if (waiters.delete(w)) { clearTimeout(w.timer); ended() } })
+      return
+    }
     res.writeHead(404).end('not found')
-  })
+  }
 
-  server.on('error', (e) => {
-    if (e && e.code === 'EADDRINUSE') {
-      console.error(`端口 ${opts.port} 被占用，改用随机端口。`)
-      server.listen(0, '127.0.0.1')
-      return
+  await new Promise((resolve, reject) => {
+    const onError = (e) => {
+      if (e && e.code === 'EADDRINUSE' && !strictPort && port !== 0) {
+        console.error('端口 ' + port + ' 被占用，改用随机端口。')
+        server.listen(0, host)
+        return
+      }
+      server.off('error', onError)
+      if (e && e.code === 'EADDRINUSE') reject(new Abort('端口 ' + port + ' 被占用。换一个端口，或不加 --port 用随机端口（共享时端口一变，发出去的链接就失效）。', 1))
+      else if (e && (e.code === 'EADDRNOTAVAIL' || e.code === 'ENOTFOUND')) reject(new Abort('监听地址不可用：' + host + '（本机没有这个地址）', 1))
+      else reject(new Abort('预览服务启动失败：' + (e && e.message), 1))
     }
-    fail(`预览服务启动失败：${e && e.message}`, 1)
+    server.on('error', onError)
+    server.listen(port, host, () => { server.off('error', onError); resolve() })
   })
-
-  server.listen(opts.port, '127.0.0.1', () => {
-    const url = `http://127.0.0.1:${server.address().port}/`
-    console.log(`原型预览：${url}`)
-    console.log(`回写目标：${file}`)
-    console.log('页面里的批注会自动写回上面这个文件，无需任何操作。按 Ctrl+C 结束预览。')
-    if (opts.open) openInBrowser(url)
-  })
+  const actual = server.address().port
+  hostOk = makeHostCheck(host, actual)
 
   const bye = () => {
-    console.log(`\n预览结束，共写回 ${saves} 次。`)
+    console.log('\n预览结束，共写入 ' + saves + ' 次。')
+    for (const w of waiters) clearTimeout(w.timer)
     server.close(() => process.exit(0))
+    server.closeAllConnections()
     setTimeout(() => process.exit(0), 500).unref()
   }
   process.on('SIGINT', bye)
   process.on('SIGTERM', bye)
+  return { server, port: actual }
+}
+
+const askAiNote = (url) => '已开启「让 AI 调整」：请在后台运行 preview.mjs wait ' + url + '，有人点按钮时它会打印页面与点击人并退出。'
+
+async function cmdServe(target, opts) {
+  await readTarget(target)
+  const svc = await startService({ mode: 'serve', target, host: '127.0.0.1', port: opts.port, strictPort: false, askAi: !!opts['ask-ai'] })
+  const url = 'http://127.0.0.1:' + svc.port + '/'
+  console.log('原型预览：' + url)
+  console.log('回写目标：' + target)
+  console.log('页面里的批注会自动写进上面这个文件，无需任何操作。按 Ctrl+C 结束预览。')
+  if (opts['ask-ai']) console.log(askAiNote(url))
+  if (opts.open) openInBrowser(url)
+}
+
+async function cmdShare(rel, opts) {
+  let dir
+  try {
+    dir = realpathSync(rel)
+    if (!(await stat(dir)).isDirectory()) throw new Error('not a directory')
+  } catch {
+    fail('共享目录不存在或不是目录：' + rel, 1)
+  }
+  const host = opts.host || '127.0.0.1'
+  const svc = await startService({ mode: 'share', target: dir, host, port: opts.port, strictPort: opts.port > 0, askAi: !!opts['ask-ai'] })
+  const wildcard = WILDCARD_HOSTS.includes(host)
+  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host)
+  const bases = wildcard
+    ? localAddresses().filter((a) => a.family === '4' && !a.internal).map((a) => a.address)
+    : [host]
+  if (!bases.length) bases.push('127.0.0.1')
+  const pages = await sharedPrototypes(dir)
+  console.log('共享目录：' + dir)
+  for (const b of bases) {
+    const root = 'http://' + hostLabel(b) + ':' + svc.port
+    console.log('通过 ' + b + ' 访问：')
+    if (!pages.length) console.log('  （目录里还没有原型页）')
+    for (const p of pages) console.log('  ' + p.title + '  ' + root + '/' + encodeURIComponent(p.name))
+    console.log('  原型列表  ' + root + '/')
+  }
+  if (!loopback) console.log('⚠ 局域网内能访问这个地址的人都能打开并批注这些原型（没有口令）。')
+  if (!(opts.port > 0)) console.log('建议用 --port 固定端口：端口一变，发出去的链接和同事浏览器里暂存的批注都会对不上。')
+  const local = 'http://127.0.0.1:' + svc.port + '/'
+  if (wildcard || loopback) console.log('本机地址：' + local + '（作者用它打开才有修改、删除所有人批注的权限）')
+  if (opts['ask-ai']) console.log(askAiNote(local))
+  console.log('页面里的批注会自动写进各原型文件。按 Ctrl+C 结束共享。')
+  if (opts.open && (wildcard || loopback)) openInBrowser(local)
+}
+
+/* ────────────────── import / wait ────────────────── */
+
+// 来源是"复制 JSON"导出的 JSON（新旧格式）或下载的 HTML 副本；统一成合并函数吃的批注数据。
+function incomingFromSource(text) {
+  const t = text.trim()
+  if (t.startsWith('{')) {
+    let j
+    try { j = JSON.parse(t) } catch { fail('来源不是合法的 JSON', 2) }
+    if (isObj(j) && (j.kind === 'prd-annotations-export' || Array.isArray(j.items) || Array.isArray(j.global))) return j
+    fail('来源既不是复制 JSON 导出的内容，也不是原型 HTML 副本', 2)
+  }
+  if (!markRange(text, 'SCREENS') || !markRange(text, 'ANNOTATIONS')) fail('来源既不是复制 JSON 导出的内容，也不是原型 HTML 副本', 2)
+  const raw = readAnnoBlock(text)
+  if (!raw) fail('HTML 副本里的批注块读不到', 2)
+  // 副本里每个批注挂在哪个标签上：用该标签的序号、指纹与副本的版面哈希作定位信息
+  const data = upgradeData(raw)
+  const idx = anchorIndex(text)
+  const userAt = new Map()
+  const noteAt = new Map()
+  idx.tags.forEach((tag, i) => {
+    const u = attrOf(tag, 'data-anno-user')
+    if (u) for (const id of tokensOf(u.value)) if (!userAt.has(id)) userAt.set(id, i)
+    const n = attrOf(tag, 'data-anno-id')
+    if (n && n.value && !noteAt.has(n.value)) noteAt.set(n.value, i)
+  })
+  const loc = (i) => ({ pos: i, fp: idx.fps[i], layout: idx.layout })
+  for (const it of data.items) if (userAt.has(it.id)) it.anchor = loc(userAt.get(it.id))
+  for (const r of data.replies) if (noteAt.has(r.noteId)) r.noteAnchor = loc(noteAt.get(r.noteId))
+  return data
+}
+
+async function cmdImport(target, sourceArg) {
+  if (!sourceArg) fail('import 需要两个参数：import <原型> <来源>')
+  const text = await readFile(path.resolve(sourceArg), 'utf8').catch(() => fail('读不到来源：' + sourceArg, 1))
+  const incoming = incomingFromSource(text)
+  const r = await writeAnnotations(target, incoming, { origin: 'import', local: true, addr: '', now: new Date().toISOString() })
+  console.log('新增 ' + r.stats.added + ' · 更新 ' + r.stats.updated + ' · 删除 ' + r.stats.deleted + ' · 未挂上锚点 ' + r.unanchored.length)
+  for (const it of r.lost) {
+    console.log('  未挂上锚点：' + (it.mark ? '[' + it.id + ' · ' + it.mark + ']' : '[' + it.id + ']') + ' ' + (it.screen || '本页') + ' › ' + (it.tag || '?') + ' "' + (it.label || '') + '"：' + it.text)
+  }
+  for (const m of r.marksChanged) console.log('  来源 ' + m.from + ' 记为 ' + m.to)
+  if (r.lost.length) console.log('  未挂上锚点的批注：按屏名、元素文字与结构路径找到元素，用 slot 把 data-anno-user 写上（check 也会提醒）。')
+}
+
+async function cmdWait(raw) {
+  let base
+  try {
+    base = new URL(raw)
+    if (!/^https?:$/.test(base.protocol)) throw new Error('protocol')
+  } catch {
+    fail('wait 需要服务地址，形如 http://127.0.0.1:<端口>/', 2)
+  }
+  const url = new URL('/__anno/wait', base)
+  for (;;) {
+    let res
+    let body = null
+    try {
+      res = await fetch(url)
+      if (res.status !== 204) body = await res.json().catch(() => null)
+    } catch {
+      fail('连不上 ' + base.origin + '（服务没开或已停止）', 1)
+    }
+    if (res.status === 204) continue
+    if (res.status === 200 && body) {
+      const by = body.by || {}
+      const bits = [by.client ? '浏览器 ' + by.client : '', by.addr].filter(Boolean).join('，')
+      console.log('收到「让 AI 调整」：页面 ' + body.page + '（原型文件 ' + body.file + '），点击人 ' + (by.name || '（未署名）') +
+        (bits ? '（' + bits + '）' : '') + '，' + new Date(body.at).toLocaleString('zh-CN', { hour12: false }))
+      console.log('下一步：annotations ' + body.file + ' 取批注，处理完逐条 reply，然后重新运行 wait。')
+      return
+    }
+    if (res.status === 404 && body && body.error === 'ask_ai_disabled') fail('这个服务启动时没加 --ask-ai，页面上没有让 AI 调整按钮。', 1)
+    if (res.status === 404) fail('这个地址不是本工具的预览服务（没有 /__anno/wait）。', 1)
+    if (res.status === 403 && body && body.error === 'not_local') fail('等待命令只被本机回环地址接受，请改用 http://127.0.0.1:<端口>/ 这个地址。', 1)
+    fail('服务返回了意料之外的响应：' + res.status, 1)
+  }
 }
 
 /* ────────────────── argv ────────────────── */
@@ -1960,7 +2331,15 @@ const HELP = `原型工具（dw-prd）
   reply  <文件> --to <id> (--text <文本> | --from <文件>)
          在一条用户意见下追加 AI 回复：u<n> 元素批注 / g<n> 全局反馈 / a<n> AI 说明上的用户回复
   check  <文件> [--json]                                交付前自检（P0 存在则退出码 1）
-  serve  <文件> [--port <n>] [--no-open]                起预览服务，页面批注自动写回该文件
+  serve  <文件> [--port <n>] [--ask-ai] [--no-open]       起本机预览服务，页面批注自动写进该文件
+  share  <目录> [--host <地址>] [--port <n>] [--ask-ai] [--no-open]
+         把目录第一层的原型共享到局域网：同事在浏览器里打开就能批注，批注写进各原型文件。
+         --host 缺省 127.0.0.1（只有本机能开），给 0.0.0.0 才对局域网开放；共享时用 --port 固定端口
+  import <原型> <来源>
+         把同事发来的"复制 JSON"内容（新旧格式都行）或下载的 HTML 副本并回原型：同一条只留一份，按名字认回人
+  wait   <服务地址>
+         要加了 --ask-ai 的服务才有用：等页面点「让 AI 调整」，收到后打印页面与点击人并退出 0
+  --ask-ai  让页面工具栏出现「让 AI 调整」按钮（默认不显示）；serve 与 share 都认
 
 不带子命令时等价于 serve。`
 
@@ -1973,6 +2352,9 @@ function parseArgs(argv) {
     else if (a === '--anno-right') fail('--anno-right 已废除（2.12.0）：屏在画布上矩阵排列，屏注解区一律挂在该屏下方。\n去掉这个参数重跑即可，版式不受影响。', 2)
     else if (a === '--with-baseline') out['with-baseline'] = true
     else if (a === '--json') out.json = true
+    else if (a === '--ask-ai') out['ask-ai'] = true
+    else if (a === '--host') { out.host = argv[++i]; if (!out.host) fail('--host 需要一个地址', 2) }
+    else if (a.startsWith('--host=')) out.host = a.slice(7)
     else if (a === '--with-css') out['with-css'] = true
     else if (a === '--agreed') out.agreed = true
     else if (a === '--drop-anchors') out['drop-anchors'] = true
@@ -2004,14 +2386,16 @@ async function main() {
     process.exitCode = opts.help ? 0 : 2
     return
   }
-  const known = ['init', 'screen', 'slot', 'extract', 'annotations', 'reply', 'check', 'serve']
+  const known = ['init', 'screen', 'slot', 'extract', 'annotations', 'reply', 'check', 'serve', 'share', 'import', 'wait']
   let cmd = 'serve'
   let file = opts._[0]
   if (known.includes(opts._[0])) {
     cmd = opts._[0]
     file = opts._[1]
   }
-  if (!file) fail(`${cmd} 需要一个原型文件路径\n\n${HELP}`)
+  if (!file) fail(`${cmd} 需要${cmd === 'wait' ? '服务地址' : cmd === 'share' ? '一个目录' : '一个原型文件路径'}\n\n${HELP}`)
+  // wait 的位置参数是网址，MUST NOT 当成文件路径解析
+  if (cmd === 'wait') return cmdWait(file)
   const target = path.resolve(file)
 
   if (cmd === 'init') return cmdInit(target, opts)
@@ -2021,6 +2405,8 @@ async function main() {
   if (cmd === 'annotations') return cmdAnnotations(target, opts)
   if (cmd === 'reply') return cmdReply(target, opts)
   if (cmd === 'check') return cmdCheck(target, opts)
+  if (cmd === 'share') return cmdShare(target, opts)
+  if (cmd === 'import') return cmdImport(target, opts._[2])
   return cmdServe(target, opts)
 }
 
