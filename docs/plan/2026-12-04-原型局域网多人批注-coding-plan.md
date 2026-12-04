@@ -49,7 +49,7 @@ authority_refs:
 
 **Slice:** 批注数据的合并、署名、定位、校验、加锁写入，全部是可直接 import 的纯函数，`slot` / `reply` / `screen` 接上锁与多值锚点。 ｜ **依赖：** 无
 
-**满足:** FR-005, FR-006, FR-007, FR-008, FR-009, FR-010, FR-026, FR-027, FR-028, FR-029, FR-030, FR-032
+**满足:** FR-005, FR-006, FR-007, FR-008, FR-009, FR-010, FR-026, FR-027, FR-028, FR-029, FR-030, FR-031, FR-032
 
 **Files:**
 - Modify: `dw-system/skills/dw-prd/scripts/preview.mjs`（新增上述导出；`cmdSlot`、`cmdReply`、`cmdScreen`、`cmdCheck`、`cmdAnnotations`、`anchorLines`、`appendReply`）
@@ -141,13 +141,15 @@ authority_refs:
 
 ## 替换清单核销（来自 spec §8.2）
 
+实测引用数是在 `dw-system/`、`install.mjs`、`engineering-context/`、`docs/REQUIREMENTS.md`、`docs/TODO.md` 里按旧名字 grep 的命中行数，不含 `test/` 里断言"已删除"的反向用例与旧框架夹具 `test/fixtures/prototype-legacy-framework/`（夹具里保留旧实现是故意的）。
+
 | 被取代物 | 删除任务 | 实测引用数 | 核销 |
 |---|---|---|---|
-| `cmdServe` 的 `POST /save` 旧分支、`GET /health`、`serializeWrite`、`LOOPBACK`、单文件路由、`cmdReply` 重读循环 | Task 2、Task 3 | 待测 | ⏳ |
-| `anno.js` 的 `write`、`serializeWith`、`adoptLatest`、`mergeById`、`retry`、`retryTimer`、`servedOk`、`explainOnce`、`docVersion`、整页 `sendBeacon`、按 `updatedAt` 的 `load`、旧 `copyJson` | Task 4 | 待测 | ⏳ |
-| `anno.css` 的 `z-index: 880`、中性灰已回复；`UI原型纪律.md` §8.4 的"上限是 880" | Task 1、Task 4 | 待测 | ⏳ |
-| 卡片陷阱项与两行旧描述、`docs/TODO.md` 第 45 行 | Task 5 | 待测 | ⏳ |
-| 现有测试中锁旧协议的用例（表一） | Task 3、Task 4 | 待测 | ⏳ |
+| `cmdServe` 的 `POST /save` 旧分支（现只回 410）、`GET /health`、`serializeWrite`、`LOOPBACK`、单文件路由、`cmdReply` 重读循环 | Task 2、Task 3 | 0（`serializeWrite` / `LOOPBACK` / `If-Match` / `/health` 在 `dw-system/` 与 `install.mjs` 零命中；`preview.mjs` 里无重读循环）；`test/` 另有 3 处反向断言 | ✅ |
+| `anno.js` 的 `write`、`serializeWith`、`adoptLatest`、`mergeById`、旧 `retry` 与固定 4 秒重试、`servedOk`、`explainOnce`、`docVersion`、整页 `sendBeacon("save?v=…")`、按 `updatedAt` 的 `load`、旧 `copyJson` | Task 4 | 0（框架目录零命中；`retryTimer` 现在是退避重试的新计时器，同名不同物） | ✅ |
+| `anno.css` 的 `z-index: 880`、中性灰已回复；`UI原型纪律.md` §8.4 的"上限是 880" | Task 1、Task 4 | 0（`dw-system/`、`engineering-context/`、`docs/REQUIREMENTS.md` 里 880 作上限的写法零命中） | ✅ |
+| 卡片陷阱项与旧描述（`mergeById`、页面算哈希判冲突、版本化写回）、`docs/TODO.md` 第 45 行 | Task 5 | 0（`engineering-context/` 零命中；`docs/TODO.md` 里图钉被遮挡条目已删） | ✅ |
+| 现有测试中锁旧协议的用例（表一） | Task 3、Task 4 | 0（`test/prototype-preview.test.mjs`、`prototype-annotations.test.mjs` 里旧协议用例已替换为新协议用例；剩余命中均为"已删除"反向断言） | ✅ |
 
 ## 完成与自动合并
 
