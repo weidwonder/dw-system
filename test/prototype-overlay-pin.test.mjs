@@ -48,7 +48,7 @@ test('图钉层级低于浮层最小层级，纪律写明浮层 MUST 显式写�
   assert.ok(j > i, '结束锚点失效：UI原型纪律.md 的 §8.5')
   const sec = discipline.slice(i, j)
   assert.ok(
-    new RegExp(`浮层[^\\n]{0,40}不小于 ${OVERLAY_MIN}`).test(sec),
+    new RegExp(`显式写[^\\n]{0,40}不小于 ${OVERLAY_MIN}`).test(sec),
     `纪律 §8.4 MUST 写明浮层层级不小于 ${OVERLAY_MIN}`,
   )
 })

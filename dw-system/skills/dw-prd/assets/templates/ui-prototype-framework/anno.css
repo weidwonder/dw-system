@@ -91,9 +91,10 @@
       top: 2px !important;
       bottom: auto !important;
       left: auto !important;
-      /* 高于原型自定义内容，低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
-         / .anno-pop(1000) / .anno-cursor(1100)，因此不会反过来遮住框架自己的 UI。 */
-      z-index: 880 !important;
+      /* 层级 1：压过没有层级的兄弟元素，又低于纪律要求浮层显式写的 2 及以上，所以弹窗、抽屉盖住
+         宿主时也盖住图钉。同时低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
+         / .anno-pop(1000) / .anno-cursor(1100)，不会遮住框架自己的 UI。 */
+      z-index: 1 !important;
       display: flex !important;
       align-items: center !important;
       justify-content: center !important;
