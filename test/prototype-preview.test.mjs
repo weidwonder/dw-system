@@ -985,7 +985,7 @@ test('用户最后说话或还没人回 = 待处理，annotations 开头给出�
   const text = run('annotations', file).out
   assert.match(text, /^待处理 3 条/)
   assert.match(text, /\[u1\] 待处理/)
-  assert.match(text, /AI：改了[\s\S]*用户：还不够/, '对话 MUST 按顺序列出并标明说话方')
+  assert.match(text, /AI：改了[\s\S]*（未署名）：还不够/, '对话 MUST 按顺序列出并标明说话方，没有署名的旧记录标（未署名）')
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -1012,13 +1012,13 @@ test('reply 的失败路径一律非 0 退出且文件字节不变', () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('旧框架生成的原型照写回复，并提示页面上看不到', () => {
+test('旧框架生成的原型照写回复，并提示直接双击打开看不到、经 serve 或 share 打开看得到', () => {
   const { dir, file } = threadFixture({ items: [U1] })
   const html = readFileSync(file, 'utf8').replace(/function openThread\(/g, 'function openEditor(')
   writeFileSync(file, html)
   const r = run('reply', file, '--to', 'u1', '--text', '已改')
   assert.equal(r.code, 0)
-  assert.match(r.out, /页面上看不到 AI 回复/)
+  assert.match(r.out, /直接双击打开看不到 AI 回复，经 serve 或 share 打开看得到/)
   assert.equal(readAnnotations(readFileSync(file, 'utf8')).items[0].thread[0].text, '已改')
   rmSync(dir, { recursive: true, force: true })
 })
