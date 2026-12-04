@@ -153,7 +153,7 @@ flowchart LR
 ## 9. 通信契约（冻结到集成粒度）
 
 - 端点前缀 `/__anno/`：`GET /__anno/status?page=<页面路径>`、`POST /__anno/sync?page=<页面路径>`、`POST /__anno/ask?page=<页面路径>`、`GET /__anno/wait`（只认本机）。请求与响应形状见技术 spec §3。
-- 页面响应头：`x-proto-version`（磁盘文件内容哈希，沿用）、`x-proto-layout`（界面区去掉锚点属性后的哈希）。
+- 页面响应头：`x-proto-version`（磁盘文件内容哈希，沿用）；界面区去掉锚点属性后的版面哈希由状态端点的 `layout` 提供。
 - 页面里的序号戳：`data-anno-pos="<序号>:<指纹>"`，只出现在响应里。
 - 批注数据 schema `prd-annotations@2`：在 @1 之上，每条记录加 `uid`、`from`（指向批注人名单）、`editedAt`，元素批注与全局反馈加 `mark`，元素批注可带 `unanchored`，顶层加 `people` 与 `deleted`。@1 的文件照读，第一次写入时补齐。
 - 命令行开关 `--ask-ai`（`serve` 与 `share`）；`reply --to` 接受标记。
