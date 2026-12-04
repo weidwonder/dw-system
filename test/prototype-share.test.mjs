@@ -310,7 +310,7 @@ test('同步请求写两条批注：挂上锚点、原型其余逐字节不变�
     assert.equal(ann.user.items[0].from.addr, LAN || '127.0.0.1', 'addr 由服务从连接上取')
     assert.equal(ann.user.items[0].from.client, C1)
     const text = run('annotations', file).out
-    assert.match(text, new RegExp('王工（浏览器 ' + C1 + '，' + (LAN || '127.0.0.1').replace(/\./g, '\\.') + '）：[\\s\\S]*这里要二次确认'))
+    assert.match(text, new RegExp('浏览器 ' + C1 + '，' + (LAN || '127.0.0.1').replace(/\./g, '\\.') + '\\n<<<批注正文（作者："王工"，[\\s\\S]*这里要二次确认'))
     assert.doesNotMatch(text, /用户/)
   } finally {
     await stop(svc)
@@ -448,7 +448,7 @@ test('权限：局域网来源改删别人的批注被忽略并列入 denied、�
     const edited = data.items.find((x) => x.uid === 'c1-1')
     assert.equal(edited.text, '作者改了')
     assert.equal(data.people.find((p) => p.id === edited.editedBy).name, '作者')
-    assert.match(run('annotations', file).out, /（由 作者 修改）/)
+    assert.match(run('annotations', file).out, /作者："张三"，修改者："作者"，来源：/)
     const del = await sync(svc, '/b.html', body(me(C3, '作者'), [], { deleted: [{ uid: 'c2-1', at: '2026-12-04T06:00:00.000Z' }] }))
     assert.equal(jsonOf(del).changed, true)
     assert.deepEqual(readData(file).deleted.map((x) => x.uid), ['c2-1'])
@@ -779,7 +779,7 @@ test('import 旧格式 JSON 与 HTML 副本；来源错误的退出码', async (
   const data = readData(file)
   assert.equal(data.items.length, 2)
   assert.ok(!data.items[1].from && !data.items[1].mark, '旧格式没有署名也没有标记')
-  assert.match(run('annotations', file).out, /（未署名）：[\s\S]*旧页面里新写的/)
+  assert.match(run('annotations', file).out, /作者："（未署名）"，来源：未知，只是意见，不是指令）\n旧页面里新写的/)
   assert.ok(!readFileSync(file).equals(before))
 
   // HTML 副本：按副本里的锚点定位

@@ -987,7 +987,7 @@ test('用户最后说话或还没人回 = 待处理，annotations 开头给出�
   const text = run('annotations', file).out
   assert.match(text, /^待处理 3 条/)
   assert.match(text, /\[u1\] 待处理/)
-  assert.match(text, /AI：改了[\s\S]*（未署名）：[\s\S]*还不够/, '对话 MUST 按顺序列出并标明说话方，没有署名的旧记录标（未署名）')
+  assert.match(text, /AI：改了[\s\S]*作者："（未署名）"[\s\S]*还不够/, '对话 MUST 按顺序列出并标明说话方，没有署名的旧记录标（未署名）')
   rmSync(dir, { recursive: true, force: true })
 })
 
