@@ -2,11 +2,11 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-09-17'
+last_confirmed: '2026-12-04'
 authority_refs:
   - 'ui-prototype.html ANNO-FRAMEWORK:CSS 区 [data-anno-host] 与 .anno-pin 的定位与层级规则'
   - 'ANNO-FRAMEWORK:JS 区 attach() 施加 data-anno-host 的条件'
-  - 'UI原型纪律.md §8.4 自定义样式对 z-index 的取值上限约定'
+  - 'UI原型纪律.md §8.4 自定义样式对 z-index 的取值上限约定（当时口径：严格小于 880；2026-12-04 起图钉层级为 1，浮层须显式写不小于 2、严格小于 890，见 docs/decisions/0014-原型批注改为服务端合并写回.md）'
 ---
 
 # Lean Change Spec（一页）— 批注框架不再改写绝对定位元素，图钉不再被裁切或遮挡
@@ -28,7 +28,7 @@ authority_refs:
 - FR-001 —— 被批注元素本来不是 `static` 定位时，批注框架 MUST NOT 改变它的定位方式；批注前后该元素的渲染位置逐像素相同。
 - FR-002 —— 被批注元素处在 `overflow: auto | hidden` 的祖先容器内时，图钉 MUST 完整可见、MUST NOT 被该容器裁切。
 - FR-003 —— 图钉的层级 MUST 高于原型自定义内容，同时 MUST 低于批注框架自身的工具栏、设计说明面板、弹窗与拾取光标，MUST NOT 遮挡它们。
-- FR-004 —— 上述三条 MUST NOT 改变批注的数据表达：`data-anno` / `data-anno-kind` / `data-anno-user` / `data-anno-id` 的语义与 `prd-annotations@1` schema 一律不变，存量原型里已写下的批注仍能被 `annotations` 命令原样读回。
+- FR-004 —— 上述三条 MUST NOT 改变批注的数据表达：`data-anno` / `data-anno-kind` / `data-anno-user` / `data-anno-id` 的语义与 `prd-annotations@1` schema 一律不变，存量原型里已写下的批注仍能被 `annotations` 命令原样读回。（当时口径：schema 为 @1；2026-12-04 起 schema 为 `prd-annotations@2`，@1 文件照读、第一次产生改动的写入时升到 @2，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`。）
 
 ## 为什么
 
@@ -38,8 +38,8 @@ authority_refs:
 
 - `ai-dev-system/skills/ai-prd/assets/templates/ui-prototype-framework/anno.js:447-490`（`attach()`，行号为改后坐标）—— 只有 `getComputedStyle(host).position === "static"` 时才加 `data-anno-host`；图钉的水平偏移改为贴内侧。
 - `ai-dev-system/skills/ai-prd/assets/templates/ui-prototype-framework/anno.css:61`（`[data-anno-host="rel"]`）—— 规则本身保留，注释写明它只作用于本来是 `static` 的元素。
-- `ai-dev-system/skills/ai-prd/assets/templates/ui-prototype-framework/anno.css:63-93`（`.anno-pin`）—— `top: -6px` → `top: 2px`（贴内侧，`overflow` 裁不掉）；`z-index: 60` → `880`。
-- `ai-dev-system/skills/ai-prd/references/UI原型纪律.md` §8.4 —— 补两条：自定义样式的 `z-index` MUST NOT ≥ 880（880 起是批注框架自留层）；绝对定位控件可以直接写进 `custom` 插槽，框架不会改写它的定位。
+- `ai-dev-system/skills/ai-prd/assets/templates/ui-prototype-framework/anno.css:63-93`（`.anno-pin`）—— `top: -6px` → `top: 2px`（贴内侧，`overflow` 裁不掉）；`z-index: 60` → `880`。（当时口径：图钉层级 880；2026-12-04 起图钉层级为 1，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`。）
+- `ai-dev-system/skills/ai-prd/references/UI原型纪律.md` §8.4 —— 补两条：自定义样式的 `z-index` MUST NOT ≥ 880（880 起是批注框架自留层）；绝对定位控件可以直接写进 `custom` 插槽，框架不会改写它的定位。（当时口径：上限 880；2026-12-04 起浮层须显式写不小于 2、严格小于 890，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`。）
 - `engineering-context/cards/ai-dev-system.md#原型容器（ui-prototype.html）` —— 对外接口补批注图钉的定位与层级契约，陷阱项补 z-index 上限。
 - `test/prototype-annotations.test.mjs` —— 新增本次三条不变式的机器闸。
 
@@ -58,7 +58,7 @@ authority_refs:
 ## 兼容取舍（用户拍板，定稿前必填）
 
 - **图钉从元素外侧移到内侧** —— 谁在依赖：所有已产出原型的视觉观感（图钉会压住被批注元素右上角一小块内容，而不是浮在其外）—— 用户决定：不兼容（直接改，不留开关）—— 确认于 2026-08-27
-- **图钉 z-index 由 60 提到 880** —— 谁在依赖：作者在 `custom` 插槽里写了 `z-index` 介于 60 与 880 之间、原本能盖住图钉的自定义元素 —— 用户决定：不兼容（这正是缺陷 2 要修的行为），配套在 §8.4 写明自定义样式的取值上限 —— 确认于 2026-08-27
+- **图钉 z-index 由 60 提到 880** —— 谁在依赖：作者在 `custom` 插槽里写了 `z-index` 介于 60 与 880 之间、原本能盖住图钉的自定义元素 —— 用户决定：不兼容（这正是缺陷 2 要修的行为），配套在 §8.4 写明自定义样式的取值上限 —— 确认于 2026-08-27（当时口径：图钉 880、自定义样式须低于 880；2026-12-04 起图钉层级为 1、浮层须显式写不小于 2，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`）
 - **存量已产出的原型不做框架区迁移** —— 谁在依赖：已经在用的原型文件 —— 用户决定：不迁移，存量沿用缺陷报告里的作者侧临时规避；需要修好的重新 `init` 一份 —— 确认于 2026-08-27
 
 ## 替换清单（本次淘汰了什么）
@@ -67,7 +67,7 @@ authority_refs:
 |---|---|---|---|---|
 | `attach()` 里无条件 `setAttribute("data-anno-host")` | 代码分支 | 按 computed position 判定后再加 | 删除 | — |
 | `.anno-pin { top: -6px }` 外侧定位 | CSS 取值 | `top: 2px` 内侧定位 | 删除 | — |
-| `.anno-pin { z-index: 60 }` | CSS 取值 | `z-index: 880` | 删除 | — |
+| `.anno-pin { z-index: 60 }` | CSS 取值 | `z-index: 880`（2026-12-04 起为 1，见 docs/decisions/0014-原型批注改为服务端合并写回.md） | 删除 | — |
 
 ## 验收标准（可判定，含边界/失败用例）
 
