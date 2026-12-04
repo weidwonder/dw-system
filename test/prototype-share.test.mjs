@@ -114,6 +114,12 @@ const mkDir = () => mkdtempSync(path.join(tmpdir(), 'proto-share-'))
 const readData = (file) => JSON.parse(readFileSync(file, 'utf8').match(/id="anno-data">([\s\S]*?)<\/script>/)[1])
 
 const get = (svc, route, o = {}) => rawReq({ port: svc.port, route, ...o })
+// 取页面并带上版面哈希：版面哈希只从 /__anno/status 读，响应头不再带
+const getPage = async (svc, route, o = {}) => {
+  const r = await get(svc, route, o)
+  r.layout = (await status(svc, route, '', o)).layout
+  return r
+}
 const post = (svc, route, obj, o = {}) => rawReq({ port: svc.port, route, method: 'POST', headers: { 'content-type': 'application/json', ...(o.headers || {}) }, body: typeof obj === 'string' ? obj : JSON.stringify(obj), ...o, ...{} })
 const status = async (svc, page, client = '', o = {}) => jsonOf(await get(svc, '/__anno/status?page=' + encodeURIComponent(page) + '&client=' + client, o))
 const sync = (svc, page, body, o = {}) => post(svc, '/__anno/sync?page=' + encodeURIComponent(page), body, o)
@@ -124,7 +130,7 @@ const body = (m, items = [], extra = {}, layout = null) => ({ schema: 'prd-annot
 function locFor(res, id) {
   const m = res.text.match(new RegExp('<button data-anno-pos="(\\d+):([0-9a-f]{8})"[^>]*id="' + id + '"'))
   assert.ok(m, '发出的页面里 #' + id + ' 应带序号戳')
-  return { pos: Number(m[1]), fp: m[2], layout: res.headers['x-proto-layout'] }
+  return { pos: Number(m[1]), fp: m[2], layout: res.layout }
 }
 // 把批注块正文与锚点属性去掉后的整份文件：独立于被测实现的另一份归一化
 const bare = (html) => html.replace(/(id="anno-data">)[\s\S]*?(<\/script>)/, '$1$2').replace(/\sdata-anno-(?:user|id)="[^"]*"/g, '')
@@ -165,7 +171,9 @@ test('share：每页带当前框架与序号戳；根路径看 index.html 或生
       assert.equal(r.status, 200)
       assert.ok(r.text.includes(annoJs), '发出的页面带当前框架')
       assert.match(r.text, /data-anno-pos="\d+:[0-9a-f]{8}"/, '带序号戳')
-      assert.ok(r.headers['x-proto-version'] && r.headers['x-proto-layout'])
+      assert.ok(r.headers['x-proto-version'])
+      assert.equal(r.layout, undefined, '版面哈希不再放响应头')
+      assert.match((await status(svc, '/' + n + '.html')).layout, /^[0-9a-f]{8,}$/, '版面哈希在 status 里')
       assert.equal(r.headers['cache-control'], 'no-store')
       assert.equal(readFileSync(path.join(dir, n + '.html'), 'utf8'), disk, '磁盘文件不变')
     }
@@ -274,12 +282,12 @@ test('同步请求写两条批注：挂上锚点、原型其余逐字节不变�
   const svc = await startOpen(dir)
   try {
     const o = originOf(svc)
-    const page = await get(svc, '/b.html', o)
+    const page = await getPage(svc, '/b.html', o)
     const forged = { from: { person: 'p9', client: 'ffffffff', addr: '6.6.6.6' }, mark: '伪造1', id: 'u1" onclick="x' }
     const res = await sync(svc, '/b.html', body(me(C1, '王工'), [
       note('c1-1', '这里要二次确认', { anchor: locFor(page, 'go'), ...forged }),
       note('c1-2', '第二条', { anchor: locFor(page, 'stop'), label: '批量驳回' }),
-    ], {}, page.headers['x-proto-layout']), o)
+    ], {}, page.layout), o)
     assert.equal(res.status, 200, res.text)
     const j = jsonOf(res)
     assert.equal(j.changed, true)
@@ -287,7 +295,7 @@ test('同步请求写两条批注：挂上锚点、原型其余逐字节不变�
     assert.deepEqual(j.marks, { 'c1-1': '王1', 'c1-2': '王2' })
     assert.deepEqual(j.unanchored, [])
     assert.equal(j.me.name, '王工')
-    assert.ok(j.version && j.layout === page.headers['x-proto-layout'], '写批注不改版面哈希')
+    assert.ok(j.version && j.layout === page.layout, '写批注不改版面哈希')
     const disk = readFileSync(file, 'utf8')
     assert.match(disk, /<button data-anno-user="u1" class="btn" id="go">/)
     assert.match(disk, /<button data-anno-user="u2" class="btn" id="stop">/)
@@ -316,8 +324,8 @@ test('两个同步请求并发各带一条新批注，同时运行 slot --set su
   mkProto(file)
   const svc = await startShare(dir)
   try {
-    const page = await get(svc, '/b.html')
-    const L = page.headers['x-proto-layout']
+    const page = await getPage(svc, '/b.html')
+    const L = page.layout
     const [a, b, s] = await Promise.all([
       sync(svc, '/b.html', body(me(C1, '王工'), [note('c1-1', 'A', { anchor: locFor(page, 'go') })], {}, L)),
       sync(svc, '/b.html', body(me(C2, '张三'), [note('c2-1', 'B', { anchor: locFor(page, 'go') })], {}, L)),
@@ -344,9 +352,9 @@ test('作者改稿后，基于旧版面的同步请求不改动界面：批注�
   mkProto(file)
   const svc = await startShare(dir)
   try {
-    const page = await get(svc, '/b.html')
+    const page = await getPage(svc, '/b.html')
     const stale = { go: locFor(page, 'go') }
-    const L = page.headers['x-proto-layout']
+    const L = page.layout
     // 作者在前面插入元素：序号整体平移，版面哈希变
     assert.equal(run('slot', file, '--set', 'screens', '--text', relScreens('<h2>新标题</h2>' + INNER)).code, 0)
     const before = readFileSync(file, 'utf8')
@@ -381,7 +389,7 @@ test('服务端接受 layout 为 null 的定位信息（页面自己数的序号
   mkProto(file)
   const svc = await startShare(dir)
   try {
-    const page = await get(svc, '/b.html')
+    const page = await getPage(svc, '/b.html')
     const loc = locFor(page, 'stop')
     const res = await sync(svc, '/b.html', body(me(C1, '王工'), [note('c1-1', 'x', { anchor: { pos: 9999, fp: loc.fp, layout: null } }), note('c1-2', 'y', { anchor: { pos: 1, fp: 'deadbeef', layout: null } })]))
     const j = jsonOf(res)
@@ -460,12 +468,12 @@ test('旧框架原型：GET 返回当前框架且磁盘不变；同步写入后�
   assert.ok(original.includes('fetch("save"') && !original.includes('/__anno/sync'), '夹具确是旧框架')
   const svc = await startShare(dir)
   try {
-    const page = await get(svc, '/legacy.html')
+    const page = await getPage(svc, '/legacy.html')
     assert.ok(page.text.includes(annoJs), '发出的页面换上了当前框架')
     assert.ok(!page.text.includes('fetch("save"'), '旧的整页写回已不在')
     assert.match(page.text, /data-anno-pos="/)
     assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
-    const res = await sync(svc, '/legacy.html', body(me(C1, '王工'), [note('c1-1', '新批注', { label: '批量驳回', anchor: locIn(original, /^<button class="btn">$/) })], {}, page.headers['x-proto-layout']))
+    const res = await sync(svc, '/legacy.html', body(me(C1, '王工'), [note('c1-1', '新批注', { label: '批量驳回', anchor: locIn(original, /^<button class="btn">$/) })], {}, page.layout))
     assert.equal(res.status, 200, res.text)
     const disk = readFileSync(file, 'utf8')
     assert.equal(bare(disk), bare(original), '去掉批注块与锚点属性后与原文件逐字节相同')
@@ -586,8 +594,8 @@ test('reply 之后状态端点 version 变而 content 不变，slot 之后 conte
   mkProto(file)
   const svc = await startShare(dir)
   try {
-    const page = await get(svc, '/b.html')
-    const first = await sync(svc, '/b.html', body(me(C1, '王工'), [note('c1-1', '批注', { anchor: locFor(page, 'go') })], {}, page.headers['x-proto-layout']))
+    const page = await getPage(svc, '/b.html')
+    const first = await sync(svc, '/b.html', body(me(C1, '王工'), [note('c1-1', '批注', { anchor: locFor(page, 'go') })], {}, page.layout))
     const s1 = await status(svc, '/b.html', C1)
     assert.deepEqual(s1.me, { name: '王工', prefix: '王' })
     assert.deepEqual(s1.people, [{ name: '王工', prefix: '王' }])
@@ -676,7 +684,7 @@ test('不加 --ask-ai：状态 askAi 为 false，ask 与 wait 端点 404 ask_ai_
     const w = await runAsync('wait', 'http://127.0.0.1:' + svc.port + '/')
     assert.equal(w.code, 1)
     assert.match(w.out, /没加 --ask-ai/)
-    const page = await get(svc, '/b.html')
+    const page = await getPage(svc, '/b.html')
     assert.ok(page.text.includes(annoJs))
   } finally {
     await stop(svc)
@@ -722,7 +730,9 @@ test('import 新格式 JSON：两边都在、同一条只一份，署名与标�
   assert.match(readFileSync(file, 'utf8'), /<button data-anno-user="u1" class="btn" id="go">/)
   const data = readData(file)
   assert.deepEqual(data.items.map((x) => [x.mark, data.people.find((p) => p.id === x.from.person).name]), [['王1', '王工']])
-  assert.equal(JSON.parse(run('annotations', file, '--json').out).user.items[0].from.addr, '192.168.2.9', '来源地址随记录保留')
+  const imported = JSON.parse(run('annotations', file, '--json').out).user.items[0]
+  assert.equal(imported.from.addr, undefined, '导入不接受来源自带的地址')
+  assert.equal(imported.source, 'unknown')
 
   const bytes = readFileSync(file)
   const mtime = statSync(file).mtimeMs
@@ -810,10 +820,10 @@ test('长链路：share 起服务、同步写批注、annotations --json、reply
   const svc = await startOpen(dir, ['--ask-ai'])
   try {
     const o = originOf(svc)
-    const page = await get(svc, '/b.html', o)
+    const page = await getPage(svc, '/b.html', o)
     assert.equal(page.status, 200)
     // 1 同步
-    const w1 = jsonOf(await sync(svc, '/b.html', body(me(C1, '王工'), [note('c1-1', '这里要二次确认', { anchor: locFor(page, 'go') })], {}, page.headers['x-proto-layout']), o))
+    const w1 = jsonOf(await sync(svc, '/b.html', body(me(C1, '王工'), [note('c1-1', '这里要二次确认', { anchor: locFor(page, 'go') })], {}, page.layout), o))
     assert.deepEqual(w1.marks, { 'c1-1': '王1' })
     const disk1 = readFileSync(file, 'utf8')
     assert.equal(bare(disk1), bare(original))
@@ -830,7 +840,7 @@ test('长链路：share 起服务、同步写批注、annotations --json、reply
     assert.notEqual(st.version, v1, 'reply 之后版本变化')
     assert.equal(JSON.parse(run('annotations', file, '--json').out).user.items[0].status, 'answered')
     // 4 再同步拉到 AI 回复，磁盘上的 AI 话没被页面覆盖
-    const w2 = jsonOf(await sync(svc, '/b.html', body(me(C1, '王工'), w1.data.items, {}, page.headers['x-proto-layout']), o))
+    const w2 = jsonOf(await sync(svc, '/b.html', body(me(C1, '王工'), w1.data.items, {}, page.layout), o))
     assert.equal(w2.data.items[0].thread[0].text, '已加二次确认弹窗')
     assert.equal(w2.version, st.version)
     // 5 ask 唤醒 wait
