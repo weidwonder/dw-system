@@ -27,7 +27,7 @@ authority_refs:
 
 - FR-001 —— 被批注元素本来不是 `static` 定位时，批注框架 MUST NOT 改变它的定位方式；批注前后该元素的渲染位置逐像素相同。
 - FR-002 —— 被批注元素处在 `overflow: auto | hidden` 的祖先容器内时，图钉 MUST 完整可见、MUST NOT 被该容器裁切。
-- FR-003 —— 图钉的层级 MUST 高于原型自定义内容，同时 MUST 低于批注框架自身的工具栏、设计说明面板、弹窗与拾取光标，MUST NOT 遮挡它们。
+- FR-003 —— 图钉的层级 MUST 高于原型自定义内容，同时 MUST 低于批注框架自身的工具栏、设计说明面板、弹窗与拾取光标，MUST NOT 遮挡它们。（当时口径；2026-12-04 起图钉只高于没写层级的元素，见 0014）
 - FR-004 —— 上述三条 MUST NOT 改变批注的数据表达：`data-anno` / `data-anno-kind` / `data-anno-user` / `data-anno-id` 的语义与 `prd-annotations@1` schema 一律不变，存量原型里已写下的批注仍能被 `annotations` 命令原样读回。（当时口径：schema 为 @1；2026-12-04 起 schema 为 `prd-annotations@2`，@1 文件照读、第一次产生改动的写入时升到 @2，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`。）
 
 ## 为什么
