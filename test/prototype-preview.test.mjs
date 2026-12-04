@@ -1,14 +1,14 @@
-// 2.7.0 原型预览服务（`dw-prd/scripts/preview.mjs`）的契约测试。
+// 原型预览服务与工具族（`dw-prd/scripts/preview.mjs`）的契约测试。
 //
-// 为什么要有它：浏览器不允许网页未经用户手势就写本地文件，所以 `file://` 打开的原型
-// 只能靠用户点一次「保存到文件」并在弹窗里选中文件本身。原型是 agent 生成的、路径它
-// 自己就知道，让用户再选一次纯属多余——这个服务把原型用 http 提供出去，页面就能把
-// 批注直接 POST 回来写进原文件，全程零操作。
+// 浏览器不允许网页未经用户手势就写本地文件，所以 `file://` 打开的原型只能手动保存。原型是 agent 生成的，
+// 路径它自己就知道：这个服务把原型用 http 提供出去，页面只把批注数据提交到 /__anno/sync，服务在写入锁内
+// 合并、定位、校验后写进原文件，全程零操作。
 //
-// 这里锁三件事：①回写真的落到磁盘且内容可解析；②非原型 payload 不会把文件写坏；
-// ③只服务回环（挡 DNS rebinding）。都用真进程 + 真端口跑，不 mock。
+// 这里锁本机预览的服务侧三件事：①同步请求真的落到磁盘，原型其余部分逐字节不变；②坏请求与旧协议的
+// 整页 POST 不写盘；③只服务回环 Host（挡 DNS rebinding）。多人共享、导入、让 AI 调整见
+// prototype-share.test.mjs，纯函数见 prototype-sync.test.mjs。都用真进程 + 真端口跑，不 mock。
 //
-// spec：docs/spec/2026-08-25-原型批注框架-lean-change-spec.md
+// spec：docs/spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { request } from 'node:http'
@@ -86,90 +86,94 @@ async function stopServer(child) {
   })
 }
 
-test('预览服务：批注 POST 回来后真的写进磁盘上的原型文件', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'proto-preview-'))
+// 本机预览（serve）的服务侧契约。协议是页面只提交批注数据到 /__anno/sync，服务在写入锁内合并、定位、校验后原子写盘；
+// 整页 POST /save 的旧方式回 410。同一套服务也用于 share，那一半的契约见 prototype-share.test.mjs。
+const BARE_RE = /\sdata-anno-(?:user|id)="[^"]*"/g
+const bare = (html) => html.replace(/(id="anno-data">)[\s\S]*?(<\/script>)/, '$1$2').replace(BARE_RE, '')
+const SYNC_INNER = '<button class="btn" id="go">批量通过</button><ul><li class="row">x</li></ul>'
+const syncScreens = (inner) => '<section class="device-wrap"><p class="device-name">S</p><div class="device"><div class="screen"><div class="status is-default">' + inner + '</div></div></div>' +
+  '<div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">x</div><div class="screen-notes__acts"></div></div></section>'
+function syncFixture() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-sync-'))
   const file = path.join(dir, 'demo.html')
-  writeFileSync(file, composedTemplate, 'utf8')
+  assert.equal(spawnSync(process.execPath, [script, 'init', file, '--title', 'T']).status, 0)
+  assert.equal(spawnSync(process.execPath, [script, 'slot', file, '--set', 'screens', '--text', syncScreens(SYNC_INNER)]).status, 0)
+  return { dir, file }
+}
+const stampOf = (html, tag) => {
+  const m = html.match(new RegExp('<' + tag + ' data-anno-pos="(\\d+):([0-9a-f]{8})"'))
+  assert.ok(m, '发出的页面里 <' + tag + '> 应带序号戳')
+  return { pos: Number(m[1]), fp: m[2] }
+}
+const postSync = (base, payload, init = {}) => fetch(base + '__anno/sync?page=%2F', { method: 'POST', body: JSON.stringify(payload), ...init })
+const syncBody = (client, name, items, extra = {}) => ({ schema: 'prd-annotations@2', layout: null, me: { client, name }, data: { items, global: [], replies: [], deleted: [], ...extra } })
+const syncNote = (uid, text, over = {}) => ({ uid, text, screen: 'S', tag: 'button', label: '批量通过', path: 'section > div.card > button.btn', at: '2026-12-04T05:00:00.000Z', ...over })
+
+test('本机预览：同步请求把批注写进磁盘，原型其余部分逐字节不变', async () => {
+  const { dir, file } = syncFixture()
+  const original = readFileSync(file, 'utf8')
   const { child, base } = await startServer(file)
   try {
-    const health = await fetch(base + 'health')
-    assert.equal(health.status, 200)
-    assert.deepEqual(await health.json(), { ok: true })
-
-    // GET / 拿到的就是文件当前内容
     const servedRes = await fetch(base)
     const served = await servedRes.text()
-    const servedVersion = servedRes.headers.get('x-proto-version')
-    assert.ok(servedVersion)
-    assert.ok(served.startsWith('<!doctype html>'), 'GET / 应返回原型文件本身')
+    assert.ok(servedRes.headers.get('x-proto-version'))
+    assert.ok(servedRes.headers.get('x-proto-layout'))
+    assert.match(served, /data-anno-pos="\d+:[0-9a-f]{8}"/, '发出的页面带序号戳')
+    assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
 
-    const before = statSync(file).size
-    const payload = {
-      schema: 'prd-annotations@1',
-      updatedAt: '2026-08-26T12:00:00.000Z',
-      global: [{ id: 'g1', text: '整体没问题', at: '2026-08-26T12:00:00.000Z' }],
-      items: [
-        {
-          id: 'u1',
-          screen: '退款审核 · 待处理列表',
-          tag: 'button',
-          label: '批量通过',
-          path: 'section > div.card > button.btn',
-          text: '这里要二次确认',
-          at: '2026-08-26T12:00:00.000Z',
-        },
-      ],
-    }
-    const res = await fetch(base + 'save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'If-Match': servedVersion },
-      body: withAnnotations(served, payload),
-    })
+    const st = await (await fetch(base + '__anno/status?page=%2F&client=aaaaaaaa')).json()
+    assert.deepEqual([st.ok, st.protocol, st.mode, st.writable, st.canEditAll, st.askAi, st.waiting], [true, 1, 'serve', true, true, false, false])
+    assert.equal(st.version, servedRes.headers.get('x-proto-version'))
+
+    const stamp = stampOf(served, 'button')
+    const res = await postSync(base, syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', '这里要二次确认', { anchor: { ...stamp, layout: servedRes.headers.get('x-proto-layout') } })], {
+      global: [{ uid: 'aaaaaaaa-2', text: '整体没问题', at: '2026-12-04T05:01:00.000Z' }] }))
     assert.equal(res.status, 200)
     const saved = await res.json()
     assert.equal(saved.ok, true)
-    assert.ok(saved.version)
+    assert.equal(saved.changed, true)
+    assert.deepEqual(saved.ids, { 'aaaaaaaa-1': 'u1', 'aaaaaaaa-2': 'g1' })
 
     const disk = readFileSync(file, 'utf8')
-    assert.notEqual(statSync(file).size, before, '磁盘文件应被改写')
+    assert.notEqual(disk, original, '磁盘文件应被改写')
     const back = readAnnotations(disk)
     assert.equal(back.items.length, 1)
     assert.equal(back.global.length, 1)
     assert.equal(back.items[0].label, '批量通过')
-    assert.equal(back.items[0].screen, '退款审核 · 待处理列表')
+    assert.equal(back.items[0].screen, 'S')
     assert.equal(back.items[0].text, '这里要二次确认')
+    assert.equal(back.items[0].mark, '王1')
+    assert.match(disk, /<button data-anno-user="u1" class="btn" id="go">/)
+    assert.equal(bare(disk), bare(original), '原型其余部分逐字节不变')
   } finally {
     await stopServer(child)
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('预览服务：非原型 payload 不写盘，回环之外一律拒绝', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'proto-preview-'))
-  const file = path.join(dir, 'demo.html')
-  const original = composedTemplate
-  writeFileSync(file, original, 'utf8')
+test('坏同步请求 400 不写盘，POST /save 回 410 不写盘，伪造 Host 403（打状态端点）', async () => {
+  const { dir, file } = syncFixture()
+  const original = readFileSync(file, 'utf8')
   const { child, base, port } = await startServer(file)
   try {
-    // 垃圾 payload：拒绝且文件原封不动
-    const bad = await fetch(base + 'save', { method: 'POST', body: 'hello' })
-    assert.equal(bad.status, 400, '非原型内容必须拒绝')
+    const bad = await postSync(base, 'hello')
+    assert.equal(bad.status, 400, '不是 JSON 必须拒绝')
+    const noData = await fetch(base + '__anno/sync?page=%2F', { method: 'POST', body: JSON.stringify({ me: { client: 'aaaaaaaa', name: '王工' } }) })
+    assert.equal(noData.status, 400)
+    assert.equal((await postSync(base, syncBody('aaaaaaaa', '王工', {}))).status, 400, '数组字段不是数组')
     assert.equal(readFileSync(file, 'utf8'), original, '被拒的请求不得改动文件')
 
-    // 看着像 HTML 但不是原型（没有批注区）：同样拒绝
-    const notProto = await fetch(base + 'save', {
-      method: 'POST',
-      body: '<!doctype html><html><body>hi</body></html>',
-    })
-    assert.equal(notProto.status, 400)
+    // 旧协议：整页 POST 回 410，且不读内容、不写盘
+    const legacy = await fetch(base + 'save', { method: 'POST', headers: { 'If-Match': 'x' }, body: composedTemplate })
+    assert.equal(legacy.status, 410)
+    assert.equal((await legacy.json()).error, 'protocol_replaced')
     assert.equal(readFileSync(file, 'utf8'), original)
+    assert.equal((await fetch(base + 'health')).status, 404, 'GET /health 已被状态端点取代')
 
-    // 伪造 Host：DNS rebinding 的典型形态，必须挡住。
-    // 注意不能用 fetch —— Host 是它的 forbidden header，会被静默忽略，实际发出去的
-    // 仍是真实回环地址，于是测试永远绿。必须用 node:http 手动设头。
-    const rebind = await rawGet(port, '/health', 'evil.example.com')
+    // 伪造 Host：DNS rebinding 的典型形态，必须挡住。不能用 fetch —— Host 是它的 forbidden header，
+    // 会被静默忽略，实际发出去的仍是真实回环地址，于是测试永远绿。必须用 node:http 手动设头。
+    const rebind = await rawGet(port, '/__anno/status?page=%2F', 'evil.example.com')
     assert.equal(rebind, 403, '非回环 Host 必须拒绝')
-
     assert.equal((await fetch(base + 'nope')).status, 404)
   } finally {
     await stopServer(child)
@@ -559,44 +563,42 @@ test('slot --set notes 写入路径不变', () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('页面的旧版本写不掉磁盘上的新版本', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'proto-ver-'))
-  const file = path.join(dir, 'p.html')
-  assert.equal(run('init', file, '--title', 'T').code, 0)
-  assert.equal(run('screen', file, '--name', 'S').code, 0)
+test('作者 slot 改稿后，基于旧版面的同步请求不改动界面：批注按指纹挂上，改稿本身不被覆盖', async () => {
+  const { dir, file } = syncFixture()
   const { child, base } = await startServer(file)
   try {
     const got = await fetch(base)
-    const ver = got.headers.get('x-proto-version')
-    assert.ok(ver, 'GET MUST 下发 X-Proto-Version')
-    const stale = await got.text()
+    const layout = got.headers.get('x-proto-layout')
+    const stamp = stampOf(await got.text(), 'button')
+    // 作者在前面插入元素并改了副标题：序号平移、版面哈希变
     assert.equal(run('slot', file, '--set', 'subtitle', '--text', '改过一轮').code, 0)
-    const res = await fetch(base + 'save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'If-Match': ver },
-      body: stale,
-    })
-    assert.equal(res.status, 409)
-    const body = await res.json()
-    assert.equal(body.error, 'stale')
-    assert.match(body.html, /改过一轮/)
-    assert.match(readFileSync(file, 'utf8'), /改过一轮/)
+    assert.equal(run('slot', file, '--set', 'screens', '--text', syncScreens('<h2>新标题</h2>' + SYNC_INNER)).code, 0)
+    const before = readFileSync(file, 'utf8')
+    const res = await postSync(base, syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', '基于旧版面的批注', { anchor: { ...stamp, layout } })]))
+    assert.equal(res.status, 200)
+    assert.deepEqual((await res.json()).unanchored, [])
+    const disk = readFileSync(file, 'utf8')
+    assert.match(disk, /改过一轮/, '作者的改动 MUST NOT 被旧页面覆盖')
+    assert.match(disk, /<h2>新标题<\/h2>/)
+    assert.match(disk, /<button data-anno-user="u1" class="btn" id="go">/, '按指纹唯一挂到平移后的元素')
+    assert.equal(bare(disk), bare(before), '界面一个字节不变')
   } finally {
     await stopServer(child)
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('缺 If-Match 且缺 ?v= 时按冲突处理，不当强制覆盖', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'proto-ver-'))
-  const file = path.join(dir, 'p.html')
-  assert.equal(run('init', file, '--title', 'T').code, 0)
-  const before = readFileSync(file, 'utf8')
+test('不带自定义头的同步请求（sendBeacon 形态）同样被接受并受同样校验', async () => {
+  const { dir, file } = syncFixture()
   const { child, base } = await startServer(file)
   try {
-    const res = await fetch(base + 'save', { method: 'POST', headers: { 'Content-Type': 'text/html; charset=utf-8' }, body: before })
-    assert.equal(res.status, 409)
-    assert.equal((await res.json()).error, 'stale')
+    // sendBeacon 发不了自定义头，Content-Type 也由浏览器定：这里什么头都不给
+    const ok = await fetch(base + '__anno/sync?page=%2F', { method: 'POST', body: JSON.stringify(syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', 'beacon 写回')])) })
+    assert.equal(ok.status, 200)
+    assert.equal(readAnnotations(readFileSync(file, 'utf8')).items[0].text, 'beacon 写回')
+    const before = readFileSync(file, 'utf8')
+    const noName = await fetch(base + '__anno/sync?page=%2F', { method: 'POST', body: JSON.stringify(syncBody('aaaaaaaa', '', [syncNote('aaaaaaaa-2', '没署名')])) })
+    assert.equal(noName.status, 400, '同样的校验：新批注必须署名')
     assert.equal(readFileSync(file, 'utf8'), before)
   } finally {
     await stopServer(child)
@@ -604,21 +606,22 @@ test('缺 If-Match 且缺 ?v= 时按冲突处理，不当强制覆盖', async ()
   }
 })
 
-test('sendBeacon 那条路：?v= 与 If-Match 等价', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'proto-ver-'))
-  const file = path.join(dir, 'p.html')
-  assert.equal(run('init', file, '--title', 'T').code, 0)
+test('serve 对不是原型的文件只读：GET 原样返回，同步回 403 read_only_page，/save 回 410，文件字节不变', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-ro-'))
+  const file = path.join(dir, 'plain.html')
+  const text = '<!doctype html><p>不是原型</p>'
+  writeFileSync(file, text, 'utf8')
   const { child, base } = await startServer(file)
   try {
     const got = await fetch(base)
-    const ver = got.headers.get('x-proto-version')
-    const html = await got.text()
-    const changed = html.replace('<p id="proto-subtitle"></p>', '<p id="proto-subtitle">beacon 写回</p>')
-    const res = await fetch(base + `save?v=${encodeURIComponent(ver)}`, {
-      method: 'POST', headers: { 'Content-Type': 'text/html; charset=utf-8' }, body: changed,
-    })
-    assert.equal(res.status, 200)
-    assert.match(readFileSync(file, 'utf8'), /beacon 写回/)
+    assert.equal(await got.text(), text)
+    assert.ok(got.headers.get('x-proto-version'))
+    assert.equal((await (await fetch(base + '__anno/status?page=%2F')).json()).writable, false)
+    const res = await postSync(base, syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', 'x')]))
+    assert.equal(res.status, 403)
+    assert.equal((await res.json()).error, 'read_only_page')
+    assert.equal((await fetch(base + 'save', { method: 'POST', body: '<!doctype html>ANNOTATIONS' })).status, 410)
+    assert.equal(readFileSync(file, 'utf8'), text)
   } finally {
     await stopServer(child)
     rmSync(dir, { recursive: true, force: true })
@@ -641,21 +644,18 @@ test('版本串是内容哈希：同毫秒内同大小的两次写入版本仍�
   }
 })
 
-test('并发两个写回时后到的那个基于前一个的结果判定', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'proto-race-'))
-  const file = path.join(dir, 'p.html')
-  assert.equal(run('init', file, '--title', 'T').code, 0)
+test('两个并发同步请求的新批注都在、编号不撞', async () => {
+  const { dir, file } = syncFixture()
   const { child, base } = await startServer(file)
   try {
-    const got = await fetch(base)
-    const ver = got.headers.get('x-proto-version')
-    const html = await got.text()
-    const a = html.replace('<p id="proto-subtitle"></p>', '<p id="proto-subtitle">并发 A</p>')
-    const b = html.replace('<p id="proto-subtitle"></p>', '<p id="proto-subtitle">并发 B</p>')
-    const responses = await Promise.all([a, b].map((body) => fetch(base + 'save', {
-      method: 'POST', headers: { 'Content-Type': 'text/html; charset=utf-8', 'If-Match': ver }, body,
-    })))
-    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
+    const responses = await Promise.all([
+      postSync(base, syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', '并发 A')])),
+      postSync(base, syncBody('bbbbbbbb', '张三', [syncNote('bbbbbbbb-1', '并发 B')])),
+    ])
+    assert.deepEqual(responses.map((r) => r.status), [200, 200])
+    const items = readAnnotations(readFileSync(file, 'utf8')).items
+    assert.deepEqual(items.map((x) => x.text).sort(), ['并发 A', '并发 B'])
+    assert.deepEqual(items.map((x) => x.id).sort(), ['u1', 'u2'], '编号只在持锁读到最新磁盘后分配')
   } finally {
     await stopServer(child)
     rmSync(dir, { recursive: true, force: true })
