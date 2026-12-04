@@ -501,18 +501,20 @@ test('图钉贴元素内侧——外侧偏移会被任何 overflow 祖先裁掉'
   assert.ok(Number(right[1]) >= 0, `图钉水平偏移的起点 MUST NOT 为负（当前 ${right[1]}px）`)
 })
 
-test('图钉的层级高于原型内容、低于批注框架自身的每一层', () => {
-  // 缺陷 2 的另一半：z-index 60 会被原型里任何稍高的自定义层盖住；但拉到极大值又会
-  // 反过来盖住框架自己的工具栏与弹窗。所以是一段区间，两头都要锁。
+test('图钉的层级压过无层级内容、低于纪律要求的浮层、低于批注框架自身的每一层', () => {
+  // 图钉层级 1：压过没有层级的兄弟元素（2026-08-27 的修复不回退），又低于显式写了不小于 2 的
+  // 浮层（R11：浮层盖住宿主时也盖住图钉）。再往上拉会反过来盖住框架自己的工具栏与弹窗，
+  // 所以是一段区间，两头都要锁。浏览器行为由 prototype-overlay-pin.test.mjs 守。
   const pin = zIndexOf('.anno-pin')
-  assert.ok(pin > 100, `.anno-pin 的 z-index MUST 高于原型自定义内容的常用层级（当前 ${pin}）`)
+  assert.ok(pin > 0 && pin < 2, `.anno-pin 的 z-index MUST 大于 0 且小于 2（当前 ${pin}）`)
   ;['.anno-notes-panel', '.anno-bar', '.anno-pop', '.anno-cursor'].forEach((sel) => {
     assert.ok(pin < zIndexOf(sel), `.anno-pin(${pin}) MUST 低于 ${sel}(${zIndexOf(sel)})，否则会遮住框架自己的 UI`)
   })
 
-  // 这个取值被复制到纪律、卡片与需求真相源三处：纪律要告诉作者这条上限（否则他在 custom
-  // 插槽里写个更高的值就又把图钉盖住了），卡片与真相源是下一个零上下文 agent 的入口。
-  // 三处各记一个数就会漂，所以按容器的实际取值逐处比对。
+  // 浮层层级的上限是设计说明面板的层级，被复制到纪律、卡片与需求真相源三处：纪律要告诉作者
+  // 这条上限（否则他在 custom 插槽里写个更高的值就盖住框架自己的 UI 了），卡片与真相源是下一个
+  // 零上下文 agent 的入口。三处各记一个数就会漂，所以按容器里面板的实际取值逐处比对。
+  const limit = zIndexOf('.anno-notes-panel')
   ;[
     ['UI原型纪律 §8.4', discipline],
     ['engineering-context/cards/dw-system.md', read(repoRoot, 'engineering-context', 'cards', 'dw-system.md')],
@@ -522,9 +524,9 @@ test('图钉的层级高于原型内容、低于批注框架自身的每一层',
     // 所以抓「上限」二字近旁的数字逐个比对。
     const written = [...body.matchAll(/上限[^\d\n]{0,12}(\d{2,})|(\d{2,})[^\d\n]{0,12}上限/g)]
       .map((m) => Number(m[1] ?? m[2]))
-    assert.ok(written.length > 0, `${where} MUST 写明自定义样式的 z-index 上限（${pin}），否则作者无从避让`)
+    assert.ok(written.length > 0, `${where} MUST 写明自定义样式的 z-index 上限（${limit}），否则作者无从避让`)
     written.forEach((n) => {
-      assert.equal(n, pin, `${where} 写的 z-index 上限 ${n} 与容器实际取值 ${pin} 不一致——同一个量 MUST NOT 各记一个数`)
+      assert.equal(n, limit, `${where} 写的 z-index 上限 ${n} 与设计说明面板层级 ${limit} 不一致——同一个量 MUST NOT 各记一个数`)
     })
   })
 })
