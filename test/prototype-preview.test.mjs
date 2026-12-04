@@ -117,7 +117,7 @@ test('本机预览：同步请求把批注写进磁盘，原型其余部分逐�
     const servedRes = await fetch(base)
     const served = await servedRes.text()
     assert.ok(servedRes.headers.get('x-proto-version'))
-    assert.ok(servedRes.headers.get('x-proto-layout'))
+    assert.equal(servedRes.headers.get('x-proto-layout'), null, '版面哈希不再放响应头')
     assert.match(served, /data-anno-pos="\d+:[0-9a-f]{8}"/, '发出的页面带序号戳')
     assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
 
@@ -126,7 +126,7 @@ test('本机预览：同步请求把批注写进磁盘，原型其余部分逐�
     assert.equal(st.version, servedRes.headers.get('x-proto-version'))
 
     const stamp = stampOf(served, 'button')
-    const res = await postSync(base, syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', '这里要二次确认', { anchor: { ...stamp, layout: servedRes.headers.get('x-proto-layout') } })], {
+    const res = await postSync(base, syncBody('aaaaaaaa', '王工', [syncNote('aaaaaaaa-1', '这里要二次确认', { anchor: { ...stamp, layout: st.layout } })], {
       global: [{ uid: 'aaaaaaaa-2', text: '整体没问题', at: '2026-12-04T05:01:00.000Z' }] }))
     assert.equal(res.status, 200)
     const saved = await res.json()
@@ -568,7 +568,7 @@ test('作者 slot 改稿后，基于旧版面的同步请求不改动界面：�
   const { child, base } = await startServer(file)
   try {
     const got = await fetch(base)
-    const layout = got.headers.get('x-proto-layout')
+    const layout = (await (await fetch(base + '__anno/status?page=%2F')).json()).layout
     const stamp = stampOf(await got.text(), 'button')
     // 作者在前面插入元素并改了副标题：序号平移、版面哈希变
     assert.equal(run('slot', file, '--set', 'subtitle', '--text', '改过一轮').code, 0)

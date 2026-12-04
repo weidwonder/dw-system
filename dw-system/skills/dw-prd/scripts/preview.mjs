@@ -16,7 +16,7 @@
 // 零第三方依赖；路径一律走 node:path，跨平台。
 import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFile, writeFile, rename, rm, stat, readdir, open as openFile } from 'node:fs/promises'
+import { readFile, writeFile, rename, rm, stat, readdir, link, open as openFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -449,16 +449,18 @@ const LOCK_STALE_MS = 10000
 let lockSeq = 0
 
 // win32 上锁文件正被别的进程删除或占用时，open(wx) 回 EPERM 而不是 EEXIST，同样算被占用；
-// 其他平台的 EPERM 是真权限错误，照常抛出。
+// 其他平台的 EPERM 是真权限错误，照常抛出。取舍：win32 上目录只读造成的真 EPERM 也被当成占用，
+// 会等满 3 秒才以 lock_timeout 报错，不会立刻报权限错误。
 export function isLockBusy(e, platform = process.platform) {
   return !!e && (e.code === 'EEXIST' || (platform === 'win32' && e.code === 'EPERM'))
 }
 
-// 同目录 .<文件名>.lock，open(wx) 原子创建；10 秒前的残留视为崩溃遗留（先改名到唯一名再删，
-// 只有改名成功的一方继续）；3 秒仍拿不到则失败。
-export async function withFileLock(file, fn, platform = process.platform) {
+// 同目录 .<文件名>.lock，open(wx) 原子创建；10 秒前的残留视为崩溃遗留：先记下判过期时读到的内容，
+// 改名到唯一名后核对内容仍是那一把才删，不是（判过期与改名之间锁已被换成别人的新锁）就用 link 放回原位
+// 并让出本轮；3 秒仍拿不到则失败。hooks.beforeRename 只给测试在"判过期后、改名前"制造交错。
+export async function withFileLock(file, fn, platform = process.platform, hooks = {}) {
   const lock = path.join(path.dirname(file), '.' + path.basename(file) + '.lock')
-  const mine = process.pid + ' ' + Date.now() + ' ' + (lockSeq += 1)
+  const mine = process.pid + ' ' + Date.now() + ' ' + (lockSeq += 1) + ' ' + randomBytes(6).toString('hex')
   const deadline = Date.now() + LOCK_WAIT_MS
   for (;;) {
     try {
@@ -470,14 +472,22 @@ export async function withFileLock(file, fn, platform = process.platform) {
       if (!isLockBusy(e, platform)) throw e
     }
     try {
+      // 先读内容再看 mtime：读到旧内容后锁被换新，mtime 会是新的，不会被判过期
+      const seen = await readFile(lock, 'utf8')
       const st = await stat(lock)
       if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+        if (hooks.beforeRename) await hooks.beforeRename()
         const dead = lock + '.' + process.pid + '.' + (lockSeq += 1) + '.stale'
         let taken = false
         try { await rename(lock, dead); taken = true } catch { /* 别人先清了或锁已释放 */ }
         if (taken) {
+          const got = await readFile(dead, 'utf8').catch(() => null)
+          if (got === seen) {
+            await rm(dead, { force: true })
+            continue
+          }
+          if (got !== null) await link(dead, lock).catch(() => { /* 原位已有新锁，放弃放回 */ })
           await rm(dead, { force: true })
-          continue
         }
       }
     } catch { /* 锁刚被释放，直接重试 */ }
@@ -507,7 +517,7 @@ export function validName(name) {
 }
 
 // 与 AI 混淆的名字：去首尾空白后不区分大小写等于 "ai"，全角写法（ＡＩ）经 NFKC 折叠后同样命中。
-export function isAiName(name) {
+function isAiName(name) {
   return String(name).trim().normalize('NFKC').toLowerCase() === 'ai'
 }
 
@@ -604,16 +614,21 @@ export function resolvePerson(people, me) {
 
 // 导入按名字认人：来源名单的每个人在目标里有同名者就并过去，没有就新建（前缀在目标里重新分配）。
 // 就地改 target，返回 { 来源人 id: 目标人 id }。
+// 来源人名过不了 validName（含 AI、过长、带控制字符）的，统一并到兜底名「（未命名）」加后缀的那一个人名下。
+const FALLBACK_NAME = '（未命名）'
+
 export function mapPeopleByName(target, source) {
   const map = {}
   for (const sp of source || []) {
     if (!sp || typeof sp.name !== 'string') continue
     const clients = (sp.clients || []).filter(validClient)
-    let tp = target.find((p) => p.name === sp.name)
+    const valid = validName(sp.name)
+    let tp = valid ? target.find((p) => p.name === valid) : target.find((p) => p.name.startsWith(FALLBACK_NAME) && /^[A-Z]+$/.test(p.name.slice(FALLBACK_NAME.length)))
     if (tp) {
       for (const c of clients) if (!tp.clients.includes(c)) tp.clients.push(c)
     } else {
-      tp = { id: nextId(target, 'p'), name: sp.name, prefix: allocPrefix(sp.name, target), clients, next: 1 }
+      const name = valid || nextSuffixName(FALLBACK_NAME, target)
+      tp = { id: nextId(target, 'p'), name, prefix: allocPrefix(name, target), clients, next: 1 }
       target.push(tp)
     }
     map[sp.id] = tp.id
@@ -651,6 +666,12 @@ export function upgradeData(raw) {
 const newer = (a, b) => (a.editedAt || a.at || '') > (b.editedAt || b.at || '')
 const isoOr = (v, fallback) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : fallback)
 const clip = (v, n = 1000) => String(v == null ? '' : v).slice(0, n)
+
+// 来自网络或批注块的文字在进入记录、打到终端之前统一清洗：控制字符与换行折成空格，按码点截断。
+// 一行里不能再塞出新的"一行"，否则能伪装成工具自己的输出。
+export function cleanText(s, max = 120) {
+  return Array.from(String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim()).slice(0, max).join('')
+}
 const okUid = (u) => typeof u === 'string' && u.length > 0 && u.length <= 300 && !/[\u0000-\u001f]/.test(u)
 const idOr = (v) => (typeof v === 'string' && /^[a-z]+\d+$/.test(v) ? v : '')
 const authorOf = (rec) => rec.from && rec.from.person
@@ -683,7 +704,8 @@ function hasNewUserRecord(I, known) {
 }
 
 // 合并（纯函数）。disk 是磁盘批注块，incoming 是页面提交或导入来源；
-// ctx = { addr, local, origin: "page" | "import", now, me: { client, name, claim }, noteIds }。
+// ctx = { addr, local, origin: "page" | "import", now, me: { client, name, claim }, noteIds, notes }；
+// notes 是 { 说明编号: { text, kind, screen, label, tag } }，取自磁盘上的真实说明。
 // 规则见 spec §4.5：按 uid 身份合并，用户可改字段取最后修改时间，删除留记录，AI 回复与 released 只在磁盘侧，
 // 新记录的编号与标记只在持锁读到最新磁盘之后分配，页面提交的 id、mark、from 一概不信。
 export function mergeAnnotations(disk, incoming, ctx) {
@@ -726,7 +748,7 @@ export function mergeAnnotations(disk, incoming, ctx) {
   }
   if (ctx.origin === 'page') {
     const fresh = hasNewUserRecord(I, known)
-    if (fresh && !name && isAiName(String(me.name || ''))) throw new SyncError('bad_name', 400, '这个名字会和 AI 的回复混淆，请换一个名字。')
+    if (!name && isAiName(String(me.name || ''))) throw new SyncError('bad_name', 400, '这个名字会和 AI 的回复混淆，请换一个名字。')
     if (fresh && !name) throw new SyncError('name_required', 400, '先在工具栏填上你的名字，批注会署这个名字。')
     if (fresh && !validClient(me.client)) throw new SyncError('bad_payload', 400, '缺少浏览器编号。')
     if (fresh || D.people.some((p) => p.clients.includes(me.client))) resolve()
@@ -741,11 +763,13 @@ export function mergeAnnotations(disk, incoming, ctx) {
   }
   const fromOf = (r) => {
     if (ctx.origin === 'page') return { person: P.id, client: me.client, addr: ctx.addr }
-    const f = isObj(r.from) ? { ...r.from } : null
-    if (!f) return undefined
-    if (f.person) f.person = personMap[f.person]
-    if (!f.person) delete f.person
-    return f
+    // 导入只认映射后的人与合格的浏览器编号；来源自带的地址一律丢弃，来源记"未知"，
+    // 否则文件里写一个回环地址就能伪装成本机来源。
+    if (!isObj(r.from)) return undefined
+    const f = {}
+    if (personMap[r.from.person]) f.person = personMap[r.from.person]
+    if (validClient(r.from.client)) f.client = r.from.client
+    return Object.keys(f).length ? f : undefined
   }
   const editText = (d, r) => {
     if (!newer(r, d) || r.text === d.text || typeof r.text !== 'string') return
@@ -814,7 +838,7 @@ export function mergeAnnotations(disk, incoming, ctx) {
       const from = fromOf(r)
       const person = from && from.person && D.people.find((p) => p.id === from.person)
       if (person) n.mark = nextMark(person, D)
-      if (list === 'items') Object.assign(n, { screen: clip(r.screen), tag: clip(r.tag, 40), label: clip(r.label), path: clip(r.path, 2000) })
+      if (list === 'items') Object.assign(n, { screen: cleanText(r.screen), tag: cleanText(r.tag), label: cleanText(r.label), path: cleanText(r.path, 2000) })
       Object.assign(n, { text: r.text, at, editedAt: isoOr(r.editedAt, at) })
       if (from) n.from = from
       out.push(n)
@@ -840,8 +864,13 @@ export function mergeAnnotations(disk, incoming, ctx) {
     const at = isoOr(r.at, now)
     const n = { id: nextId([...replies, ...tombOf('r')], 'r'), uid: r.uid }
     n.noteId = knownNoteIds.has(r.noteId) ? r.noteId : ''
-    Object.assign(n, { noteText: clip(r.noteText, 20000), noteKind: r.noteKind === 'question' ? 'question' : 'note',
-      screen: clip(r.screen), label: clip(r.label), tag: clip(r.tag, 40), by: 'user', text: r.text, at, editedAt: isoOr(r.editedAt, at) })
+    // 说明的快照字段在 noteId 命中磁盘上的真实说明时取磁盘值，不信页面传值
+    const real = n.noteId && ctx.notes ? ctx.notes[n.noteId] : null
+    Object.assign(n, real
+      ? { noteText: real.text, noteKind: real.kind, screen: real.screen, label: real.label, tag: real.tag }
+      : { noteText: cleanText(r.noteText, 500), noteKind: r.noteKind === 'question' ? 'question' : 'note',
+        screen: cleanText(r.screen), label: cleanText(r.label), tag: cleanText(r.tag) })
+    Object.assign(n, { by: 'user', text: r.text, at, editedAt: isoOr(r.editedAt, at) })
     const from = fromOf(r)
     if (from) n.from = from
     replies.push(n)
@@ -962,7 +991,9 @@ export async function writeAnnotations(file, incoming, ctx) {
     if (!isPrototype(old)) throw new SyncError('not_prototype', 500, '原型的批注块读不到（ANNOTATIONS 区缺失或被改写）：' + file)
     const disk = readAnnoBlock(old)
     const diskIds = [...anchorIndex(old).tags.map((t) => attrOf(t, 'data-anno-id')).filter((a) => a && a.value).map((a) => a.value)]
-    const m = mergeAnnotations(disk, incoming, { ...ctx, noteIds: diskIds })
+    const notes = {}
+    for (const a of collectAiNotes(old)) if (a.id) notes[a.id] = { text: decodeEntities(a.text), kind: a.kind, screen: a.screen, label: a.label, tag: a.tag }
+    const m = mergeAnnotations(disk, incoming, { ...ctx, noteIds: diskIds, notes })
     const ap = applyAnchors(old, m.data, m.anchorReqs, m.noteReqs, m.removedIds)
     const lost = []
     for (const uid of ap.unanchored) {
@@ -1176,7 +1207,7 @@ async function slotLocked(file, opts, key, value) {
   const data = before || { items: [], replies: [] }
   const detailOf = (id) => {
     const it = (data.items || []).find((x) => x.id === id)
-    return it ? `${it.screen || '本页'} › "${it.label || ''}"：${it.text}` : '(批注数据里没有这一条)'
+    return it ? `${cleanText(it.screen) || '本页'} › "${cleanText(it.label)}"：${cleanText(it.text, 200)}` : '(批注数据里没有这一条)'
   }
   const noteIdsOf = (s) => new Set([...screensRegion(s).matchAll(/data-anno-id="([^"]+)"/g)].map((m) => m[1]))
   const hadNotes = noteIdsOf(html)
@@ -1476,13 +1507,13 @@ async function cmdAnnotations(file, opts) {
   const lines = anchorLines(html)
   // 说话人一律显示名字：名字从批注人名单取，所以改名后旧批注也显示新名字；AI 的话标 AI；没有署名的旧记录标（未署名）。
   const people = new Map((data.people || []).map((p) => [p.id, p]))
-  const nameOf = (x) => (x.by === 'ai' ? 'AI' : (x.from && people.has(x.from.person) && people.get(x.from.person).name) || '（未署名）')
+  const nameOf = (x) => (x.by === 'ai' ? 'AI' : cleanText(x.from && people.has(x.from.person) && people.get(x.from.person).name, 40) || '（未署名）')
   const sourceOf = (x) => {
     const name = nameOf(x)
     if (x.by === 'ai' || !x.from || !people.has(x.from.person)) return name
     const bits = []
-    if (x.from.client) bits.push('浏览器 ' + x.from.client)
-    if (x.from.addr) bits.push(x.from.addr)
+    if (x.from.client) bits.push('浏览器 ' + cleanText(x.from.client, 64))
+    if (x.from.addr) bits.push(cleanText(x.from.addr, 64))
     return bits.length ? name + '（' + bits.join('，') + '）' : name
   }
   // 来源按记录里的来源地址判：回环是本机，其余是局域网，没有地址的旧记录是未知。不按名字判。
@@ -1545,7 +1576,7 @@ async function cmdAnnotations(file, opts) {
     const where = it.line ? `@${path.basename(file)}:${it.line}`
       : it.released ? `（界面已改掉 · ${RELEASED_LABEL[it.released]}）`
         : it.unanchored ? '（未挂上锚点：提交时原型已改动，定位不到原元素）' : '（已失联：元素被改掉了）'
-    console.log(`  ${tagOf(it)} ${STATUS[it.status]} · ${it.screen || '本页'} › ${it.tag || '?'} "${it.label || ''}" ${where}`)
+    console.log(`  ${tagOf(it)} ${STATUS[it.status]} · ${cleanText(it.screen) || '本页'} › ${cleanText(it.tag) || '?'} "${cleanText(it.label)}" ${where}`)
     say(it)
     ;(it.thread || []).forEach(say)
   })
@@ -1558,8 +1589,8 @@ async function cmdAnnotations(file, opts) {
   const q = ai.filter((a) => a.kind === 'question')
   console.log(`\nAI 侧元素说明（${ai.length}，其中待拍板 ${q.length}）`)
   ai.forEach((a) => {
-    console.log(`  ${a.id ? `[${a.id}] ` : ''}${a.screen || '本页'} › ${a.tag} "${a.label}" @${path.basename(file)}:${a.line}${a.kind === 'question' ? ' [待拍板]' : ''}`)
-    console.log(`        ${a.text}`)
+    console.log(`  ${a.id ? `[${cleanText(a.id, 20)}] ` : ''}${cleanText(a.screen) || '本页'} › ${cleanText(a.tag)} "${cleanText(a.label)}" @${path.basename(file)}:${a.line}${a.kind === 'question' ? ' [待拍板]' : ''}`)
+    console.log(`        ${cleanText(a.text, 2000)}`)
   })
   console.log(`\n对说明的回复（${noteIds.length} 串）`)
   noteIds.forEach((id) => {
@@ -1567,8 +1598,8 @@ async function cmdAnnotations(file, opts) {
     const head = thread[0]
     const q = head.noteKind === 'question' ? ' [待拍板]' : ''
     const where = head.orphan ? '（这条说明已不在页面上）' : ''
-    console.log(`  [${id}] ${STATUS[threadStatus(thread)]} · ${head.screen || '本页'} › ${head.tag || '?'} "${head.label || ''}"${q}${where}`)
-    console.log(`        回的是：${head.noteText}`)
+    console.log(`  [${cleanText(id, 20)}] ${STATUS[threadStatus(thread)]} · ${cleanText(head.screen) || '本页'} › ${cleanText(head.tag) || '?'} "${cleanText(head.label)}"${q}${where}`)
+    console.log(`        回的是：${cleanText(head.noteText, 300)}`)
     thread.forEach(say)
   })
 }
@@ -1680,10 +1711,10 @@ async function cmdCheck(file, opts) {
     const orphans = (annoData.items || []).filter((it) => it.id && !it.released && !anchors.has(it.id))
     orphans.forEach((it) => {
       if (it.unanchored) {
-        add('P0', `用户批注「${it.text}」没挂上锚点（提交时定位不到原元素）`,
-          `按屏名「${it.screen || ''}」、元素文字「${it.label || ''}」与结构路径找到元素，用 slot 把 data-anno-user="${it.id}" 写上`)
+        add('P0', `用户批注「${cleanText(it.text, 200)}」没挂上锚点（提交时定位不到原元素）`,
+          `按屏名「${cleanText(it.screen)}」、元素文字「${cleanText(it.label)}」与结构路径找到元素，用 slot 把 data-anno-user="${cleanText(it.id, 20)}" 写上`)
       } else {
-        add('P0', `用户批注「${it.text}」已失联（锚点 data-anno-user="${it.id}" 不在界面上）`,
+        add('P0', `用户批注「${cleanText(it.text, 200)}」已失联（锚点 data-anno-user="${cleanText(it.id, 20)}" 不在界面上）`,
           '改稿时把该 data-anno-user 属性写回对应元素；这条意见交付时看不出任何症状')
       }
     })
@@ -2054,7 +2085,6 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
           const html = raw.toString('utf8')
           headers['x-proto-version'] = sha16(raw)
           if (isPrototype(html)) {
-            headers['x-proto-layout'] = layoutHash(html)
             body = await renderServedPage(html, (mark) => {
               if (warned.has(hit.file)) return
               warned.add(hit.file)
@@ -2320,7 +2350,7 @@ async function cmdImport(target, sourceArg) {
   const r = await writeAnnotations(target, incoming, { origin: 'import', local: true, addr: '', now: new Date().toISOString() })
   console.log('新增 ' + r.stats.added + ' · 更新 ' + r.stats.updated + ' · 删除 ' + r.stats.deleted + ' · 未挂上锚点 ' + r.unanchored.length)
   for (const it of r.lost) {
-    console.log('  未挂上锚点：' + (it.mark ? '[' + it.id + ' · ' + it.mark + ']' : '[' + it.id + ']') + ' ' + (it.screen || '本页') + ' › ' + (it.tag || '?') + ' "' + (it.label || '') + '"：' + it.text)
+    console.log('  未挂上锚点：' + (it.mark ? '[' + it.id + ' · ' + it.mark + ']' : '[' + it.id + ']') + ' ' + (cleanText(it.screen) || '本页') + ' › ' + (cleanText(it.tag) || '?') + ' "' + cleanText(it.label) + '"：' + cleanText(it.text, 200))
   }
   for (const m of r.marksChanged) console.log('  来源 ' + m.from + ' 记为 ' + m.to)
   if (r.lost.length) console.log('  未挂上锚点的批注：按屏名、元素文字与结构路径找到元素，用 slot 把 data-anno-user 写上（check 也会提醒）。')
@@ -2347,7 +2377,7 @@ async function cmdWait(raw) {
     if (res.status === 204) continue
     if (res.status === 200 && body) {
       // 这些字段来自网络，打印前去掉控制字符与换行并截断，免得被拿来往 AI 的输出里塞指令
-      const clean = (s, max) => Array.from(String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')).slice(0, max).join('')
+      const clean = cleanText
       const by = body.by || {}
       const bits = [by.client ? '浏览器 ' + clean(by.client, 64) : '', clean(by.addr, 64)].filter(Boolean).join('，')
       console.log('收到「让 AI 调整」：页面 ' + clean(body.page, 64) + '（原型文件 ' + clean(body.file, 4096) + '），点击人 ' + (clean(by.name, 40) || '（未署名）') +
