@@ -27,7 +27,6 @@
     var mode = LOCAL ? "local" : "probing";   // local | probing | writable | retrywait | offline | stopped
     var revision = 0;            // 本地每改一次加一，同步响应回来时据此判断请求在途期间有没有新改动
     var syncing = false;
-    var syncAgain = false;
     var syncTimer = 0;
     var retryIdx = 0;
     var retryTimer = 0;
@@ -225,7 +224,12 @@
     function nameValid(name) {
       var v = String(name == null ? "" : name).trim();
       var n = Array.from(v).length;
-      return n >= 1 && n <= 20 && !/[\u0000-\u001f\u007f]/.test(v);
+      return n >= 1 && n <= 20 && !/[\u0000-\u001f\u007f]/.test(v) && !isAiName(v);
+    }
+
+    // 与 AI 混淆的名字：不区分大小写等于 "ai"，全角写法经 NFKC 折叠后同样命中。
+    function isAiName(name) {
+      return String(name == null ? "" : name).trim().normalize("NFKC").toLowerCase() === "ai";
     }
 
     // 张三 -> 张三A -> ... -> 张三Z -> 张三AA：取第一个名单里没有的。
@@ -250,6 +254,8 @@
       var chars = Array.from(name);
       for (var n = 1; n <= chars.length; n++) {
         var c = chars.slice(0, n).join("");
+        // 纯拉丁字母的前缀一律大写，标记是 A1 而不是 a1，不与内部编号 u1 / g1 / a1 / me1 撞
+        if (/^[A-Za-z]+$/.test(c)) c = c.toUpperCase();
         if (used.indexOf(c) < 0) return c;
       }
       return name + "·" + (people.length + 1);
@@ -281,8 +287,9 @@
           if (q.clients.indexOf(me.client) < 0) q.clients.push(me.client);
           if (p) {
             p.clients = p.clients.filter(function (c) { return c !== me.client; });
-            remap = { from: p.id, to: q.id };
-            if (!p.clients.length) people.splice(people.indexOf(p), 1);
+            var removed = !p.clients.length;
+            remap = { from: p.id, to: q.id, client: me.client, removed: removed };
+            if (removed) people.splice(people.indexOf(p), 1);
           }
           return { person: q, name: name, renamed: false, remap: remap };
         }
@@ -317,10 +324,9 @@
     // 页面里的数据块始终与 store 一致：下载的副本、file:// 下写文件都靠它。
     function writeSlot() {
       var text = slotText();
-      // 写进数据块前必须转义 "<" + "/"：批注文本里出现脚本结束标签会把数据块提前闭合，
-      // 整份文件的批注就此报废。JSON 里 \/ 是合法转义，解析回来仍是 /。
-      // （本行刻意不写出那个标签的字面形态——写出来同样会闭合这段脚本。）
-      if (SLOT) SLOT.textContent = "\n" + text.replace(/<\//g, "<\\/") + "\n";
+      // 写进数据块前 "<" 一律转成 \u003c：批注文本里的脚本结束标签会把数据块提前闭合，
+      // 注释开头加脚本开标签的写法会让浏览器改变脚本数据态的解析。JSON 里 \u003c 是合法转义，解析回来仍是 "<"。
+      if (SLOT) SLOT.textContent = "\n" + text.replace(/</g, "\\u003c") + "\n";
     }
 
     function persist() {
@@ -648,7 +654,7 @@
       if (showAsk) {
         bar.querySelector('[data-act="ask"]').setAttribute("aria-disabled", String(!waiting));
         var parts = [];
-        if (!waiting) parts.push("AI 当前没在等，请在对话里告诉 AI");
+        if (!waiting) parts.push("AI 暂时不在线");
         if (lastAsk) parts.push("已通知 AI（" + lastAsk.name + "，" + timeOf(lastAsk.at) + "）");
         bar.querySelector(".anno-ask-hint").textContent = parts.join("　");
       }
@@ -721,7 +727,7 @@
       if (v === myName) { nameInput.value = myName; return; }
       if (!nameValid(v)) {
         nameInput.value = myName;
-        flash("名字要 1 到 20 个字符，不含控制字符");
+        flash(isAiName(v) ? "不能用 AI 做名字，会和 AI 的回复混淆" : "名字要 1 到 20 个字符，不含控制字符");
         return;
       }
       var people = knownPeople();
@@ -761,13 +767,18 @@
       paint();
     }
 
+    // 认领迁移：只改被认领浏览器写的记录；原身份名下已无浏览器时全部改。与服务端同规则。
+    function moveFrom(rec, rm) {
+      if (rec.from && rec.from.person === rm.from && (rm.removed || rec.from.client === rm.client)) rec.from.person = rm.to;
+    }
+
     // file:// 下：按名字解析出本浏览器所属的批注人，必要时改写旧人名下记录的指向。
     function localPerson() {
       var res = resolvePerson(store.people, { client: clientId(), name: myName, claim: claimFlag });
       if (res.remap) {
         store.items.concat(store.global, store.replies).forEach(function (r) {
-          if (r.from && r.from.person === res.remap.from) r.from.person = res.remap.to;
-          (r.thread || []).forEach(function (m) { if (m.from && m.from.person === res.remap.from) m.from.person = res.remap.to; });
+          moveFrom(r, res.remap);
+          (r.thread || []).forEach(function (m) { moveFrom(m, res.remap); });
         });
       }
       claimFlag = false;
@@ -1080,7 +1091,7 @@
     // 点"让 AI 调整"：先把没写完的批注同步进文件，再通知 AI。
     function askNow() {
       if (!(askAi && mode === "writable")) return;
-      if (!waiting) { flash("AI 当前没在等，请在对话里告诉 AI"); return; }
+      if (!waiting) { flash("AI 暂时不在线"); return; }
       var ready = pending ? sync() : Promise.resolve(true);
       ready.then(function (ok) {
         if (!ok) { flash("批注还没写进文件，暂不通知 AI"); return; }
@@ -1088,9 +1099,11 @@
           if (r.ok && r.body && r.body.ok) {
             lastAsk = { at: r.body.at, name: myName };
             flash("已通知 AI");
+          } else if (r.status === 429) {
+            flash("刚刚已经通知过 AI，请稍候再点");
           } else if (r.status === 409) {
             waiting = false;
-            flash("AI 当前没在等，请在对话里告诉 AI");
+            flash("AI 暂时不在线");
           } else {
             flash("通知失败，请稍后再试");
           }
@@ -1297,8 +1310,6 @@
       tombstone(it);
       store[list] = store[list].filter(function (x) { return x.id !== id; });
     }
-
-    var NAME_HINT = '<p class="anno-editing" data-role="name-hint">先在工具栏填上名字才能提交</p>';
 
     function rowButtons(m, editAttr, delAttr, delLabel) {
       if (!canEdit(m)) return "";
