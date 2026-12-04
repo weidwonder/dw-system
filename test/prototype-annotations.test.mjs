@@ -25,6 +25,7 @@ import {
   composeTemplate,
   nextMark as srvMark,
   nextSuffixName as srvSuffix,
+  allocPrefix as srvAlloc,
   resolvePerson as srvResolve,
   upgradeData,
 } from '../dw-system/skills/dw-prd/scripts/preview.mjs'
@@ -159,10 +160,9 @@ test('纪律教的取段读法在容器上真能跑通', () => {
 
 // 批注文本是用户自由输入，里面出现脚本结束标签会把数据块提前闭合，整份文件的批注报废。
 test('写回数据块前转义了脚本结束标签', () => {
-  const closer = '<' + '/'
   assert.ok(
-    template.includes('text.replace(/<\\//g, "<\\\\/")'),
-    `persist 必须把批注 JSON 里的 "${closer}" 转义后再写进数据块`
+    template.includes('text.replace(/</g, "\\\\u003c")'),
+    'persist 必须把批注 JSON 里的每个 "<" 转成 \\u003c 再写进数据块'
   )
 })
 
@@ -619,7 +619,7 @@ test('复制 JSON 按 §2.3 导出：完整批注加定位信息，可被 import
 })
 
 test('导出的 JSON 用 import 导回原型：批注都在，同一来源再导一次文件字节不变', (t) => {
-  if (!/cmdImport/.test(read(prdRoot, 'scripts', 'preview.mjs'))) { t.skip('import 子命令尚未提供（服务端部分未合入）'); return }
+  assert.match(read(prdRoot, 'scripts', 'preview.mjs'), /cmdImport/, 'preview.mjs MUST 提供 import 子命令')
   const { buildExport } = new Function('SCHEMA', cut(template, 'function buildExport(', '\n    function ') + '\nreturn {buildExport}')('prd-annotations@2')
   const src = {
     schema: 'prd-annotations@2', people: [{ id: 'p1', name: '王工', prefix: '王', clients: ['aaaaaaaa'], next: 3 }],
@@ -678,8 +678,8 @@ test('已处理外观：用户批注、AI 说明与全局反馈同口径，用�
 })
 
 test('署名必填：名字合法性、提交按钮随名字禁用、第一次要写时弹提示并聚焦', () => {
-  const { nameValid } = liveFns(['nameValid'])
-  for (const bad of ['', '   ', 'a'.repeat(21), '张\u0001三', null]) assert.equal(nameValid(bad), false, JSON.stringify(bad))
+  const { nameValid } = liveFns(['nameValid', 'isAiName'])
+  for (const bad of ['', '   ', 'a'.repeat(21), '张\u0001三', null, 'AI', ' ai ', 'Ai', 'ＡＩ']) assert.equal(nameValid(bad), false, JSON.stringify(bad))
   for (const ok of ['张', '王工', ' 王工 ', 'a'.repeat(20), '😀'.repeat(20)]) assert.equal(nameValid(ok), true, JSON.stringify(ok))
   assert.match(template, /class="anno-name"[^>]*placeholder="你的名字（必填）"/, '名字输入框常驻工具栏')
   assert.match(cut(template, 'function askName(', '\n    function '), /先在工具栏填上你的名字，批注会署这个名字[\s\S]*nameInput\.focus\(\)/, '提示加聚焦')
@@ -766,7 +766,7 @@ test('让 AI 调整：仅 askAi 且可写时渲染，没人等时置灰并说明
   assert.match(paint, /var showAsk = !LOCAL && askAi && mode === "writable"/)
   assert.match(paint, /askBox\.hidden = !showAsk/)
   assert.match(paint, /aria-disabled", String\(!waiting\)/, '没人等时置灰')
-  assert.ok(paint.includes('AI 当前没在等，请在对话里告诉 AI'))
+  assert.ok(paint.includes('AI 暂时不在线'))
   assert.match(paint, /已通知 AI（" \+ lastAsk\.name/, '显示已通知与名字')
   const ask = cut(template, 'function askNow(', '\n    function ')
   assert.match(ask, /pending \? sync\(\)/, '点击先同步没写完的批注')
@@ -996,7 +996,7 @@ test('保存状态机：服务回 400 name_required 时不重试；让 AI 调整
   assert.equal(off.part('.anno-ask').hidden, true, '未加 --ask-ai 不渲染')
   const on = await bootPage({ routes: () => statusOk({ askAi: true, waiting: false }) })
   assert.equal(on.part('.anno-ask').hidden, false)
-  assert.match(on.bar.querySelector('.anno-ask-hint').textContent, /AI 当前没在等，请在对话里告诉 AI/)
+  assert.match(on.bar.querySelector('.anno-ask-hint').textContent, /AI 暂时不在线/)
   const waiting = await bootPage({ routes: () => statusOk({ askAi: true, waiting: true, lastAsk: { at: '2026-12-04T06:03:00.000Z', name: '王工' } }) })
   assert.doesNotMatch(waiting.bar.querySelector('.anno-ask-hint').textContent, /没在等/)
   assert.match(waiting.bar.querySelector('.anno-ask-hint').textContent, /已通知 AI（王工，\d\d:\d\d）/)
@@ -1037,4 +1037,54 @@ test('旧页面整页写回的残留引用：容器里不再有对 /save 的请�
   assert.doesNotMatch(template, /"save\?v=/, '整页 sendBeacon 写回已删除')
   assert.doesNotMatch(template, /fetch\("save"/)
   assert.doesNotMatch(template, /\bx-proto-version\b/, '页面不再自己取版本号')
+})
+
+test('认领迁移：页面版 resolvePerson 与服务端同形（带 client 与 removed），moveFrom 只改被认领浏览器写的记录', () => {
+  const page = liveFns(['nextSuffixName', 'allocPrefix', 'resolvePerson', 'moveFrom'])
+  const mk = () => [
+    { id: 'p1', name: '甲', prefix: '甲', clients: ['aaaaaaaa', 'bbbbbbbb'], next: 1 },
+    { id: 'p2', name: '乙', prefix: '乙', clients: ['cccccccc'], next: 1 },
+  ]
+  const a = mk()
+  const b = mk()
+  const ra = page.resolvePerson(a, { client: 'bbbbbbbb', name: '乙', claim: true })
+  const rb = srvResolve(b, { client: 'bbbbbbbb', name: '乙', claim: true })
+  assert.deepEqual(ra.remap, rb.moved, '页面与服务端的迁移描述相同：{ from, to, client, removed }')
+  assert.deepEqual(ra.remap, { from: 'p1', to: 'p2', client: 'bbbbbbbb', removed: false })
+  assert.deepEqual(jsonClone(a), jsonClone(b))
+  const recs = [{ from: { person: 'p1', client: 'aaaaaaaa' } }, { from: { person: 'p1', client: 'bbbbbbbb' } }]
+  recs.forEach((r) => page.moveFrom(r, ra.remap))
+  assert.deepEqual(recs.map((r) => r.from.person), ['p1', 'p2'], '甲留给 aaaaaaaa，只迁走 bbbbbbbb 写的')
+  // 原身份名下没有浏览器了：全部迁走
+  const c = [{ id: 'p1', name: '甲', prefix: '甲', clients: ['aaaaaaaa'], next: 1 }, { id: 'p2', name: '乙', prefix: '乙', clients: ['cccccccc'], next: 1 }]
+  const rc = page.resolvePerson(c, { client: 'aaaaaaaa', name: '乙', claim: true })
+  assert.equal(rc.remap.removed, true)
+  const lone = { from: { person: 'p1', client: 'zzzzzzzz' } }
+  page.moveFrom(lone, rc.remap)
+  assert.equal(lone.from.person, 'p2')
+})
+
+test('名字不能冒充 AI；拉丁字母前缀大写（alice 的标记是 A1），页面与服务端同规则', () => {
+  const page = liveFns(['nextSuffixName', 'allocPrefix', 'resolvePerson'])
+  assert.equal(page.allocPrefix('alice', []), 'A')
+  assert.equal(srvAlloc('alice', []), 'A')
+  assert.equal(page.allocPrefix('amy', [{ name: 'alice', prefix: 'A' }]), srvAlloc('amy', [{ name: 'alice', prefix: 'A' }]))
+  assert.equal(page.allocPrefix('amy', [{ name: 'alice', prefix: 'A' }]), 'AM')
+  assert.equal(page.allocPrefix('王工', []), '王', '非拉丁前缀不变')
+  const a = []
+  const b = []
+  page.resolvePerson(a, { client: 'aaaaaaaa', name: 'alice', claim: false })
+  srvResolve(b, { client: 'aaaaaaaa', name: 'alice', claim: false })
+  assert.equal(a[0].prefix, 'A')
+  assert.deepEqual(jsonClone(a), jsonClone(b))
+})
+
+test('写数据块：每个 "<" 转成 \\u003c，含开注释加脚本标签的写法；解析回来逐字相同', () => {
+  const writeSlot = cut(template, 'function writeSlot(', '\n    function ')
+  const slotTextSrc = cut(template, 'function slotText(', '\n    function ')
+  const SLOT = { textContent: '' }
+  const store = { items: [{ text: '<!--<script>x</scr' + 'ipt><' + '/script>' }] }
+  new Function('SLOT', 'store', slotTextSrc + '\n' + writeSlot + '\nwriteSlot()')(SLOT, store)
+  assert.ok(!SLOT.textContent.includes('<'), '数据块里一个 "<" 都不留')
+  assert.deepEqual(JSON.parse(SLOT.textContent), store)
 })
