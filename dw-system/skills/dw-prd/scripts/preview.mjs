@@ -1841,8 +1841,14 @@ function hostLabel(addr) {
 // 本机全部网卡地址（去掉 IPv6 的 %网卡 后缀）。internal 为 true 的是回环。
 function localAddresses() {
   const out = []
+  const seen = new Set()
   for (const list of Object.values(networkInterfaces())) {
-    for (const a of list || []) out.push({ address: a.address.replace(/%.*$/, ''), family: String(a.family).replace('IPv', ''), internal: a.internal })
+    for (const a of list || []) {
+      const address = a.address.replace(/%.*$/, '')
+      if (seen.has(address)) continue
+      seen.add(address)
+      out.push({ address, family: String(a.family).replace('IPv', ''), internal: a.internal })
+    }
   }
   return out
 }
