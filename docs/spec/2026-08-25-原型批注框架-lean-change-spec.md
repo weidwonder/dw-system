@@ -2,12 +2,12 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-20'
+last_confirmed: '2026-12-04'
 authority_refs:
   - 'ui-prototype.html 的分区标记：THEME / DESIGN-SYSTEM / ICONS / ANNO-FRAMEWORK:CSS / ANNO-FRAMEWORK:JS / SCREENS / PROJECT-THEME / ANNOTATIONS（2026-08-27 起另加 SCREEN-SCRIPT 与 CUSTOM-JS 两个，见 2026-08-27-原型注解分层与文档日期前缀-eng-spec.md）'
   - '插槽的逐字原文（preview.mjs 的 SLOTS 探针）与容器实际文本的一致性'
   - '纪律 §8.3 列出的 class 与图标 id 集合，与容器实际提供的一致'
-  - '批注数据结构 prd-annotations@1 的字段：global[] / items[]（id / screen / tag / label / path / text / at）（2026-08-27 起增加可选 replies[]，schema 号不变）（2026-10-20 起 items[] / global[] 增 thread、replies[] 带 by、items[] 增 released，见 2026-10-20-原型批注对话与AI回复-lean-change-spec.md）'
+  - '批注数据结构 prd-annotations@1 的字段（2026-12-04 起 schema 为 prd-annotations@2，见 docs/decisions/0014-原型批注改为服务端合并写回.md）：global[] / items[]（id / screen / tag / label / path / text / at）（2026-08-27 起增加可选 replies[]，schema 号不变）（2026-10-20 起 items[] / global[] 增 thread、replies[] 带 by、items[] 增 released，见 2026-10-20-原型批注对话与AI回复-lean-change-spec.md）'
   - '元素锚点属性：AI 侧 data-anno + data-anno-kind，用户侧 data-anno-user'
   - 'UI原型纪律.md §7 的四条判据（复制不重写 / 元素说明写成气泡 / 只读批注块 / 写回文件才读得到）（2026-08-27 起第二条细分为三层归属、第三条的写入方增加 slot 显式放行路径）（2026-10-20 起写入方再增 reply，见 2026-10-20-原型批注对话与AI回复-lean-change-spec.md）'
   - 'UI原型纪律.md §8 的插槽契约：容器不含示例内容、产出原型不读容器'
@@ -109,7 +109,7 @@ authority_refs:
 ## 验收标准（可判定，含边界/失败用例）
 
 - [x] AC-001 容器中 `THEME` / `DESIGN-SYSTEM` / `ICONS` / `ANNO-FRAMEWORK:CSS` / `ANNO-FRAMEWORK:JS` / `ANNOTATIONS` 六组 `BEGIN`/`END` 标记齐全且顺序正确 —— 满足：FR-006
-- [x] AC-002 批注数据块是 `id="anno-data"` 的 `application/json`，可 `JSON.parse`，`schema` 为 `prd-annotations@1` 且含 `global[]`、`items[]` —— 满足：FR-005
+- [x] AC-002 批注数据块是 `id="anno-data"` 的 `application/json`，可 `JSON.parse`，`schema` 为 `prd-annotations@1` 且含 `global[]`、`items[]` —— 满足：FR-005（当时口径 @1；2026-12-04 起 schema 为 @2，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`）
 - [x] AC-003 容器同时认 AI 侧锚点（`data-anno` / `data-anno-kind`）与用户侧锚点（`data-anno-user`）—— 满足：FR-001、FR-003
 - [x] AC-004 运行时节点统一带 `data-anno-rt`，且回写前被整批剥离（工具栏/浮层/气泡不会写进文件）—— 满足：FR-005
 - [x] AC-005 容器全文 `http(s)://` 与 `xmlns` 出现次数均为 0，无 `<script src>` / `<link href>` / `@import url(...)` —— 满足：FR-007
@@ -129,7 +129,7 @@ authority_refs:
 - [x] AC-019 容器不含 `data-theme` 与 `prefers-color-scheme`，且纪律 §8.4 写明 MUST NOT 假设产品有暗色 —— 满足：FR-009
 - [x] AC-020 用 `hidden` 控制显隐的运行时元素（`.anno-pop` / `.anno-cursor`）都有配套的 `[hidden]{display:none}` 规则 —— 满足：FR-002
 - [x] AC-021 `preview.mjs` 以 http 提供原型时，页面批注经 POST 原子写回磁盘上的原文件，读回的 JSON 含屏幕名、元素标签与元素可见文字 —— 满足：FR-013
-- [x] AC-022 预览服务拒绝非原型 payload（不改动文件）、拒绝非回环 Host、未知路径 404 —— 满足：FR-013
+- [x] AC-022 预览服务拒绝非原型 payload（不改动文件）、拒绝非回环 Host、未知路径 404 —— 满足：FR-013（当时口径：Host 只认回环；2026-12-04 起 `serve` 仍只绑回环，Host 与 Origin 校验适配监听地址，`share` 另可对局域网开放，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`）
 - [x] AC-023 容器在 http 下自动回写且不显示保存按钮，在 `file://` 下仍保留手动授权与下载副本两条降级 —— 满足：FR-013
 - [x] AC-024 `preview.mjs` 的插槽探针在容器里逐字定位得到，且工具的插槽键与纪律 §8.1 插槽名集合完全一致 —— 满足：FR-014
 - [x] AC-025 `slot` 命令改写任一插槽后，批注数据块逐字不变、界面上 `data-anno-user` 锚点数量不减；锚点会减少时命令拒绝写入并告警 —— 满足：FR-014、FR-018
@@ -167,7 +167,7 @@ authority_refs:
 2. **取批注的命令把自己废掉了**（已修，补闸 AC-017）：容器注释里写了取段命令作示例，而命令文本本身含该区结束标记的字样；按行取段的命令扫到这一行就停，只取回三行注释、解析不出 JSON。**教训**：按标记取段的区域内，任何位置都不能出现该区结束标记的字样——连「教人怎么读」的注释也不行。修这条时又在 JS 注释里写了一次字面的脚本结束标签，当场把那段脚本闭合掉、语法检查立刻判红——同一个坑连踩两次，足见其隐蔽。
 3. **批注文本能破坏数据块**（已修，补闸 AC-018）：批注是用户自由输入，内容里出现脚本结束标签会让 JSON 块提前闭合，整份文件的批注报废。写入前把 `"<" + "/"` 转义即可，JSON 的 `\/` 解析回来仍是 `/`。
 4. **「连接文件」没人看得懂**（已修，新增 FR-011）：按钮名没能自解释，用户不知道它做什么用。改为「保存到文件」并加悬浮说明，更关键的是**第一次写批注时主动弹一次说明**——「浏览器不能擅自写硬盘」这件事必须在用户第一次需要它的那一刻讲，而不是指望他去猜工具栏。
-5. **「为什么还要用户选文件」**（已修，新增 FR-013）：用户指出——原型是 agent 生成的、路径 agent 自己知道，凭什么还要用户在弹窗里再选一次。**浏览器不让网页未经手势授权写本地文件是硬约束，页面知道自己的路径也拿不到写句柄**，但这不构成"用户必须点两次"的理由：换 http 打开就没有这层限制。于是新增 `scripts/preview.mjs`（零依赖、只绑回环、只服务这一个文件、校验 Host 挡 DNS rebinding、payload 不像原型就拒绝、原子写盘），页面检测到自己是被 http 提供的就直接 POST 回写，全程零操作；`file://` 直接打开时才降级到手动授权/下载副本。**教训**：把平台限制原样转嫁给用户，往往说明还没找到绕开它的那条路。
+5. **「为什么还要用户选文件」**（已修，新增 FR-013）：用户指出——原型是 agent 生成的、路径 agent 自己知道，凭什么还要用户在弹窗里再选一次。**浏览器不让网页未经手势授权写本地文件是硬约束，页面知道自己的路径也拿不到写句柄**，但这不构成"用户必须点两次"的理由：换 http 打开就没有这层限制。于是新增 `scripts/preview.mjs`（零依赖、只绑回环、只服务这一个文件、校验 Host 挡 DNS rebinding（当时口径；2026-12-04 起 `serve` 仍如此，另有 `share` 共享目录并可对局域网开放，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`）、payload 不像原型就拒绝、原子写盘），页面检测到自己是被 http 提供的就直接 POST 回写，全程零操作；`file://` 直接打开时才降级到手动授权/下载副本。**教训**：把平台限制原样转嫁给用户，往往说明还没找到绕开它的那条路。
 6. **光标气泡停在上一次位置**（已修）：进入拾取模式时鼠标正停在刚点过的按钮上，不产生 mousemove，气泡就保持上次坐标直到鼠标移动。改为全程记录指针位置，进入拾取时先摆正再显示。
 
 ## 评审发现（2026-08-26，三个子代理复核 + 一次零上下文实测）
