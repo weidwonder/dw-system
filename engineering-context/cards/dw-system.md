@@ -26,7 +26,7 @@
 - 只改 `dw-system/skills/` 下的文件、不改 `dw-system/VERSION` 也不推同名 tag 就当作已发布 — 使用者默认装到的仍是旧内容：安装器按 `install.mjs#DEFAULT_REF` 取 `v<VERSION>` 这个 tag。随 skill 分发的 `ctx` 与 `preview.mjs` 同受这条约束。
 - 单独改 `ctx --help` 的首行 — 安装器会把自己的 `ctx` 判成"别人的同名命令"：`install.mjs#detectCtx` 靠 `CTX.signature`（`Engineering Context CLI`）匹配 `dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#HELP` 的首行，两处 MUST 同改。
 - 改动 `ctx` 的 `package.json` 里的 `name` 或 `bin` 字段 — `npm link` 只靠这两个字段生成全局命令（`dw-system/skills/dw-code-facts/scripts/ctx/package.json#bin`），改了安装器的链接段就失效。同一文件的 `version` 不是 `ctx` 的版本号，`ctx` 的版本就是分发包版本。
-- 只在容器里改图钉的 `z-index`、不同改别处 — 原型自定义样式的 z-index 上限是 880，取自 `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.css#.anno-pin`；这个数同时写在 `UI原型纪律.md` §8.4、`docs/REQUIREMENTS.md` 与本卡，`test/prototype-annotations.test.mjs#zIndexOf` 按容器实际取值逐处比对，本卡漏写或写岔都判红。
+- 只在容器里改图钉的 `z-index`、不同改别处 — 图钉层级为 1，纪律要求浮层显式写不小于 2 的 z-index，上限是设计说明面板的层级 890，取自 `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.css#.anno-notes-panel`；这个上限同时写在 `UI原型纪律.md` §8.4、`docs/REQUIREMENTS.md` 与本卡，`test/prototype-annotations.test.mjs#zIndexOf` 按容器实际取值逐处比对，本卡漏写或写岔都判红。
 - 指望装进目标项目的副本里有测试可跑 — 机器闸与 fixtures 只住在仓库根 `test/`，不随 skill 分发；改了 `ctx`、`preview.mjs`、框架源码或 skill 文档，MUST 在本仓库根跑 `node --test test/*.test.mjs`。
 
 ## 确认
