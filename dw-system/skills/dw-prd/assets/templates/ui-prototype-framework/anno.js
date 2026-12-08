@@ -36,8 +36,7 @@
     var updated = false;
     var canEditAll = LOCAL;
     var askAi = false;
-    var waiting = false;
-    var lastAsk = null;
+    var askNote = "";
     var statusPeople = null;
     var serverMe = null;
     var claimFlag = false;
@@ -557,13 +556,6 @@
       return el;
     }
 
-    function pad2(n) { return (n < 10 ? "0" : "") + n; }
-
-    function timeOf(iso) {
-      var d = new Date(iso);
-      return isNaN(d.getTime()) ? "" : pad2(d.getHours()) + ":" + pad2(d.getMinutes());
-    }
-
     // 横幅显示条件：本地有未写回的批注，且不能写回 / 已停止 / 重试等待 / 名字没填；
     // file:// 下是还没授权写文件。
     function showBanner() {
@@ -652,11 +644,7 @@
       var showAsk = !LOCAL && askAi && mode === "writable";
       askBox.hidden = !showAsk;
       if (showAsk) {
-        bar.querySelector('[data-act="ask"]').setAttribute("aria-disabled", String(!waiting));
-        var parts = [];
-        if (!waiting) parts.push("AI 暂时不在线");
-        if (lastAsk) parts.push("已通知 AI（" + lastAsk.name + "，" + timeOf(lastAsk.at) + "）");
-        bar.querySelector(".anno-ask-hint").textContent = parts.join("　");
+        bar.querySelector(".anno-ask-hint").textContent = askNote;
       }
     }
 
@@ -877,8 +865,6 @@
     function applyStatus(s) {
       askAi = !!s.askAi;
       canEditAll = !!s.canEditAll;
-      waiting = !!s.waiting;
-      lastAsk = s.lastAsk || null;
       statusPeople = s.people || null;
       serverMe = s.me || null;
       if (baseContent === null) { baseContent = s.content || ""; baseLayout = s.layout || null; }
@@ -1088,22 +1074,16 @@
       } catch (e) { /* 忽略 */ }
     });
 
-    // 点"让 AI 调整"：先把没写完的批注同步进文件，再通知 AI。
+    // 点"让 AI 调整"：先把没写完的批注同步进文件，再投递一次回调请求；服务端排队，等 AI 取走。
     function askNow() {
       if (!(askAi && mode === "writable")) return;
-      if (!waiting) { flash("AI 暂时不在线"); return; }
       var ready = pending ? sync() : Promise.resolve(true);
       ready.then(function (ok) {
         if (!ok) { flash("批注还没写进文件，暂不通知 AI"); return; }
         postJson("/__anno/ask?page=" + enc(), { client: clientId() }, 8000).then(function (r) {
           if (r.ok && r.body && r.body.ok) {
-            lastAsk = { at: r.body.at, name: myName };
-            flash("已通知 AI");
-          } else if (r.status === 429) {
-            flash("刚刚已经通知过 AI，请稍候再点");
-          } else if (r.status === 409) {
-            waiting = false;
-            flash("AI 暂时不在线");
+            askNote = r.body.alreadyQueued ? "已在排队，AI 会一并处理" : "已通知 AI，处理完会提示刷新";
+            flash(askNote);
           } else {
             flash("通知失败，请稍后再试");
           }
@@ -1624,7 +1604,7 @@
       var el = e.target;
       if (!el || el.nodeType !== 1 || el.closest(".anno-pin")) return;
       setPicking(false);
-      newNote(el);
+      openOrNewNote(el);
     }, true);
 
     function screenOf(el) {
@@ -1660,6 +1640,16 @@
         node = node.parentElement;
       }
       return parts.join(" > ");
+    }
+
+    // 元素上已有用户批注时打开最早那条，在它下面追加评论；没有才新建。
+    function openOrNewNote(el) {
+      var target = el.closest("[data-anno-pos]") || el;
+      var ids = tokensOf(target);
+      var first = store.items.filter(function (it) { return ids.indexOf(it.id) >= 0; })
+        .sort(function (a, b) { return String(a.at || "").localeCompare(String(b.at || "")); })[0];
+      if (first) openThread("items", first.id, el);
+      else newNote(el);
     }
 
     function newNote(el) {
