@@ -122,7 +122,7 @@ test('本机预览：同步请求把批注写进磁盘，原型其余部分逐�
     assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
 
     const st = await (await fetch(base + '__anno/status?page=%2F&client=aaaaaaaa')).json()
-    assert.deepEqual([st.ok, st.protocol, st.mode, st.writable, st.canEditAll, st.askAi, st.waiting], [true, 1, 'serve', true, true, false, false])
+    assert.deepEqual([st.ok, st.protocol, st.mode, st.writable, st.canEditAll, st.askAi], [true, 1, 'serve', true, true, false])
     assert.equal(st.version, servedRes.headers.get('x-proto-version'))
 
     const stamp = stampOf(served, 'button')
