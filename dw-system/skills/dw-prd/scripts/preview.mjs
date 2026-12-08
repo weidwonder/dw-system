@@ -1569,7 +1569,12 @@ async function cmdAnnotations(file, opts) {
   const STATUS = { pending: '待处理', answered: '已回复' }
   // 用户正文用固定分隔包住，与工具元数据隔开；正文里撞上分隔文本的先拆开，免得提前闭合
   const say = (m) => {
-    if (m.by === 'ai') { console.log(`        AI：${cleanText(m.text, 2000)}`); return }
+    // AI 的话保留换行与全文，只去控制字符；续行加竖线前缀，手改过的批注块也伪造不出顶格的工具行
+    if (m.by === 'ai') {
+      const lines = String(m.text).split(/\r\n?|\n/).map((l) => l.replace(CONTROL_RUNS, ' '))
+      console.log(`        AI：${lines.join('\n          │ ')}`)
+      return
+    }
     const body = String(m.text).replace(/([<>])(?=[<>]{2}批注正文)/g, '$1\u200b')
     const origin = originOf(m)
     if (origin) console.log(`        ${origin}`)
