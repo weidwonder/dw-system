@@ -868,7 +868,7 @@
       statusPeople = s.people || null;
       serverMe = s.me || null;
       if (baseContent === null) { baseContent = s.content || ""; baseLayout = s.layout || null; }
-      else if (s.content && s.content !== baseContent) updated = true;
+      else if (s.content && s.content !== baseContent) { if (!updated) askNote = ""; updated = true; }
     }
 
     function onStatus(s) {
@@ -1647,7 +1647,10 @@
       var target = el.closest("[data-anno-pos]") || el;
       var ids = tokensOf(target);
       var first = store.items.filter(function (it) { return ids.indexOf(it.id) >= 0; })
-        .sort(function (a, b) { return String(a.at || "").localeCompare(String(b.at || "")); })[0];
+        .sort(function (a, b) {
+          // 缺 at 的条目视为最晚，不抢到最前
+          return String(a.at || "\uffff").localeCompare(String(b.at || "\uffff"));
+        })[0];
       if (first) openThread("items", first.id, el);
       else newNote(el);
     }

@@ -830,6 +830,32 @@ test('拾取到已有用户批注的元素：打开最早那条追加评论，�
   assert.match(cut(template, 'CANVAS.addEventListener("click"', 'function screenOf('), /openOrNewNote\(el\)/, '拾取点击走这个入口')
 })
 
+test('applyStatus：出现「原型已更新」时清掉 askNote，之后再点才重新有提示；内容没变不清', () => {
+  const run = new Function('var askAi, canEditAll, statusPeople, serverMe, baseContent = null, baseLayout = null, updated = false, askNote = "已通知 AI，处理完会提示刷新";\n' +
+    cut(template, 'function applyStatus(', '\n    function ') +
+    '\nreturn { apply: applyStatus, note: function () { return askNote; }, updated: function () { return updated; }, set: function (v) { askNote = v; } }')()
+  run.apply({ content: 'c1' })
+  assert.equal(run.note(), '已通知 AI，处理完会提示刷新', '首次探测不清')
+  run.apply({ content: 'c1' })
+  assert.equal(run.note(), '已通知 AI，处理完会提示刷新', '内容没变不清')
+  run.apply({ content: 'c2' })
+  assert.ok(run.updated())
+  assert.equal(run.note(), '')
+  run.set('已在排队，AI 会一并处理')
+  run.apply({ content: 'c2' })
+  assert.equal(run.note(), '已在排队，AI 会一并处理', '提示已经出现后新的 askNote 不被反复清掉')
+})
+
+test('openOrNewNote：缺 at 的条目视为最晚，不排最前', () => {
+  const calls = []
+  const el = { closest() { return this }, getAttribute(k) { return k === 'data-anno-user' ? 'u9 u2 u5' : k === 'data-anno-pos' ? '1:abcd' : null } }
+  const store = { items: [{ id: 'u9' }, { id: 'u2', at: '2026-12-04T05:02:00.000Z' }, { id: 'u5', at: '2026-12-04T05:05:00.000Z' }] }
+  const f = new Function('store', 'openThread', 'newNote',
+    cut(template, 'function tokensOf(', '\n    function ') + '\n' + cut(template, 'function openOrNewNote(', '\n    function ') + '\nreturn openOrNewNote')
+  f(store, (l, id) => calls.push(id), () => calls.push('new'))(el)
+  assert.deepEqual(calls, ['u2'])
+})
+
 test('在别人的批注下追加评论：评论署当前名字（本机带 from 与浏览器编号），与对话里其他用户发言同一结构', () => {
   const pops = new Map()
   const node = () => ({ onclick: null, value: '', hidden: false, innerHTML: '', placeholder: '', classList: { toggle() {} }, focus() {}, querySelector: () => node(), querySelectorAll: () => [] })
