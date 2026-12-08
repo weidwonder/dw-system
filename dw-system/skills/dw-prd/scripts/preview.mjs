@@ -2040,7 +2040,18 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
   const rejected = new Map()
   let legacyAt = 0
   const waiters = new Set()
-  const ask = { lastWaitEnd: 0, pending: null, last: null, lastByFile: new Map() }
+  // 等待回调的页面请求：按文件去重，没有 wait 时一直留着，直到下一次 wait 取走
+  const askQueue = new Map()
+  // 有 wait 在挂着就把队列里所有页面一次交给它，队列清空；没有就留着
+  const flushAsks = () => {
+    if (!waiters.size || !askQueue.size) return
+    const clicks = [...askQueue.values()]
+    askQueue.clear()
+    const w = [...waiters][0]
+    clearTimeout(w.timer)
+    waiters.delete(w)
+    w.res.writeHead(200, HTTP_JSON).end(JSON.stringify({ clicks }))
+  }
   let hostOk = () => false
   const say = (s) => process.stdout.write(s + '\n')
 
@@ -2137,8 +2148,6 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
       return hit.file
     }
     const askDisabled = () => reject(404, 'ask_ai_disabled', '这个服务启动时没加 --ask-ai')
-    const waiting = () => askAi && (waiters.size > 0 || (ask.lastWaitEnd > 0 && Date.now() - ask.lastWaitEnd < 5000))
-    const ended = () => { ask.lastWaitEnd = Date.now() }
     const nameByClient = (data, client) => {
       const p = data && Array.isArray(data.people) ? data.people.find((x) => Array.isArray(x.clients) && x.clients.includes(client)) : null
       return p ? p.name : ''
@@ -2157,7 +2166,6 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
         version: sha16(raw), layout: proto ? layoutHash(html) : null, content: proto ? contentHash(html) : null,
         people: people.map((p) => ({ name: p.name, prefix: p.prefix })),
         me: mine ? { name: mine.name, prefix: mine.prefix } : null,
-        waiting: !!waiting(), lastAsk: askAi ? ask.last : null,
       })
       return
     }
@@ -2210,18 +2218,11 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
       const at = new Date().toISOString()
       const page = u.searchParams.get('page') || '/'
       const click = { page, url: 'http://' + req.headers.host + page, file, at, by: { client, name, addr } }
-      if (waiters.size === 0 && !waiting()) throw new SyncError('no_waiter', 409, 'AI 暂时不在线')
-      if (Date.now() - (ask.lastByFile.get(file) || 0) < ASK_PAGE_GAP_MS) throw new SyncError('ask_too_frequent', 429, '刚刚已经通知过 AI，请稍候再点')
-      ask.lastByFile.set(file, Date.now())
-      ask.last = { at, name }
-      if (waiters.size) {
-        for (const w of [...waiters]) { clearTimeout(w.timer); waiters.delete(w); w.res.writeHead(200, HTTP_JSON).end(JSON.stringify(click)) }
-        ended()
-      } else {
-        ask.pending = { click, expires: Date.now() + ASK_PENDING_MS }
-      }
-      say('  → 已通知等待中的 AI：' + path.basename(file) + '，' + (name || '未署名'))
-      sendJson(200, { ok: true, at })
+      const alreadyQueued = askQueue.has(file)
+      askQueue.set(file, click)
+      flushAsks()
+      say('  → 已通知 AI：' + path.basename(file) + '，' + (name || '未署名'))
+      sendJson(200, { ok: true, at, alreadyQueued })
       return
     }
 
@@ -2230,16 +2231,10 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
       const fetchSite = req.headers['sec-fetch-site']
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') { reject(403, 'cross_site', '拒绝跨站请求'); return }
       if (!isLoopbackAddr(addr) || !isLoopbackHost(req.headers.host)) { reject(403, 'not_local', '等待命令只接受本机发来的请求'); return }
-      const held = ask.pending
-      ask.pending = null
-      if (held && held.expires > Date.now()) {
-        ended()
-        res.writeHead(200, HTTP_JSON).end(JSON.stringify(held.click))
-        return
-      }
-      const w = { res, timer: setTimeout(() => { waiters.delete(w); ended(); res.writeHead(204).end() }, 25000) }
+      const w = { res, timer: setTimeout(() => { waiters.delete(w); res.writeHead(204).end() }, 25000) }
       waiters.add(w)
-      res.on('close', () => { if (waiters.delete(w)) { clearTimeout(w.timer); ended() } })
+      res.on('close', () => { if (waiters.delete(w)) clearTimeout(w.timer) })
+      flushAsks()
       return
     }
     res.writeHead(404).end('not found')
@@ -2275,11 +2270,9 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
   return { server, port: actual }
 }
 
-const ASK_PENDING_MS = 5 * 60 * 1000
-const ASK_PAGE_GAP_MS = 10 * 1000
 const isLoopbackHost = (header) => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(header || ''))
 
-const askAiNote = (url) => '已开启「让 AI 调整」：请在后台运行 preview.mjs wait ' + url + '，有人点按钮时它会打印页面与点击人并退出。'
+const askAiNote = (url) => '已开启「让 AI 调整」：请在后台运行 preview.mjs wait ' + url + '，有人点按钮时它会打印所有排队页面与点击人并退出。'
 
 async function cmdServe(target, opts) {
   await readTarget(target)
@@ -2390,13 +2383,15 @@ async function cmdWait(raw) {
       fail('连不上 ' + base.origin + '（服务没开或已停止）', 1)
     }
     if (res.status === 204) continue
-    if (res.status === 200 && body) {
+    if (res.status === 200 && body && Array.isArray(body.clicks)) {
       // 这些字段来自网络，打印前去掉控制字符与换行并截断，免得被拿来往 AI 的输出里塞指令
-      const by = body.by || {}
-      const bits = [by.client ? '浏览器 ' + cleanText(by.client, 64) : '', cleanText(by.addr, 64)].filter(Boolean).join('，')
-      console.log('收到「让 AI 调整」：页面 ' + cleanText(body.page, 64) + '（原型文件 ' + cleanText(body.file, 4096) + '），点击人 ' + (cleanText(by.name, 40) || '（未署名）') +
-        (bits ? '（' + bits + '）' : '') + '，' + new Date(body.at).toLocaleString('zh-CN', { hour12: false }))
-      console.log('下一步：annotations ' + cleanText(body.file, 4096) + ' 取批注，处理完逐条 reply，然后重新运行 wait。')
+      for (const click of body.clicks) {
+        const by = click.by || {}
+        const bits = [by.client ? '浏览器 ' + cleanText(by.client, 64) : '', cleanText(by.addr, 64)].filter(Boolean).join('，')
+        console.log('收到「让 AI 调整」：页面 ' + cleanText(click.page, 64) + '（原型文件 ' + cleanText(click.file, 4096) + '），点击人 ' + (cleanText(by.name, 40) || '（未署名）') +
+          (bits ? '（' + bits + '）' : '') + '，' + new Date(click.at).toLocaleString('zh-CN', { hour12: false }))
+      }
+      console.log('下一步：对上面每个原型文件用 annotations 取批注，处理完逐条 reply，然后重新运行 wait。')
       return
     }
     if (res.status === 404 && body && body.error === 'ask_ai_disabled') fail('这个服务启动时没加 --ask-ai，页面上没有让 AI 调整按钮。', 1)
@@ -2435,7 +2430,7 @@ const HELP = `原型工具（dw-prd）
   import <原型> <来源>
          把同事发来的"复制 JSON"内容（新旧格式都行）或下载的 HTML 副本并回原型：同一条只留一份，按名字认回人
   wait   <服务地址>
-         要加了 --ask-ai 的服务才有用：等页面点「让 AI 调整」，收到后打印页面与点击人并退出 0
+         要加了 --ask-ai 的服务才有用：等页面点「让 AI 调整」，收到后打印排队的所有页面与点击人并退出 0
   --ask-ai  让页面工具栏出现「让 AI 调整」按钮（默认不显示）；serve 与 share 都认
 
 不带子命令时等价于 serve。`
