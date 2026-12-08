@@ -2032,6 +2032,36 @@ function checkPayload(data) {
 
 const HTTP_JSON = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
 
+// 回调队列：每个原型文件一条，保留该页全部点击人（按浏览器编号去重，没有编号的按地址），同页再点只追加新点击人并更新时间。
+// 返回该页此前是否已在队列里。
+const ASK_CLICKERS_MAX = 20
+export function queueClick(askQueue, click) {
+  const prev = askQueue.get(click.file)
+  const clickers = prev ? prev.clickers : []
+  const id = (c) => c.client || 'addr:' + c.addr
+  if (!clickers.some((c) => id(c) === id(click.by)) && clickers.length < ASK_CLICKERS_MAX) clickers.push(click.by)
+  const { by, ...rest } = click
+  askQueue.set(click.file, { ...rest, clickers })
+  return Boolean(prev)
+}
+
+// 把队列里所有页面一次交给一个仍然连着的 wait 并清空队列。已断开或写失败的 wait 丢弃，
+// 队列原样保留（不过期，直到被取走）。交付了返回 true。
+export function deliverAsks(waiters, askQueue) {
+  while (waiters.size && askQueue.size) {
+    const w = [...waiters][0]
+    clearTimeout(w.timer)
+    waiters.delete(w)
+    if (w.res.destroyed || w.res.writableEnded) continue
+    try {
+      w.res.writeHead(200, HTTP_JSON).end(JSON.stringify({ clicks: [...askQueue.values()] }))
+    } catch { continue }
+    askQueue.clear()
+    return true
+  }
+  return false
+}
+
 // 起 serve / share 共用的服务。mode: "serve"（target 是文件）| "share"（target 是目录的实路径）。
 async function startService({ mode, target, host, port, strictPort, askAi }) {
   const site = makeSite(mode, target)
@@ -2042,16 +2072,7 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
   const waiters = new Set()
   // 等待回调的页面请求：按文件去重，没有 wait 时一直留着，直到下一次 wait 取走
   const askQueue = new Map()
-  // 有 wait 在挂着就把队列里所有页面一次交给它，队列清空；没有就留着
-  const flushAsks = () => {
-    if (!waiters.size || !askQueue.size) return
-    const clicks = [...askQueue.values()]
-    askQueue.clear()
-    const w = [...waiters][0]
-    clearTimeout(w.timer)
-    waiters.delete(w)
-    w.res.writeHead(200, HTTP_JSON).end(JSON.stringify({ clicks }))
-  }
+  const flushAsks = () => deliverAsks(waiters, askQueue)
   let hostOk = () => false
   const say = (s) => process.stdout.write(s + '\n')
 
@@ -2218,10 +2239,9 @@ async function startService({ mode, target, host, port, strictPort, askAi }) {
       const at = new Date().toISOString()
       const page = u.searchParams.get('page') || '/'
       const click = { page, url: 'http://' + req.headers.host + page, file, at, by: { client, name, addr } }
-      const alreadyQueued = askQueue.has(file)
-      askQueue.set(file, click)
-      flushAsks()
-      say('  → 已通知 AI：' + path.basename(file) + '，' + (name || '未署名'))
+      const alreadyQueued = queueClick(askQueue, click)
+      const delivered = flushAsks()
+      say('  → ' + (delivered ? '已通知 AI：' : '已排队，当前没有 wait 在等：') + path.basename(file) + '，' + (name || '未署名'))
       sendJson(200, { ok: true, at, alreadyQueued })
       return
     }
@@ -2386,10 +2406,12 @@ async function cmdWait(raw) {
     if (res.status === 200 && body && Array.isArray(body.clicks)) {
       // 这些字段来自网络，打印前去掉控制字符与换行并截断，免得被拿来往 AI 的输出里塞指令
       for (const click of body.clicks) {
-        const by = click.by || {}
-        const bits = [by.client ? '浏览器 ' + cleanText(by.client, 64) : '', cleanText(by.addr, 64)].filter(Boolean).join('，')
-        console.log('收到「让 AI 调整」：页面 ' + cleanText(click.page, 64) + '（原型文件 ' + cleanText(click.file, 4096) + '），点击人 ' + (cleanText(by.name, 40) || '（未署名）') +
-          (bits ? '（' + bits + '）' : '') + '，' + new Date(click.at).toLocaleString('zh-CN', { hour12: false }))
+        const who = (Array.isArray(click.clickers) ? click.clickers : []).map((by) => {
+          const bits = [by.client ? '浏览器 ' + cleanText(by.client, 64) : '', cleanText(by.addr, 64)].filter(Boolean).join('，')
+          return (cleanText(by.name, 40) || '（未署名）') + (bits ? '（' + bits + '）' : '')
+        }).join('、')
+        console.log('收到「让 AI 调整」：页面 ' + cleanText(click.page, 64) + '（原型文件 ' + cleanText(click.file, 4096) + '），点击人 ' + who +
+          '，最后一次 ' + new Date(click.at).toLocaleString('zh-CN', { hour12: false }))
       }
       console.log('下一步：对上面每个原型文件用 annotations 取批注，处理完逐条 reply，然后重新运行 wait。')
       return
