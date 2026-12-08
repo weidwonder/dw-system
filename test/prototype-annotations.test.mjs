@@ -758,20 +758,102 @@ test('一个元素可挂多条批注：编号按空格列表匹配，删除只�
   assert.deepEqual([...tokensOf(mkEl(null))], [])
   assert.match(cut(template, 'function findEl(', '\n    function '), /data-anno-user~=/, 'findEl MUST 按多值匹配')
   assert.match(cut(template, 'function serialize(', '\n    function '), /"\[data-anno-pos\]"[\s\S]*removeAttribute\("data-anno-pos"\)/, 'serialize MUST 剥掉序号戳')
-  assert.doesNotMatch(template, /function newNote[\s\S]{0,400}existing/, '一个元素已有批注时仍可再加，MUST NOT 只打开旧的')
 })
 
-test('让 AI 调整：仅 askAi 且可写时渲染，没人等时置灰并说明，点击先同步再通知', () => {
+test('让 AI 调整：仅 askAi 且可写时渲染，恒可点，没有等待状态；点击先同步再投递回调请求', () => {
   const paint = cut(template, 'function paint(', '\n    function ')
   assert.match(paint, /var showAsk = !LOCAL && askAi && mode === "writable"/)
   assert.match(paint, /askBox\.hidden = !showAsk/)
-  assert.match(paint, /aria-disabled", String\(!waiting\)/, '没人等时置灰')
-  assert.ok(paint.includes('AI 暂时不在线'))
-  assert.match(paint, /已通知 AI（" \+ lastAsk\.name/, '显示已通知与名字')
+  assert.ok(!paint.includes('aria-disabled'), '按钮不再置灰')
+  for (const gone of ['AI 暂时不在线', 'lastAsk']) assert.ok(!template.includes(gone), gone + ' MUST 删除')
+  assert.ok(!/\bwaiting\b/.test(cut(template, 'function applyStatus(', '\n    function ')), '页面不再读 AI 是否在等')
   const ask = cut(template, 'function askNow(', '\n    function ')
   assert.match(ask, /pending \? sync\(\)/, '点击先同步没写完的批注')
   assert.match(ask, /\/__anno\/ask\?page=/)
-  assert.match(ask, /r\.status === 409/, '409 提示没人在等')
+  assert.doesNotMatch(ask, /409|429/, '没有 409 与 429 分支')
+})
+
+// askNow 从容器切出真跑，边界（postJson、sync、flash、paint）换成假的
+function runAsk(response, over = {}) {
+  const env = { askAi: true, mode: 'writable', pending: false, askNote: '', posts: [], flashes: [], ...over }
+  const fn = new Function('env', 'postJson', 'flash', 'paint', 'sync', 'enc', 'clientId',
+    'var askAi = env.askAi, mode = env.mode, pending = env.pending, askNote = "";\n' +
+    cut(template, 'function askNow(', '\n    function ') + '\nreturn { askNow: askNow, note: function () { return askNote; } }')
+  const api = fn(env,
+    (url, body) => { env.posts.push(url); return Promise.resolve(response) },
+    (m) => env.flashes.push(m), () => {}, () => Promise.resolve(true), () => '%2Fb.html', () => 'cccccccc')
+  return { env, api }
+}
+const flushP = () => new Promise((r) => setImmediate(r))
+
+test('让 AI 调整：点击恒投递；新请求提示已通知，同页已在队列里提示已在排队；失败提示失败；没有按钮可点的置灰与离线文案', async () => {
+  const fresh = runAsk({ ok: true, status: 200, body: { ok: true, at: 'x', alreadyQueued: false } })
+  fresh.api.askNow(); await flushP(); await flushP()
+  assert.equal(fresh.env.posts.length, 1)
+  assert.equal(fresh.api.note(), '已通知 AI，处理完会提示刷新')
+  assert.deepEqual(fresh.env.flashes, ['已通知 AI，处理完会提示刷新'])
+  const queued = runAsk({ ok: true, status: 200, body: { ok: true, at: 'x', alreadyQueued: true } })
+  queued.api.askNow(); await flushP(); await flushP()
+  assert.equal(queued.api.note(), '已在排队，AI 会一并处理')
+  const failed = runAsk({ ok: false, status: 500, body: null })
+  failed.api.askNow(); await flushP(); await flushP()
+  assert.deepEqual(failed.env.flashes, ['通知失败，请稍后再试'])
+  const offline = runAsk({ ok: true, status: 200, body: { ok: true } }, { mode: 'offline' })
+  offline.api.askNow(); await flushP()
+  assert.equal(offline.env.posts.length, 0, '页面连不上服务时不投递')
+})
+
+test('拾取到已有用户批注的元素：打开最早那条追加评论，不新建；没有批注才新建', () => {
+  const mkEl = (tokens, pos = '1:abcd') => ({
+    closest() { return this },
+    getAttribute(k) { return k === 'data-anno-user' ? tokens : k === 'data-anno-pos' ? pos : null },
+  })
+  const calls = []
+  const store = { items: [
+    { id: 'u3', at: '2026-12-04T05:03:00.000Z' }, { id: 'u1', at: '2026-12-04T05:01:00.000Z' }, { id: 'u2', at: '2026-12-04T05:02:00.000Z' }, { id: 'other', at: '2026-12-04T04:00:00.000Z' },
+  ] }
+  const openOrNewNote = new Function('store', 'openThread', 'newNote',
+    cut(template, 'function tokensOf(', '\n    function ') + '\n' + cut(template, 'function openOrNewNote(', '\n    function ') + '\nreturn openOrNewNote')(
+    store, (list, id, anchor) => calls.push(['open', list, id, anchor]), (el) => calls.push(['new', el]))
+  const multi = mkEl('u3 u1 u2')
+  openOrNewNote(multi)
+  assert.deepEqual(calls.pop(), ['open', 'items', 'u1', multi], '多值锚点取最早那条，不管编号顺序')
+  const single = mkEl('u2')
+  openOrNewNote(single)
+  assert.deepEqual(calls.pop(), ['open', 'items', 'u2', single])
+  const bare = mkEl(null)
+  openOrNewNote(bare)
+  assert.deepEqual(calls.pop(), ['new', bare], '没有批注才新建')
+  const stale = mkEl('gone')
+  openOrNewNote(stale)
+  assert.deepEqual(calls.pop(), ['new', stale], '编号在存储里找不到当没有')
+  assert.match(cut(template, 'CANVAS.addEventListener("click"', 'function screenOf('), /openOrNewNote\(el\)/, '拾取点击走这个入口')
+})
+
+test('在别人的批注下追加评论：评论署当前名字（本机带 from 与浏览器编号），与对话里其他用户发言同一结构', () => {
+  const pops = new Map()
+  const node = () => ({ onclick: null, value: '', hidden: false, innerHTML: '', placeholder: '', classList: { toggle() {} }, focus() {}, querySelector: () => node(), querySelectorAll: () => [] })
+  const pop = { ...node(), querySelector(sel) { if (!pops.has(sel)) pops.set(sel, node()); return pops.get(sel) }, querySelectorAll: () => [] }
+  const persisted = []
+  const person = { id: 'p-li', prefix: '李', next: 1 }
+  const store = { items: [{ id: 'u1', uid: 'bbbbbbbb-1', text: '王工的批注', at: '2026-12-04T05:00:00.000Z', from: { person: 'p-wang' }, thread: [] }], global: [], deleted: [], people: [] }
+  const fns = ['nextId', 'stampLocal', 'openThread']
+  const body = fns.map((n) => cut(template, 'function ' + n + '(', n === 'stampLocal' ? '\n    nameInput.addEventListener' : '\n    function ')).join('\n')
+  const open = new Function('store', 'pop', 'LOCAL', 'persist', 'localPerson', 'clientId', 'nextMark', 'nameOk', 'askName', 'newUid', 'esc', 'whoOf', 'rowButtons', 'isPending', 'ico', 'submitState', 'place', 'tombstone', 'removeItem',
+    body + '\nreturn openThread')(
+    store, pop, true, () => persisted.push(1), () => person, () => 'cccccccc', () => '李1', () => true, () => { throw new Error('名字已填') }, () => 'cccccccc-9',
+    (x) => String(x), () => '', () => '', () => true, () => '', () => {}, () => {}, () => {}, () => {})
+  open('items', 'u1', {})
+  const ta = pops.get('[data-role="text"]')
+  ta.value = '我也这么觉得'
+  pops.get('[data-role="reply"]').onclick()
+  const t = store.items[0].thread
+  assert.equal(t.length, 1, '评论追加在原批注的对话里，没有新建批注')
+  assert.equal(store.items.length, 1)
+  assert.deepEqual([t[0].by, t[0].text, t[0].uid], ['user', '我也这么觉得', 'cccccccc-9'])
+  assert.deepEqual(t[0].from, { person: 'p-li', client: 'cccccccc' }, '署当前名字所属的人')
+  assert.equal(persisted.length, 1)
+  assert.equal(store.items[0].from.person, 'p-wang', '原批注的作者不变')
 })
 
 test('状态探测与轮询：4 秒超时、5 秒一轮、页面不可见暂停、关闭前 sendBeacon', () => {
@@ -795,7 +877,7 @@ const CLIENT_ID = 'cccccccc'
 const NOW_ISO = '2026-12-04T05:00:00.000Z'
 const dataShape = (o = {}) => ({ schema: 'prd-annotations@2', updatedAt: '', people: [], items: [], global: [], replies: [], deleted: [], ...o })
 const pendingItem = { id: 'tcccccccc-1', uid: 'cccccccc-1', screen: 'S', tag: 'button', label: 'L', path: 'p', text: '这里要二次确认', at: NOW_ISO, editedAt: NOW_ISO, anchor: { pos: 3, fp: 'abcd1234', layout: 'L1' } }
-const statusOk = (o = {}) => ({ status: 200, body: { ok: true, protocol: 1, mode: 'share', writable: true, canEditAll: false, askAi: false, version: 'v1', layout: 'L1', content: 'C1', people: [], me: null, waiting: false, lastAsk: null, ...o } })
+const statusOk = (o = {}) => ({ status: 200, body: { ok: true, protocol: 1, mode: 'share', writable: true, canEditAll: false, askAi: false, version: 'v1', layout: 'L1', content: 'C1', people: [], me: null, ...o } })
 const syncOk = (o = {}) => ({
   status: 200,
   body: {
@@ -987,19 +1069,16 @@ test('保存状态机：同步失败按退避重试共 8 次后停止；中途�
   assert.equal(JSON.parse(heal.ls.get(KEY_NEW)).pending, false)
 })
 
-test('保存状态机：服务回 400 name_required 时不重试；让 AI 调整按钮随 askAi 与 waiting 显示', async () => {
+test('保存状态机：服务回 400 name_required 时不重试；让 AI 调整按钮只随 askAi 显示，显示即可点', async () => {
   const p = await bootPage({ storage: withPending(), routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : { status: 400, body: { ok: false, error: 'name_required' } }) })
   await p.runAll()
   assert.equal(posts(p).length, 1, '名字问题重试没有意义')
 
   const off = await bootPage({ routes: () => statusOk({ askAi: false }) })
   assert.equal(off.part('.anno-ask').hidden, true, '未加 --ask-ai 不渲染')
-  const on = await bootPage({ routes: () => statusOk({ askAi: true, waiting: false }) })
+  const on = await bootPage({ routes: () => statusOk({ askAi: true }) })
   assert.equal(on.part('.anno-ask').hidden, false)
-  assert.match(on.bar.querySelector('.anno-ask-hint').textContent, /AI 暂时不在线/)
-  const waiting = await bootPage({ routes: () => statusOk({ askAi: true, waiting: true, lastAsk: { at: '2026-12-04T06:03:00.000Z', name: '王工' } }) })
-  assert.doesNotMatch(waiting.bar.querySelector('.anno-ask-hint').textContent, /没在等/)
-  assert.match(waiting.bar.querySelector('.anno-ask-hint').textContent, /已通知 AI（王工，\d\d:\d\d）/)
+  assert.ok(!/AI 暂时不在线|没在等/.test(String(on.bar.querySelector('.anno-ask-hint').textContent || '')), '没有离线文案')
 })
 
 test('保存状态机：轮询发现版本变化就同步，页面不可见时暂停；关闭前有未写回则 sendBeacon', async () => {
