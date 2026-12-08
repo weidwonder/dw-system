@@ -1,0 +1,1740 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>旧框架原型 · 原型</title>
+  <!--
+    这是原型的**容器**：设计系统、图标库、批注层、状态切换都在本文件里，是固定实现。
+    产出原型**不需要读本文件**——按 references/UI原型纪律.md §8 的插槽契约往具名插槽里盲填即可。
+    除插槽外的任何一区（THEME / DESIGN-SYSTEM / ICONS / ANNO-FRAMEWORK / ANNOTATIONS）
+    MUST NOT 改写、精简或删除。
+  -->
+
+  <!-- THEME:BEGIN 默认视觉基线 · 固定实现 · 整段原样保留，MUST NOT 修改或删除
+       项目自己的样式依据不改这里，写进下面的 PROJECT-THEME 插槽覆盖即可。 -->
+  <style>
+    /* 中性亮色语义色阶（只有一套，容器不假设产品有暗色），零依赖纯 CSS，与任何 UI 框架无关。 */
+    :root {
+      color-scheme: light;
+
+      --radius: 0.625rem;
+
+      --background: oklch(1 0 0);
+      --foreground: oklch(0.145 0 0);
+      --card: oklch(1 0 0);
+      --card-foreground: oklch(0.145 0 0);
+      --popover: oklch(1 0 0);
+      --popover-foreground: oklch(0.145 0 0);
+      --primary: oklch(0.205 0 0);
+      --primary-foreground: oklch(0.985 0 0);
+      --secondary: oklch(0.97 0 0);
+      --secondary-foreground: oklch(0.205 0 0);
+      --muted: oklch(0.97 0 0);
+      --muted-foreground: oklch(0.556 0 0);
+      --accent: oklch(0.97 0 0);
+      --accent-foreground: oklch(0.205 0 0);
+      --destructive: oklch(0.577 0.245 27.325);
+      --destructive-foreground: oklch(0.985 0 0);
+      --border: oklch(0.922 0 0);
+      --input: oklch(0.922 0 0);
+      --ring: oklch(0.708 0 0);
+
+      /* 状态色：成功 / 警告，供 .badge、.alert 的语义变体取用 */
+      --success: oklch(0.596 0.145 163);
+      --success-foreground: oklch(0.985 0 0);
+      --warning: oklch(0.769 0.152 70);
+      --warning-foreground: oklch(0.279 0.077 46);
+
+      /* 字体只用系统字体栈，禁止 @import 网络字体 */
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+  </style>
+  <!-- THEME:END -->
+
+  <!-- PROJECT-THEME:BEGIN 插槽：项目真实样式依据（覆盖上面的默认基线）。
+       自查不到样式来源时整段留空，并在 PRD 里标注为临时视觉假设。 -->
+  <style id="project-theme"></style>
+  <!-- PROJECT-THEME:END -->
+
+  <!-- DESIGN-SYSTEM:BEGIN 组件样式 · 固定实现 · 整段原样保留，MUST NOT 修改或删除 -->
+  <style>
+    :root {
+      --radius-sm: calc(var(--radius) - 4px);
+      --radius-md: calc(var(--radius) - 2px);
+      --radius-lg: var(--radius);
+      --radius-xl: calc(var(--radius) + 4px);
+
+      --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+      --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+      --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+      --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+    }
+
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html { -webkit-text-size-adjust: 100%; }
+
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1, h2, h3, h4, p, ul, ol, figure { margin: 0; }
+    ul, ol { padding: 0; list-style: none; }
+    a { color: inherit; }
+
+    /* ---------- 排版助手 ---------- */
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .stack-sm { display: flex; flex-direction: column; gap: 8px; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .grow { flex: 1 1 auto; min-width: 0; }
+    .muted { color: var(--muted-foreground); }
+    .text-sm { font-size: 13px; }
+    .text-xs { font-size: 12px; }
+    .font-medium { font-weight: 500; }
+    .font-semibold { font-weight: 600; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+
+    /* ---------- 图标 ---------- */
+    .icon {
+      display: inline-block;
+      flex: none;
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      vertical-align: middle;
+    }
+
+    .icon-sm { width: 14px; height: 14px; }
+    .icon-lg { width: 20px; height: 20px; }
+
+
+    /* ---------- 原型舞台 ---------- */
+    .prototype-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 8px 14px;
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 24px 24px 4px;
+    }
+
+    .prototype-meta h1 { font-size: 18px; font-weight: 600; line-height: 1.3; }
+    .prototype-meta p { color: var(--muted-foreground); font-size: 13px; }
+
+    .stage {
+      display: block;
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    /* 多屏：.devices 内横向并排若干 .device-wrap，每屏一个（屏幕名在 .device-wrap 内） */
+    .devices { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+
+    /* 屏在画布上矩阵排列，因此每屏内部恒为一列：屏名 → 设备壳 → 屏注解区。
+       注解区曾可用 --anno-right 改挂右侧，2.12.0 废除：那条路径把 .device-wrap 整个
+       改成 flex-direction: row，而它有三个子元素，规则却只写了后两个，于是屏名被一并
+       排进同一行；叠加 .is-desktop 时两条同特异性的 width 后写者赢，宽度锁死 860px 又
+       塞不下注解区。矩阵排列下注解统一在下方，这两个坑一起消失。 */
+    .device-wrap { width: 420px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+    /* 桌面屏此前只把宽度从 420 改到 860，高度仍是移动端那个 680px——860×680 约 1.26:1，
+       而真实桌面窗口在 1.6:1 上下，于是它看起来是个"胖手机"而不是桌面，实测有人把桌面屏
+       误认成移动屏。这里给它一个横向比例；min-height 仍是下限，内容多照样撑高。
+       MUST NOT 靠画浏览器地址栏来制造桌面感——原型要展示的是产品界面，不是浏览器。 */
+    .device-wrap.is-desktop { width: 860px; }
+    .device-wrap.is-desktop > .device { min-height: 540px; }
+
+    .screen-notes {
+      align-self: center;
+      width: 100%;
+      max-width: 420px;
+      padding: 10px 12px;
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-md);
+      background: var(--muted);
+      color: var(--muted-foreground);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .screen-notes__title {
+      margin-bottom: 6px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .screen-notes__body { color: var(--foreground); }
+    .screen-notes__body:empty { display: none; }
+    .screen-notes__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .screen-notes__acts:empty { display: none; }
+
+    /* 屏名恒在设备壳左上方、单独占一行——无论这一屏是移动端还是桌面端。
+       它 MUST 留在 .device 之外（check 判 P0），也 MUST NOT 被搬进屏注解区。 */
+    .device-name {
+      display: flex;
+      align-self: flex-start;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted-foreground);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .device {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 680px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      background: var(--background);
+      box-shadow: var(--shadow-md);
+    }
+
+    .app-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      height: 52px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+
+    .app-title { font-size: 15px; font-weight: 600; }
+
+    /* 满高链路：.device 与 .screen 都是 flex column，且 .screen 吃满剩余高度。
+       状态层同样吃满，产出方因此可以用 .fill + .scroll-y 做出"列表占满剩余高度并在
+       内部滚动"这个最常见的移动端布局，MUST NOT 再写死 max-height 像素——写死的那
+       条路径会让内容区缩成一小条、设备壳下方留出大片空白，而页面照常打开、零报错。 */
+    .screen { display: flex; flex-direction: column; gap: 16px; padding: 16px; flex: 1 1 auto; min-height: 0; }
+
+    /* 布局原语（无风格特征，恒可用） */
+    .fill { flex: 1 1 auto; min-height: 0; }
+    .scroll-y { overflow-y: auto; }
+
+    .notes-body { display: grid; gap: 12px; font-size: 13px; line-height: 1.65; color: var(--muted-foreground); }
+    .notes-body strong { display: block; margin-bottom: 2px; color: var(--foreground); font-weight: 500; }
+
+    /* 状态切换：.screen 上加 state-* 类，只显示对应那一组 */
+    /* 状态切换作用于全部屏幕。某一屏没有当前状态的层时**回落到默认态**——
+       多屏原型里各屏关心的状态本就不同，缺层就整屏空白是陷阱不是纪律。 */
+    .status { display: none; }
+    .screen > .status.is-default,
+    .screen.state-loading > .status.loading,
+    .screen.state-empty > .status.empty,
+    .screen.state-error > .status.error,
+    .screen.state-success > .status.success {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .screen.state-loading:has(> .status.loading) > .status.is-default,
+    .screen.state-empty:has(> .status.empty) > .status.is-default,
+    .screen.state-error:has(> .status.error) > .status.is-default,
+    .screen.state-success:has(> .status.success) > .status.is-default { display: none; }
+
+</style>
+  <!-- DESIGN-SYSTEM:END -->
+
+  <!-- CUSTOM-CSS:BEGIN 插槽：组件表里没有的控件、hover / 动画 / 媒体查询写这里。
+       位置在设计系统之后，覆盖得掉它；取色 MUST 用 var(--…) token。 -->
+  <style id="proto-custom"></style>
+  <!-- CUSTOM-CSS:END -->
+
+  <!-- ANNO-FRAMEWORK:CSS:BEGIN 批注框架样式 · 固定实现 · 整段原样保留，MUST NOT 修改或删除 -->
+  <style>
+    .anno-bar {
+      position: sticky;
+      top: 0;
+      z-index: 900;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 24px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in oklab, var(--background) 88%, transparent);
+      backdrop-filter: blur(14px);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 13px;
+    }
+
+    .anno-bar__title { display: flex; align-items: center; gap: 7px; margin-right: 2px; font-weight: 600; }
+    .anno-bar__spacer { flex: 1 1 auto; }
+    .anno-count { color: var(--muted-foreground); font-size: 12px; }
+
+    /* 设计说明面板：挂在工具栏下方，默认收起 */
+    .anno-notes-panel {
+      position: sticky;
+      top: 46px;
+      z-index: 890;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in oklab, var(--background) 96%, transparent);
+      backdrop-filter: blur(14px);
+    }
+
+    .anno-notes-panel[hidden] { display: none !important; }
+
+    .anno-notes-panel__inner {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 14px 24px 16px;
+      font-family: var(--font-sans);
+    }
+
+    .anno-bar [data-act="notes"] { border-color: var(--primary); color: var(--primary); }
+
+    .anno-state { display: flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+
+    .anno-state__dot {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--muted-foreground);
+    }
+
+    .anno-state--saved .anno-state__dot { background: var(--success); }
+    .anno-state--dirty .anno-state__dot { background: var(--warning); }
+
+    /* 批注气泡：挂在被批注元素右上角内侧，纯 CSS 绘制，无图片、无外部资源 */
+    /* data-anno-host 恒加（点图钉时靠它 closest 回宿主），但只有取值为 "rel" 才提升定位：
+       attach() 按 computed position 判定，本来是 static 的才给 "rel"。绝对/相对/固定定位的元素
+       取值为空串，因此不会被本行改写掉自己的定位。 */
+    [data-anno-host="rel"] { position: relative; }
+
+    /* ────────── 为什么这一块几乎每条都带 !important ──────────
+       图钉是 `<button class="anno-pin">`，而它 **appendChild 进产出方的元素内部**——
+       产出方写一条标签选择器（`button { … }`、`.act button { … }`）就会命中它，且
+       `.act button` 的特异性(0,1,1)本就压过 `.anno-pin`(0,1,0)。实测：一条
+       `.act button { width:100%; height:40px; background:#0f172a }` 把图钉撑成整块深色
+       盖住宿主按钮，页面上只剩一个感叹号，hover 气泡也出不来——而这一切零报错，
+       用户以为是自己的按钮坏了。
+       2.12.0 外观层默认不装配后，产出方 MUST 自己写全部控件样式，写标签选择器的概率
+       大幅上升，这条从偶发变成高频，因此 MUST 由框架自己兜住，MUST NOT 靠在纪律里写
+       一句"别用标签选择器"来防——那是靠 agent 记住，必然漏。
+       只锁**会让它变形或盖住宿主**的属性；颜色变体、hover 变换等仍可正常层叠。 */
+    /* ────────── [hidden] 在框架 UI 内恒生效 ──────────
+       `[hidden]` 的 `display: none` 来自 UA 样式表，**任何**作者的 display 声明都压过它——
+       元素照样占位、照样可点，而 JS 里的 `x.hidden = true` 看起来完全正常。框架早先为
+       .anno-notes-panel 单独处理过一次，但那是一条一条补的，新加元素必然漏：2.12.0 加
+       编辑态提示（display:flex）与"放弃修改"按钮（.anno-btn 的 display:inline-flex
+       !important）时又各踩一次，两个控件在还没有任何回复时就恒显示，用户以为自己莫名
+       进了编辑模式。所以这里 MUST 用覆盖整个框架 UI 的规则，MUST NOT 退回逐个元素补。 */
+    [class^="anno-"][hidden],
+    [class*=" anno-"][hidden],
+    .anno-bar [hidden],
+    .anno-pop [hidden],
+    .anno-notes-panel [hidden],
+    .screen-notes__acts [hidden] { display: none !important; }
+
+    .anno-pin {
+      position: absolute !important;
+      /* 贴元素内侧而非外侧：外侧偏移会被任何 overflow: auto|hidden 的祖先裁掉，图钉整枚看不见。 */
+      top: 2px !important;
+      bottom: auto !important;
+      left: auto !important;
+      /* 高于原型自定义内容，低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
+         / .anno-pop(1000) / .anno-cursor(1100)，因此不会反过来遮住框架自己的 UI。 */
+      z-index: 880 !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      box-sizing: border-box !important;
+      width: 18px !important;
+      height: 18px !important;
+      min-width: 0 !important;
+      min-height: 0 !important;
+      max-width: none !important;
+      max-height: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: 1.5px solid var(--background) !important;
+      border-radius: 50% 50% 50% 3px !important;
+      color: #fff !important;
+      font-family: var(--font-sans) !important;
+      font-size: 10px !important;
+      font-weight: 600 !important;
+      line-height: 1 !important;
+      text-transform: none !important;
+      letter-spacing: normal !important;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm) !important;
+      transition: transform 0.12s;
+      /* 宿主是 flex/grid 容器时，图钉会成为它的 item 并参与布局分配（absolute 元素在
+         grid 里仍会被当成 item 定位）。这两条把它从任何父布局的分配里摘出去。 */
+      flex: none !important;
+      grid-area: unset !important;
+    }
+
+    .anno-pin:hover { transform: scale(1.15); }
+    .anno-pin .icon { width: 10px; height: 10px; stroke-width: 2.5; }
+    /* 背景色同样要锁：三种图钉靠颜色区分（说明 / 待拍板 / 用户批注），被产出方的
+       `button { background: … }` 刷成同一色就分不出来了，而页面照常打开。 */
+    .anno-pin--note { background: oklch(0.55 0.2 264) !important; }
+    .anno-pin--ask { background: oklch(0.7 0.16 70) !important; }
+    .anno-pin--user { background: oklch(0.6 0.22 350) !important; }
+    /* AI 已回复的用户批注换成中性灰，与待处理的品红一眼可分；同 .anno-pin--user 带 !important */
+    .anno-pin--answered { background: oklch(0.6 0.02 264) !important; }
+
+    /* MUST 带 !important：.anno-pin 的 display 为挡产出方的标签选择器带了 !important，
+       框架自己的这条覆盖规则不带就压不过它——工具栏的"隐藏批注"会整个失效。凡是覆盖
+       .anno-pin / .anno-btn 上任何带 !important 属性的规则，都受这条约束。 */
+    [data-anno-hidden] .anno-pin { display: none !important; }
+
+    .anno-pop {
+      position: fixed;
+      z-index: 1000;
+      width: 300px;
+      max-height: 70vh;
+      overflow: auto;
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: var(--shadow-lg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .anno-pop[hidden] { display: none !important; }
+    .anno-pop--tip { width: auto; max-width: 280px; padding: 8px 12px; pointer-events: none; }
+
+    .anno-pop__head {
+      margin-bottom: 8px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      word-break: break-word;
+    }
+
+    .anno-pop textarea {
+      display: block;
+      width: 100%;
+      min-height: 84px;
+      padding: 8px 10px;
+      border: 1px solid var(--input);
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      resize: vertical;
+    }
+
+    .anno-pop textarea:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+    .anno-pop__row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    .anno-pop__row--split { justify-content: space-between; }
+
+    .anno-list { display: flex; flex-direction: column; margin-bottom: 10px; }
+
+    .anno-list li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .anno-list li:last-child { border-bottom: 0; }
+
+    /* 正在被修改的那条：左侧色条 + 底色，一眼看出改的是哪条，而不是以为在新增。 */
+    .anno-list li.is-editing {
+      margin: 0 -6px;
+      padding-left: 6px;
+      border-left: 3px solid oklch(0.7 0.16 70);
+      background: color-mix(in oklab, oklch(0.7 0.16 70) 12%, transparent);
+      border-radius: 4px;
+    }
+
+    .anno-editing {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 0 6px;
+      color: oklch(0.55 0.14 70);
+      font-size: 12px;
+    }
+
+    .anno-editing .icon { width: 12px; height: 12px; }
+    .anno-list p { flex: 1 1 auto; margin: 0; word-break: break-word; }
+    .anno-list small { color: var(--muted-foreground); font-size: 11px; }
+    .anno-who { margin-right: 6px; font-weight: 600; }
+    .anno-list li.anno-msg--ai p { color: oklch(0.45 0.15 264); }
+
+    /* 拾取模式：光标跟随一枚气泡，命中元素描边 */
+    [data-anno-picking] { cursor: crosshair; }
+    [data-anno-picking] [data-anno-hit] { outline: 2px solid oklch(0.6 0.22 350); outline-offset: 2px; border-radius: 3px; }
+
+    .anno-cursor {
+      position: fixed;
+      z-index: 1100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50% 50% 50% 3px;
+      background: oklch(0.6 0.22 350);
+      color: #fff;
+      box-shadow: var(--shadow-md);
+      pointer-events: none;
+      transform: translate(8px, 8px);
+    }
+
+    /* 必须显式盖掉：作者样式里的 display 会压过 [hidden] 的 UA 默认 display:none */
+    .anno-cursor[hidden] { display: none !important; }
+
+    .anno-cursor .icon { width: 11px; height: 11px; stroke-width: 2.5; }
+
+    .anno-note__text { margin: 0 0 10px; padding: 8px 10px; border-left: 2px solid var(--primary); background: var(--muted); border-radius: var(--radius-sm); word-break: break-word; }
+
+    @media print { .anno-bar, .anno-pop, .anno-cursor { display: none !important; } }
+  
+    /* ────────── 批注框架自用控件（私有，不属于产出方可用的样式面） ──────────
+       工具栏与弹窗此前借用 DESIGN-SYSTEM 的 .btn / .card-content。2.12.0 起外观层
+       默认不装配，借用会让批注 UI 在默认路径上整个裸奔，因此这里自带一份最小实现。
+       类名一律 anno- 前缀：它们是框架内部件，MUST NOT 出现在 §8.3 的可用 class 表里，
+       产出方也 MUST NOT 使用。 */
+    /* 同 .anno-pin 的理由：屏注解区住在 .device-wrap 内，产出方一条 `.device-wrap button`
+       或裸 `button { width: 100% }` 就会把状态切换按钮撑成整行。这里只锁尺寸盒，配色仍可层叠。 */
+    .anno-btn {
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box !important;
+      gap: 6px;
+      width: auto !important;
+      min-width: 0 !important;
+      max-width: none !important;
+      height: 32px !important;
+      margin: 0 !important;
+      padding: 0 12px !important;
+      flex: none !important;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+    }
+
+    .anno-btn:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+    .anno-btn:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+    .anno-btn:disabled, .anno-btn[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+    .anno-btn .icon { width: 14px; height: 14px; }
+
+    .anno-btn--outline { background: var(--background); color: var(--foreground); border-color: var(--border); }
+    .anno-btn--outline:hover { background: var(--accent); color: var(--accent-foreground); }
+    .anno-btn--ghost { background: transparent; color: var(--foreground); }
+    .anno-btn--ghost:hover { background: var(--accent); color: var(--accent-foreground); }
+    /* 同上：.anno-btn 的 width / padding 带了 !important，这里不带就压不过。 */
+    .anno-btn--icon { width: 32px !important; padding: 0 !important; }
+
+    /* 设计说明面板的正文外壳（原先借 .card-content） */
+    .anno-notes-body { padding: 14px 16px; }
+</style>
+  <!-- ANNO-FRAMEWORK:CSS:END -->
+</head>
+<body>
+  <!-- ICONS:BEGIN 图标库（lucide 风格内联 sprite）· 固定实现 · 整段原样保留，MUST NOT 修改或删除
+       用法：<svg class="icon"><use href="#i-search"/></svg>；尺寸由 .icon / .icon-sm / .icon-lg 控制。 -->
+  <svg style="display:none" aria-hidden="true">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/><circle cx="5" cy="12" r="1.4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+    <symbol id="i-alert-triangle" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  </svg>
+  <!-- ICONS:END -->
+
+  <header class="prototype-meta">
+    <!-- TITLE:BEGIN 插槽：标题用 preview.mjs slot --set title 写（一次写 <title> 与下面的 <h1>），副标题用 --set subtitle -->
+    <h1 id="proto-title">旧框架原型</h1>
+    <p id="proto-subtitle"></p>
+    <!-- TITLE:END -->
+  </header>
+
+  <div class="anno-notes-panel" id="proto-notes-panel" hidden>
+    <div class="anno-notes-panel__inner">
+      <!-- NOTES:BEGIN 插槽：用 slot --set notes 写入；外壳由本区提供，片段只写内容 -->
+      <div class="anno-notes-body notes-body" id="proto-notes"></div>
+      <!-- NOTES:END -->
+    </div>
+  </div>
+
+  <main class="stage">
+    <!-- SCREENS:BEGIN 插槽：本次要画的界面。用 preview.mjs slot --set screens 写入，本区内容整体被替换；外壳由本区提供，片段里 MUST NOT 再包一层 .devices。
+         结构约定与可用 class 见 references/UI原型纪律.md §8——不必读本文件。 -->
+<div class="devices" data-anno-canvas>
+      <section class="device-wrap"><p class="device-name">退款审核 · 待处理列表</p><div class="device"><div class="app-bar"><span class="app-title">退款审核 · 待处理列表</span></div><div class="screen"><div class="status is-default"><button class="btn" data-anno-user="u1">批量通过</button><button class="btn">批量驳回</button><p data-anno="每次最多处理几单" data-anno-kind="question" data-anno-id="a1">单量上限</p><ul><li class="row">订单 A</li><li class="row">订单 B</li></ul></div><div class="status empty"><p>暂无待处理，去别处看看</p></div></div></div><div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">待处理列表，三态齐全。</div><div class="screen-notes__acts"></div></div></section>
+      <section class="device-wrap"><p class="device-name">退款审核 · 详情</p><div class="device"><div class="app-bar"><span class="app-title">退款审核 · 详情</span></div><div class="screen"><div class="status is-default"><h2>退款详情</h2><table><tr><td>金额</td><td>100.00</td></tr></table><button class="btn">通过</button></div><div class="status empty"><p>暂无待处理，去别处看看</p></div></div></div><div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">待处理列表，三态齐全。</div><div class="screen-notes__acts"></div></div></section>
+    </div>
+    <!-- SCREENS:END -->
+
+  </main>
+
+  <!-- SCREEN-SCRIPT:BEGIN 原型级交互 · 固定实现 · 整段原样保留，MUST NOT 修改或删除
+       屏注解区状态切换按钮的行为已由本区内置（认 [data-state] 属性），产出方不写一行绑定；
+       要在别处改状态用这里导出的 window.setScreenState(screenEl, nextState)。 -->
+  <script>
+    function setScreenState(screenEl, nextState) {
+      Array.prototype.slice.call(screenEl.classList)
+        .filter(function (c) { return c.indexOf("state-") === 0; })
+        .forEach(function (c) { screenEl.classList.remove(c); });
+      if (nextState) screenEl.classList.add(nextState);
+    }
+
+    window.setScreenState = setScreenState;
+
+    // 屏注解区的状态切换按钮：带 data-state="state-xxx" 就能点，行为由本区统一提供。
+    // 这是**声明式属性 hook**，与下面三个同构：它不认按钮名、也没有改 setScreenState 的
+    // 签名（那条 MUST NOT 仍然成立），只是把"点这个元素 → 把它所在那一屏切到目标态"
+    // 这条恒定语义收进容器。此前它不在容器里，产出方得自己写绑定，而按钮属性名（data-act）
+    // 与示范选择器（[data-state]）在框架内部两处不一致、骨架又零示范，实测导致零个监听器
+    // 绑上：按钮能点、页面零报错、状态永远不切。
+    document.querySelectorAll("[data-state]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const wrap = btn.closest(".device-wrap");
+        const screenEl = wrap && wrap.querySelector(".screen");
+        if (!screenEl) return;
+        setScreenState(screenEl, btn.getAttribute("data-state"));
+        const group = btn.closest(".screen-notes__acts");
+        if (group) {
+          group.querySelectorAll("[data-state]").forEach((other) => {
+            other.setAttribute("aria-pressed", String(other === btn));
+          });
+        }
+      });
+    });
+
+    // 主行动按钮：演示"提交 → 处理中 → 成功"的业务反馈
+    document.querySelectorAll("[data-submit]").forEach((submit) => {
+      submit.addEventListener("click", () => {
+        const screenEl = submit.closest(".screen");
+        if (!screenEl) return;
+        setScreenState(screenEl, "state-loading");
+        window.setTimeout(() => setScreenState(screenEl, "state-success"), 650);
+      });
+    });
+
+    // Tabs / 开关类控件的原型级交互：点谁谁选中
+    document.querySelectorAll('[role="tablist"]').forEach((list) => {
+      list.addEventListener("click", (e) => {
+        const tab = e.target.closest('[role="tab"]');
+        if (!tab) return;
+        list.querySelectorAll('[role="tab"]').forEach((t) => {
+          if (!t.hasAttribute("data-anno-runtime")) {
+            t.setAttribute("data-anno-runtime", "aria-selected");
+            t.setAttribute("data-anno-runtime0", t.getAttribute("aria-selected") || "false");
+          }
+          t.setAttribute("aria-selected", String(t === tab));
+        });
+      });
+    });
+
+    // 开关类控件按 aria-checked 属性认，不认 class：外观层默认不装配后，产出方自己
+    // 画的开关不会带 .switch / .checkbox，按 class 认会让这条 hook 在默认路径上恒失效。
+    document.querySelectorAll("[aria-checked]").forEach((el) => {
+      el.addEventListener("click", () => {
+        if (!el.hasAttribute("data-anno-runtime")) {
+          el.setAttribute("data-anno-runtime", "aria-checked");
+          el.setAttribute("data-anno-runtime0", el.getAttribute("aria-checked") || "false");
+        }
+        el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+      });
+    });
+  </script>
+  <!-- SCREEN-SCRIPT:END -->
+
+  <!-- CUSTOM-JS:BEGIN 插槽：本次原型特有的交互演示写这里，用 slot --set script 写入。
+       屏注解区的状态切换按钮 MUST NOT 写进本区——容器已内置其行为，再写一份会重复绑定。 -->
+  <script id="proto-script"></script>
+  <!-- CUSTOM-JS:END -->
+
+  <!-- ANNOTATIONS:BEGIN 用户批注数据 · 写入方只有三个：页面工具栏、reply 命令、slot 的显式放行路径
+       items[].id 与界面里的 data-anno-user="<id>" 一一对应，可据此定位被批注的元素。
+       改稿时 MUST 整段保留本块与界面上的 data-anno-user 属性；MUST NOT 手工编辑本块内容。
+       取批注的读法见 references/原型批注框架.md §用户批注怎么读回来——本注释刻意不写那条命令：
+       命令里含本区结束标记的字样，写在这里会让按标记取段的读法在此提前截断。 -->
+  <script type="application/json" id="anno-data">
+{
+  "schema": "prd-annotations@1",
+  "updatedAt": "2026-11-20T08:00:00.000Z",
+  "global": [
+    {
+      "id": "g1",
+      "text": "整体偏挤",
+      "at": "2026-11-20T07:00:00.000Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "已加大间距",
+          "at": "2026-11-20T07:30:00.000Z"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "u1",
+      "screen": "退款审核 · 待处理列表",
+      "tag": "button",
+      "label": "批量通过",
+      "path": "section > div.card > button.btn",
+      "text": "这里要二次确认",
+      "at": "2026-11-20T06:00:00.000Z"
+    }
+  ],
+  "replies": [
+    {
+      "id": "r1",
+      "noteId": "a1",
+      "noteText": "每次最多处理几单",
+      "noteKind": "question",
+      "screen": "退款审核 · 待处理列表",
+      "label": "单量上限",
+      "tag": "p",
+      "text": "50 单",
+      "at": "2026-11-20T06:30:00.000Z"
+    }
+  ]
+}
+  </script>
+  <!-- ANNOTATIONS:END -->
+
+  <!-- ANNO-FRAMEWORK:JS:BEGIN 批注框架 · 固定实现 · 整段原样保留，MUST NOT 修改或删除 -->
+  <script>
+  (function () {
+    "use strict";
+
+    var VOID = /^(input|img|br|hr|select|textarea|area|base|col|embed|link|meta|param|source|track|wbr)$/i;
+    var SLOT = document.getElementById("anno-data");
+    var CANVAS = document.querySelector("[data-anno-canvas]") || document.querySelector(".devices") || document.body;
+    var FILE = decodeURIComponent((location.pathname.split("/").pop() || "prototype.html"));
+    var KEY = "prd-anno:" + location.pathname;
+    var CAN_FS = typeof window.showOpenFilePicker === "function";
+    // 由 scripts/preview.mjs 以 http 打开时，批注直接 POST 回去由它写回原文件，
+    // 全程零操作。直接双击 html（file://）打开则降级到下面的手动授权/下载。
+    var SERVED = location.protocol === "http:" || location.protocol === "https:";
+
+    var store = load();
+    var handle = null;
+    var granted = false;
+    var dirty = false;
+    var picking = false;
+    var timer = 0;
+    var servedOk = true;   // 预览服务是否还在（写回失败即转 false）
+    var docVersion = null;
+
+    /* ---------- 数据 ---------- */
+
+    function blank() {
+      return { schema: "prd-annotations@1", updatedAt: "", global: [], items: [], replies: [] };
+    }
+
+    function parse(text) {
+      try {
+        var d = JSON.parse(text);
+        if (!d || typeof d !== "object") return null;
+        d.global = Array.isArray(d.global) ? d.global : [];
+        d.items = Array.isArray(d.items) ? d.items : [];
+        d.replies = Array.isArray(d.replies) ? d.replies : [];
+        d.updatedAt = d.updatedAt || "";
+        d.schema = d.schema || "prd-annotations@1";
+        return d;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // 文件内的批注是基线；本机改过但还没写回文件时，以更新时间更晚的一方为准。
+    function load() {
+      var fromFile = (SLOT && parse(SLOT.textContent)) || blank();
+      var cached = null;
+      try {
+        var raw = window.localStorage.getItem(KEY);
+        if (raw) cached = parse(raw);
+      } catch (e) { /* 隐私模式等：忽略 */ }
+      if (cached && (cached.updatedAt || "") > (fromFile.updatedAt || "")) return cached;
+      return fromFile;
+    }
+
+    function nextId(list, prefix) {
+      var max = 0;
+      list.forEach(function (it) {
+        var n = parseInt(String(it.id || "").replace(prefix, ""), 10);
+        if (n > max) max = n;
+      });
+      return prefix + (max + 1);
+    }
+
+    function persist() {
+      store.updatedAt = new Date().toISOString();
+      var text = JSON.stringify(store, null, 2);
+      // 写进数据块前必须转义 "<" + "/"：批注文本里出现脚本结束标签会把数据块提前闭合，
+      // 整份文件的批注就此报废。JSON 里 \/ 是合法转义，解析回来仍是 /。
+      // （本行刻意不写出那个标签的字面形态——写出来同样会闭合这段脚本。）
+      if (SLOT) SLOT.textContent = "\n" + text.replace(/<\//g, "<\\/") + "\n";
+      try { window.localStorage.setItem(KEY, text); } catch (e) { /* 忽略 */ }
+      dirty = true;
+      render();
+      autosave();
+      explainOnce();
+    }
+
+    // 浏览器不能擅自写硬盘，所以第一次写批注时讲清楚"为什么还要点一下保存"，
+    // 否则用户写完一堆意见，文件里一条都没有，而他以为已经存好了。
+    function explainOnce() {
+      if (SERVED) return;   // 自动写回，没有需要解释的动作
+      if (handle && granted) return;
+      try {
+        if (window.localStorage.getItem(KEY + ":explained")) return;
+        window.localStorage.setItem(KEY + ":explained", "1");
+      } catch (e) { /* 隐私模式：讲一次总比不讲好 */ }
+      var act = CAN_FS ? "保存到文件" : "下载副本";
+      var how = CAN_FS
+        ? "点下面的「" + act + "」，在弹窗里<b>选中这个原型文件本身</b>并允许保存——之后每次增删改都会自动写回它，不用再点第二次。"
+        : "这个浏览器不能直接写文件：点「" + act + "」拿到一份带批注的文件，覆盖原文件即可（用 Chrome 或 Edge 打开可以自动写回）。";
+      pop.innerHTML =
+        '<div class="anno-pop__head">批注要存进文件，AI 才读得到</div>' +
+        "<p style=\"margin:0 0 4px\">你写的批注现在只在这台电脑的浏览器里。" + how + "</p>" +
+        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="later">以后再说</button>' +
+        '<button type="button" class="anno-btn" data-role="now">' + ico("i-save") + act + "</button></div>";
+      pop.querySelector('[data-role="later"]').onclick = function () { pop.hidden = true; };
+      pop.querySelector('[data-role="now"]').onclick = function () { pop.hidden = true; connect(); };
+      place(pop, bar.querySelector('[data-act="save"]'));
+    }
+
+    /* ---------- 回写文件 ---------- */
+
+    // 序列化时剥掉所有运行时节点与运行时属性，产出的就是这份原型的干净源文件。
+    function serialize() {
+      var clone = document.documentElement.cloneNode(true);
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-rt]"), function (n) { n.remove(); });
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-hit]"), function (n) { n.removeAttribute("data-anno-hit"); });
+      // 运行时点过的状态不能烘进文件：否则这份原型以后每次打开都停在错误态。
+      Array.prototype.forEach.call(clone.querySelectorAll(".screen"), function (el) {
+        Array.prototype.slice.call(el.classList).forEach(function (c) {
+          if (c.indexOf("state-") === 0) el.classList.remove(c);
+        });
+      });
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-state]"), function (el) {
+        el.setAttribute("aria-pressed", String(!el.getAttribute("data-state")));
+      });
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-runtime]"), function (el) {
+        el.setAttribute(el.getAttribute("data-anno-runtime"), el.getAttribute("data-anno-runtime0") || "false");
+        el.removeAttribute("data-anno-runtime");
+        el.removeAttribute("data-anno-runtime0");
+      });
+      var notesPanel = clone.querySelector("#proto-notes-panel");
+      if (notesPanel) notesPanel.setAttribute("hidden", "");
+      clone.removeAttribute("data-anno-picking");
+      clone.removeAttribute("data-anno-hidden");
+      return "<!doctype html>\n" + clone.outerHTML + "\n";
+    }
+
+    function idb(op, value) {
+      return new Promise(function (resolve) {
+        var req;
+        try { req = window.indexedDB.open("prd-anno", 1); } catch (e) { return resolve(null); }
+        req.onupgradeneeded = function () { req.result.createObjectStore("kv"); };
+        req.onerror = function () { resolve(null); };
+        req.onsuccess = function () {
+          var db = req.result;
+          var tx = db.transaction("kv", op === "get" ? "readonly" : "readwrite");
+          var st = tx.objectStore("kv");
+          var r = op === "get" ? st.get(KEY) : st.put(value, KEY);
+          r.onsuccess = function () { resolve(op === "get" ? r.result : true); };
+          r.onerror = function () { resolve(null); };
+        };
+      });
+    }
+
+    function write() {
+      if (SERVED) {
+        return fetch("save", {
+          method: "POST",
+          headers: { "Content-Type": "text/html; charset=utf-8", "If-Match": docVersion || "" },
+          body: serialize()
+        }).then(function (r) {
+          if (r.status === 409) return r.json().then(function (d) { return adoptLatest(d.html, d.version); });
+          if (!r.ok) return false;
+          return r.json().then(function (d) { docVersion = d.version || docVersion; return true; }, function () { return true; });
+        }).catch(function () { return false; });
+      }
+      if (!handle) return Promise.resolve(false);
+      return handle.createWritable()
+        .then(function (w) { return w.write(serialize()).then(function () { return w.close(); }); })
+        .then(function () { return true; })
+        .catch(function () { return false; });
+    }
+
+    function serializeWith(data, html) {
+      var text = JSON.stringify(data, null, 2).replace(/<\//g, "<\\/");
+      var s = html.indexOf('<script type="application/json" id="anno-data">');
+      if (s < 0) return html;
+      var from = html.indexOf(">", s) + 1;
+      var to = html.indexOf("</scr" + "ipt>", from);
+      return to < 0 ? html : html.slice(0, from) + "\n" + text + "\n  " + html.slice(to);
+    }
+
+    // 版本号一律用服务端给的那个（409 响应体里的 version）。
+    // MUST NOT 在这里自己重算：服务端算的是磁盘文件的字节，页面能拿到的只有 HTTP
+    // 返回的字符串，两者要逐字节一致才对得上——那是一条没有任何东西守着的隐性契约，
+    // 而服务端明明已经算好了。少一处重复实现，也少一个对 crypto.subtle 的依赖。
+    function adoptLatest(latestHtml, latestVersion) {
+      var doc = new DOMParser().parseFromString(latestHtml, "text/html");
+      var slot = doc.getElementById("anno-data");
+      var disk = (slot && parse(slot.textContent)) || blank();
+      // 同一条两边都有时按字段合并、对话按 id 取并集：AI 用 reply 写进文件的回复与工具记下的
+      // released 只在磁盘侧，整条以页面侧覆盖会把它们静默丢掉。
+      function mergeById(diskList, mineList) {
+        var by = {};
+        (diskList || []).forEach(function (x) { by[x.id] = x; });
+        (mineList || []).forEach(function (x) {
+          var d = by[x.id];
+          if (!d) { by[x.id] = x; return; }
+          var m = Object.assign({}, d, x);
+          if (d.thread || x.thread) {
+            m.thread = mergeById(d.thread, x.thread).sort(function (a, b) {
+              return String(a.at || "").localeCompare(String(b.at || ""));
+            });
+          }
+          by[x.id] = m;
+        });
+        return Object.keys(by).map(function (k) { return by[k]; });
+      }
+      var merged = {
+        schema: disk.schema || "prd-annotations@1",
+        global: mergeById(disk.global, store.global),
+        items: mergeById(disk.items, store.items),
+        replies: mergeById(disk.replies, store.replies),
+        updatedAt: new Date().toISOString()
+      };
+      try { window.localStorage.setItem(KEY, JSON.stringify(merged)); } catch (e) { /* 隐私模式 */ }
+      store = merged;
+      docVersion = latestVersion || docVersion;
+      return fetch("save", {
+        method: "POST",
+        headers: { "Content-Type": "text/html; charset=utf-8", "If-Match": docVersion || "" },
+        body: serializeWith(merged, latestHtml)
+      }).then(function (response) {
+        if (!response.ok) return false;
+        return response.json().then(function (data) {
+          if (!data || !data.version) return false;
+          docVersion = data.version;
+          window.location.reload();
+          return true;
+        }, function () { return false; });
+      }, function () { return false; });
+    }
+
+    window.addEventListener("beforeunload", function () {
+      if (!dirty || !SERVED) return;
+      try {
+        var blob = new Blob([serialize()], { type: "text/html; charset=utf-8" });
+        navigator.sendBeacon("save?v=" + encodeURIComponent(docVersion || ""), blob);
+      } catch (e) { /* 忽略 */ }
+    });
+
+    function autosave() {
+      if (!SERVED && (!handle || !granted)) { paint(); return; }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(function () {
+        write().then(function (ok) {
+          dirty = !ok;
+          if (!SERVED) granted = ok;
+          else {
+            servedOk = ok;
+            if (!ok && !retryTimer) retryTimer = window.setTimeout(retry, 4000);
+          }
+          paint();
+        });
+      }, 400);
+    }
+
+    // 用户手势内调用：首次选文件、或权限过期后重新授权，然后立即写一次。
+    function connect() {
+      if (!CAN_FS) { download(); return; }
+      var step = handle
+        ? Promise.resolve(handle)
+        : window.showOpenFilePicker({
+            multiple: false,
+            types: [{ description: "原型 HTML", accept: { "text/html": [".html", ".htm"] } }]
+          }).then(function (list) { return list[0]; });
+
+      step.then(function (h) {
+        handle = h;
+        return h.requestPermission({ mode: "readwrite" });
+      }).then(function (p) {
+        granted = p === "granted";
+        if (!granted) { paint(); return null; }
+        idb("put", handle);
+        return write().then(function (ok) { dirty = !ok; paint(); });
+      }).catch(function () { paint(); });
+    }
+
+    function download() {
+      var blob = new Blob([serialize()], { type: "text/html" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = FILE;
+      a.click();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }
+
+    function copyJson() {
+      var text = JSON.stringify({ file: FILE, global: store.global, items: store.items }, null, 2);
+      var done = function () { flash("批注 JSON 已复制，可直接粘贴给 AI"); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text, done); });
+      } else {
+        legacyCopy(text, done);
+      }
+    }
+
+    function legacyCopy(text, done) {
+      var ta = document.createElement("textarea");
+      ta.setAttribute("data-anno-rt", "");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { /* 忽略 */ }
+      ta.remove();
+    }
+
+    function ico(id, cls) {
+      return '<svg class="icon' + (cls ? " " + cls : "") + '"><use href="#' + id + '"/></svg>';
+    }
+
+    /* ---------- 工具栏 ---------- */
+
+    var bar = document.createElement("div");
+    bar.className = "anno-bar";
+    bar.setAttribute("data-anno-rt", "");
+    bar.innerHTML =
+      '<span class="anno-bar__title">' + ico("i-message", "icon-sm") + "原型批注</span>" +
+      '<button type="button" class="anno-btn anno-btn--outline" data-act="pick" aria-pressed="false">' + ico("i-plus") + "加注释</button>" +
+      '<button type="button" class="anno-btn anno-btn--outline" data-act="global">' + ico("i-message") + "全局反馈</button>" +
+      '<button type="button" class="anno-btn anno-btn--ghost" data-act="toggle" aria-pressed="false">' + ico("i-eye") + "隐藏批注</button>" +
+      '<span class="anno-count"></span>' +
+      '<span class="anno-bar__spacer"></span>' +
+      '<button type="button" class="anno-btn anno-btn--outline" data-act="notes" aria-pressed="false"><svg class="icon"><use href="#i-file"/></svg>设计说明</button>' +
+      '<button type="button" class="anno-btn" data-act="save"></button>' +
+      '<button type="button" class="anno-btn anno-btn--ghost" data-act="copy">' + ico("i-copy") + "复制 JSON</button>" +
+      '<span class="anno-state"><span class="anno-state__dot"></span><span class="anno-state__text"></span></span>';
+    document.body.insertBefore(bar, document.body.firstChild);
+
+    var tip = mkPop("anno-pop anno-pop--tip");
+    var pop = mkPop("anno-pop");
+    var cursor = document.createElement("div");
+    cursor.className = "anno-cursor";
+    cursor.setAttribute("data-anno-rt", "");
+    cursor.innerHTML = ico("i-plus");
+    cursor.hidden = true;
+    document.body.appendChild(cursor);
+
+    function mkPop(cls) {
+      var el = document.createElement("div");
+      el.className = cls;
+      el.setAttribute("data-anno-rt", "");
+      el.hidden = true;
+      document.body.appendChild(el);
+      return el;
+    }
+
+    function paint() {
+      var live = store.items.filter(function (it) { return !!findEl(it.id); }).length;
+      var lost = store.items.filter(function (it) { return !it.released && !findEl(it.id); }).length;
+      // 与 annotations 的待处理总数同一口径：说明回复按 noteId 成串，看每串最后一句
+      var lastByNote = {};
+      store.replies.forEach(function (r) { lastByNote[r.noteId] = r.by === "ai"; });
+      var waiting = store.items.concat(store.global).filter(isPending).length +
+        Object.keys(lastByNote).filter(function (k) { return !lastByNote[k]; }).length;
+      bar.querySelector(".anno-count").textContent =
+        "元素批注 " + live + (lost ? "（另有 " + lost + " 条已失联）" : "") + " · 全局 " + store.global.length +
+        " · 待 AI 处理 " + waiting;
+
+      var save = bar.querySelector('[data-act="save"]');
+      var copy = bar.querySelector('[data-act="copy"]');
+      var state = bar.querySelector(".anno-state");
+      var text = bar.querySelector(".anno-state__text");
+      state.className = "anno-state";
+      save.hidden = false;
+      copy.hidden = SERVED && servedOk;
+      if (SERVED) {
+        // 预览服务模式：批注直接写回原文件，用户什么都不用点
+        save.hidden = servedOk && !dirty;
+        save.className = "anno-btn anno-btn--outline";
+        save.innerHTML = ico("i-save") + "重试写回";
+        save.title = "预览服务暂时写不进文件时，点一下重试";
+        if (servedOk && !dirty) {
+          state.className = "anno-state anno-state--saved";
+          text.textContent = "批注自动写回文件，无需操作";
+        } else if (servedOk) {
+          state.className = "anno-state anno-state--dirty";
+          text.textContent = "正在写回…";
+        } else {
+          text.textContent = "预览服务没响应——批注暂存本机，恢复后会补写";
+        }
+      } else if (!CAN_FS) {
+        save.className = "anno-btn";
+        save.innerHTML = ico("i-download") + "下载副本";
+        save.title = "本浏览器不能直接写文件：下载后覆盖原文件，AI 才读得到这些批注";
+        text.textContent = "批注还没进文件——下载后覆盖原文件";
+      } else if (handle && granted && !dirty) {
+        save.className = "anno-btn";
+        save.innerHTML = ico("i-check") + "已保存到文件";
+        save.title = "每次增删改都会自动写回 " + FILE + "，不用再点";
+        state.className = "anno-state anno-state--saved";
+        text.textContent = "批注已在文件里，AI 读得到";
+      } else if (handle && dirty) {
+        save.className = "anno-btn";
+        save.innerHTML = ico("i-save") + "保存到文件";
+        save.title = "有改动还没写回文件，点一下补写";
+        state.className = "anno-state anno-state--dirty";
+        text.textContent = "有改动还没写回文件";
+      } else {
+        save.className = "anno-btn";
+        save.innerHTML = ico("i-save") + "保存到文件";
+        save.title = "点一下，在弹窗里选中这个原型文件本身；之后每次批注都会自动写回它";
+        text.textContent = "批注只在本机浏览器里，AI 读不到";
+      }
+    }
+
+    // 预览服务写回失败后自动退避重试——状态栏承诺了"恢复后会补写"，就得真的补。
+    var retryTimer = 0;
+
+    function retry() {
+      window.clearTimeout(retryTimer);
+      retryTimer = 0;
+      write().then(function (ok) {
+        servedOk = ok;
+        dirty = !ok;
+        paint();
+        if (!ok) retryTimer = window.setTimeout(retry, 4000);
+      });
+    }
+
+    function flash(msg) {
+      bar.querySelector(".anno-state__text").textContent = msg;
+      window.setTimeout(paint, 2200);
+    }
+
+
+    bar.addEventListener("click", function (e) {
+      var btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      var act = btn.getAttribute("data-act");
+      if (act === "pick") setPicking(!picking);
+      else if (act === "global") openGlobal();
+      else if (act === "toggle") {
+        var on = document.documentElement.hasAttribute("data-anno-hidden");
+        if (on) document.documentElement.removeAttribute("data-anno-hidden");
+        else document.documentElement.setAttribute("data-anno-hidden", "");
+        btn.setAttribute("aria-pressed", String(!on));
+        btn.innerHTML = ico("i-eye") + (on ? "隐藏批注" : "显示批注");
+      } else if (act === "save") {
+        if (SERVED) retry();
+        else connect();
+      }
+      else if (act === "notes") {
+        var panel = document.getElementById("proto-notes-panel");
+        if (!panel) return;
+        panel.hidden = !panel.hidden;
+        btn.setAttribute("aria-pressed", String(!panel.hidden));
+      }
+      else if (act === "copy") copyJson();
+    });
+
+    /* ---------- 渲染批注气泡 ---------- */
+
+    function findEl(id) { return document.querySelector('[data-anno-user="' + id + '"]'); }
+    function hostOf(el) { return VOID.test(el.tagName) && el.parentElement ? el.parentElement : el; }
+
+    function mkPin(kind, label, title) {
+      var pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "anno-pin anno-pin--" + kind;
+      pin.setAttribute("data-anno-rt", "");
+      pin.setAttribute("aria-label", title ? title.slice(0, 80) : "批注");
+      if (label) pin.textContent = label;
+      else pin.innerHTML = ico(kind === "ask" ? "i-alert" : "i-message");
+      return pin;
+    }
+
+    function attach(el, pin) {
+      var host = hostOf(el);
+      // 属性恒加（点图钉时靠它 closest 回宿主），但只有本来是 static 的才取值 "rel" 提升为
+      // relative——图钉是 absolute 的，需要一个定位祖先。元素自己已是 absolute / relative /
+      // fixed / sticky 时 MUST NOT 提升：[data-anno-host="rel"] { position: relative } 与作者的
+      // 单 class 规则同权重且排在后面，提升了就会把绝对定位元素打回文档流、当场错位。
+      // 同一元素挂多枚图钉时只在第一枚判定：此刻 host 可能已被上一枚提升成 relative，
+      // 再判一次就会读到提升后的值、误判成"本来就不是 static"而把提升撤掉。
+      if (host.getAttribute("data-anno-host") === null) {
+        var pos = "static";
+        try { pos = window.getComputedStyle(host).position || "static"; } catch (err) { pos = "static"; }
+        host.setAttribute("data-anno-host", pos === "static" ? "rel" : "");
+      }
+      var n = host.querySelectorAll(":scope > .anno-pin").length;
+      // 贴内侧，理由同 .anno-pin 的 top：外侧偏移会被 overflow 祖先裁掉。
+      pin.style.right = (2 + n * 21) + "px";
+      host.appendChild(pin);
+    }
+
+    function render() {
+      Array.prototype.forEach.call(document.querySelectorAll(".anno-pin"), function (n) { n.remove(); });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
+
+      Array.prototype.forEach.call(document.querySelectorAll("[data-anno]"), function (el) {
+        var text = el.getAttribute("data-anno");
+        if (!text) return;
+            var kind = el.getAttribute("data-anno-kind") === "question" ? "ask" : "note";
+            var pin = mkPin(kind, "", text);
+            pin.setAttribute("data-anno-text", text);
+            var nid = el.getAttribute("data-anno-id");
+            if (nid) pin.setAttribute("data-anno-note-id", nid);
+            attach(el, pin);
+      });
+
+      store.items.forEach(function (it, i) {
+        var el = findEl(it.id);
+        if (!el) return;
+        var pin = mkPin("user", String(i + 1), it.text);
+        if (!isPending(it)) pin.classList.add("anno-pin--answered");
+        pin.setAttribute("data-anno-ref", it.id);
+        pin.setAttribute("data-anno-text", it.text || "");
+        attach(el, pin);
+      });
+
+      paint();
+    }
+
+    /* ---------- 浮层 ---------- */
+
+    function place(el, anchor) {
+      el.hidden = false;
+      var r = anchor.getBoundingClientRect();
+      var w = el.offsetWidth;
+      var h = el.offsetHeight;
+      var left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), Math.max(8, window.innerWidth - w - 8));
+      var top = r.bottom + 8;
+      if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+      el.style.left = left + "px";
+      el.style.top = top + "px";
+    }
+
+    document.addEventListener("mouseover", function (e) {
+      var pin = e.target.closest && e.target.closest(".anno-pin");
+      if (!pin) return;
+      tip.textContent = pin.getAttribute("data-anno-text") || "";
+      if (!tip.textContent) { tip.hidden = true; return; }
+      place(tip, pin);
+    });
+
+    document.addEventListener("mouseout", function (e) {
+      if (e.target.closest && e.target.closest(".anno-pin")) tip.hidden = true;
+    });
+
+    document.addEventListener("click", function (e) {
+      if (!e.target || !e.target.closest) return;
+      var pin = e.target.closest(".anno-pin");
+      if (pin) {
+        var ref = pin.getAttribute("data-anno-ref");
+            if (ref) { e.preventDefault(); e.stopPropagation(); openThread("items", ref, pin); }
+            else {
+              var host = pin.closest("[data-anno-host]");
+              var want = pin.getAttribute("data-anno-text") || "";
+              var noteEl = null;
+              if (host) {
+                var cands = Array.prototype.slice.call(host.querySelectorAll("[data-anno]"));
+                if (host.hasAttribute("data-anno")) cands.unshift(host);
+                noteEl = cands.filter(function (n) { return n.getAttribute("data-anno") === want; })[0] || null;
+              }
+              if (noteEl) { e.preventDefault(); e.stopPropagation(); openNote(noteEl, pin); }
+              else { tip.textContent = want; place(tip, pin); }
+            }
+        return;
+      }
+      if (!e.target.closest(".anno-pop") && !e.target.closest(".anno-bar")) pop.hidden = true;
+    }, true);
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      if (picking) setPicking(false);
+      pop.hidden = true;
+      tip.hidden = true;
+    });
+
+    function esc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+      });
+    }
+
+    // 一条用户意见的状态只看对话最后一句是谁说的：AI 最后说话 = 已回复，否则待处理。
+    // 与 preview.mjs 的 threadStatus 同一判据。
+    function isPending(it) {
+      var t = it.thread || [];
+      var last = t[t.length - 1];
+      return !(last && last.by === "ai");
+    }
+
+    function whoOf(m) {
+      return '<b class="anno-who">' + (m.by === "ai" ? "AI" : "我") + "</b>";
+    }
+
+    // 用户意见的对话浮层，元素批注（list = "items"）与全局反馈（list = "global"）共用：
+    // 第一行是原话，下面是 AI 与自己的往来，末尾追加。自己说的每一句可改可删；删原话 = 删整条批注。
+    // AI 的回复只由 preview.mjs reply 写入，页面上只读。
+    function openThread(list, id, anchor) {
+      var it = store[list].filter(function (x) { return x.id === id; })[0];
+      if (!it) return;
+      var thread = it.thread || [];
+      var head = list === "items" ? esc(it.screen || "本页") + " · " + esc(it.label || it.tag || "元素") : "全局反馈";
+      var rows = [{ id: "", by: "user", text: it.text }].concat(thread).map(function (m) {
+        var mine = m.by !== "ai";
+        return '<li class="anno-msg--' + (mine ? "me" : "ai") + '" data-rid="' + esc(m.id) + '"><p>' + whoOf(m) + esc(m.text) + "</p>" +
+          (mine ? '<span class="row">' +
+            '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-medit="' + esc(m.id) + '" aria-label="修改">' + ico("i-edit") + "</button>" +
+            '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-mdel="' + esc(m.id) + '" aria-label="' + (m.id ? "删除" : "删除整条批注") + '">' + ico("i-x") + "</button></span>" : "") +
+          "</li>";
+      }).join("");
+      pop.innerHTML =
+        '<div class="anno-pop__head">' + head + " · " + (isPending(it) ? "待 AI 处理" : "AI 已回复") + "</div>" +
+        (it.released ? '<p class="anno-note__text">界面已改掉 · ' + (it.released === "void" ? "已作废" : "已落实") + "</p>" : "") +
+        '<ul class="anno-list">' + rows + "</ul>" +
+        '<p class="anno-editing" data-role="editing-hint" hidden>' + ico("i-edit") + "正在修改上面高亮的那条</p>" +
+        '<textarea data-role="text" placeholder="追加评论"></textarea>' +
+        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
+        '<button type="button" class="anno-btn anno-btn--outline" data-role="cancel-edit" hidden>放弃修改</button>' +
+        '<button type="button" class="anno-btn" data-role="reply">' + ico("i-message") + "追加</button></div>";
+      var ta = pop.querySelector('[data-role="text"]');
+      // null = 追加新评论；"" = 改原话；其余 = 改自己追加的那一句。进出编辑态只走这一个函数，理由同 openNote。
+      var editing = null;
+      function setEditing(rid) {
+        editing = rid;
+        Array.prototype.forEach.call(pop.querySelectorAll(".anno-list li"), function (li) {
+          li.classList.toggle("is-editing", rid !== null && li.getAttribute("data-rid") === rid);
+        });
+        pop.querySelector('[data-role="editing-hint"]').hidden = rid === null;
+        pop.querySelector('[data-role="cancel-edit"]').hidden = rid === null;
+        pop.querySelector('[data-role="reply"]').innerHTML = rid !== null ? ico("i-check") + "保存修改" : ico("i-message") + "追加";
+        ta.placeholder = rid !== null ? "修改这一条" : "追加评论";
+        if (rid === null) ta.value = "";
+      }
+      pop.querySelector('[data-role="reply"]').onclick = function () {
+        var v = ta.value.trim();
+        pop.hidden = true;
+        if (!v) return;
+        var at = new Date().toISOString();
+        if (editing === "") { it.text = v; it.at = at; }
+        else if (editing !== null) thread.forEach(function (m) { if (m.id === editing) { m.text = v; m.at = at; } });
+        else { thread.push({ id: nextId(thread, "me"), by: "user", text: v, at: at }); it.thread = thread; }
+        persist();
+      };
+      pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
+      pop.querySelector('[data-role="cancel-edit"]').onclick = function () { setEditing(null); ta.focus(); };
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-medit]"), function (b) {
+        b.onclick = function () {
+          var mid = b.getAttribute("data-medit");
+          var cur = mid ? thread.filter(function (m) { return m.id === mid; })[0] : it;
+          if (!cur) return;
+          ta.value = cur.text || "";
+          setEditing(mid);
+          ta.focus();
+        };
+      });
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-mdel]"), function (b) {
+        b.onclick = function () {
+          var mid = b.getAttribute("data-mdel");
+          pop.hidden = true;
+          if (mid) {
+            it.thread = thread.filter(function (m) { return m.id !== mid; });
+          } else {
+            var el = list === "items" && findEl(id);
+            if (el) el.removeAttribute("data-anno-user");
+            store[list] = store[list].filter(function (x) { return x.id !== id; });
+          }
+          persist();
+        };
+      });
+      place(pop, anchor);
+      ta.focus();
+    }
+
+    // 发号 MUST 同时看两处：DOM 里已挂的 data-anno-id，**以及已被回复引用过的 noteId**。
+    // 只看 DOM 会在改稿后重新从 a1 发号——新片段没把 data-anno-id 抄过来时 DOM 里一个都
+    // 没有，而 store.replies 里旧回复还引用着 a1，于是那条旧回复被挂到一条毫不相干的新
+    // 说明上，页面照常打开、零报错，用户只会觉得"这条回复我没写过"。
+    function nextAnnoId() {
+      var used = [];
+      Array.prototype.forEach.call(document.querySelectorAll("[data-anno-id]"), function (el) {
+        used.push({ id: el.getAttribute("data-anno-id") });
+      });
+      store.replies.forEach(function (r) { used.push({ id: r.noteId }); });
+      return nextId(used, "a");
+    }
+
+    function openNote(el, pin) {
+      var noteText = el.getAttribute("data-anno") || "";
+      var isQuestion = el.getAttribute("data-anno-kind") === "question";
+      var nid = el.getAttribute("data-anno-id");
+      var mine = nid ? store.replies.filter(function (r) { return r.noteId === nid; }) : [];
+      // AI 的回复（by: "ai"，由 preview.mjs reply 写入）只读，不给改删入口
+      var rows = mine.map(function (r) {
+        if (r.by === "ai") return '<li class="anno-msg--ai" data-rid="' + esc(r.id) + '"><p>' + whoOf(r) + esc(r.text) + "</p></li>";
+        return '<li class="anno-msg--me" data-rid="' + esc(r.id) + '"><p>' + whoOf(r) + esc(r.text) + '</p><span class="row">' +
+          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-redit="' + esc(r.id) + '" aria-label="修改">' + ico("i-edit") + '</button>' +
+          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-rdel="' + esc(r.id) + '" aria-label="删除">' + ico("i-x") + '</button></span></li>';
+      }).join("");
+      pop.innerHTML =
+        '<div class="anno-pop__head">' + esc(screenOf(el) || "本页") + " · " + esc(labelOf(el) || el.tagName.toLowerCase()) + (isQuestion ? " · 待你拍板" : "") + "</div>" +
+        '<p class="anno-note__text">' + esc(noteText) + "</p>" +
+        (rows ? '<ul class="anno-list">' + rows + "</ul>" : "") +
+        '<p class="anno-editing" data-role="editing-hint" hidden>' + ico("i-edit") + '正在修改上面高亮的那条回复</p>' +
+        '<textarea data-role="text" placeholder="' + (isQuestion ? "写下你的答复" : "对这条说明的意见") + '"></textarea>' +
+        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
+        '<button type="button" class="anno-btn anno-btn--outline" data-role="cancel-edit" hidden>放弃修改</button>' +
+        '<button type="button" class="anno-btn" data-role="reply">' + ico("i-message") + "回复</button></div>";
+      var ta = pop.querySelector('[data-role="text"]');
+      var editing = null;
+      // 进出编辑态 MUST 走这一个函数。此前编辑只改了提交按钮的文案，被编辑的那条仍原样
+      // 列在上面、也没有退出的出口，于是"改第几条"和"是不是在改"都看不出来，用户以为
+      // 自己在新增第二条回复。
+      function setEditing(rid) {
+        editing = rid;
+        var hint = pop.querySelector('[data-role="editing-hint"]');
+        var cancel = pop.querySelector('[data-role="cancel-edit"]');
+        var submit = pop.querySelector('[data-role="reply"]');
+        Array.prototype.forEach.call(pop.querySelectorAll(".anno-list li"), function (li) {
+          li.classList.toggle("is-editing", !!rid && li.getAttribute("data-rid") === rid);
+        });
+        if (hint) hint.hidden = !rid;
+        if (cancel) cancel.hidden = !rid;
+        submit.innerHTML = rid ? ico("i-check") + "保存修改" : ico("i-message") + "回复";
+        ta.placeholder = rid ? "修改这条回复" : (isQuestion ? "写下你的答复" : "对这条说明的意见");
+        if (!rid) ta.value = "";
+      }
+      pop.querySelector('[data-role="reply"]').onclick = function () {
+        var v = ta.value.trim();
+        pop.hidden = true;
+        if (!v) return;
+        if (editing) {
+          store.replies.forEach(function (r) {
+            if (r.id === editing) { r.text = v; r.at = new Date().toISOString(); }
+          });
+          persist();
+          return;
+        }
+        if (!nid) {
+          nid = nextAnnoId();
+          el.setAttribute("data-anno-id", nid);
+          pin.setAttribute("data-anno-note-id", nid);
+        }
+        store.replies.push({
+          id: nextId(store.replies, "r"), noteId: nid, noteText: noteText,
+          noteKind: isQuestion ? "question" : "note", screen: screenOf(el),
+          label: labelOf(el), tag: el.tagName.toLowerCase(), text: v,
+          at: new Date().toISOString()
+        });
+        persist();
+      };
+      pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
+      pop.querySelector('[data-role="cancel-edit"]').onclick = function () { setEditing(null); ta.focus(); };
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-rdel]"), function (b) {
+        b.onclick = function () {
+          store.replies = store.replies.filter(function (r) { return r.id !== b.getAttribute("data-rdel"); });
+          pop.hidden = true;
+          persist();
+        };
+      });
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-redit]"), function (b) {
+        b.onclick = function () {
+          var rid = b.getAttribute("data-redit");
+          var cur = store.replies.filter(function (r) { return r.id === rid; })[0];
+          if (!cur) return;
+          ta.value = cur.text;
+          setEditing(rid);
+          ta.focus();
+        };
+      });
+      place(pop, pin);
+      ta.focus();
+    }
+
+    function openGlobal() {
+      var lost = store.items.filter(function (it) { return !findEl(it.id); });
+      // 每条带状态，点对话图标进 openThread；行尾删除保留（删原话的另一个入口）
+      function row(list, it, tag, delAttr) {
+        return "<li><p><small>" + tag + (isPending(it) ? "待 AI 处理" : "AI 已回复") + "</small><br />" + esc(it.text) + '</p><span class="row">' +
+          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-open="' + list + ":" + esc(it.id) + '" aria-label="查看对话">' + ico("i-message") + "</button>" +
+          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" ' + delAttr + '="' + esc(it.id) + '" aria-label="删除">' + ico("i-x") + "</button></span></li>";
+      }
+      var rows = store.global.map(function (g) { return row("global", g, "", "data-del"); }).join("");
+      var lostRows = lost.map(function (it) {
+        var why = it.released ? (it.released === "void" ? "已作废" : "已落实") : "失联";
+        return row("items", it, why + " · " + esc(it.screen || "") + " · " + esc(it.label || "") + " · ", "data-drop");
+      }).join("");
+      pop.innerHTML =
+        '<div class="anno-pop__head">全局反馈（针对整份原型）</div>' +
+        (rows ? '<ul class="anno-list">' + rows + "</ul>" : "") +
+        '<textarea data-role="text" placeholder="写下对整份原型的意见"></textarea>' +
+        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
+        '<button type="button" class="anno-btn" data-role="add">' + ico("i-plus") + "添加</button></div>" +
+        (lostRows
+          ? '<div class="anno-pop__head" style="margin-top:14px">界面已改掉的元素批注</div><ul class="anno-list">' + lostRows + "</ul>"
+          : "");
+      var ta = pop.querySelector('[data-role="text"]');
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-open]"), function (b) {
+        b.onclick = function () {
+          var ref = b.getAttribute("data-open").split(":");
+          openThread(ref[0], ref[1], bar.querySelector('[data-act="global"]'));
+        };
+      });
+      pop.querySelector('[data-role="add"]').onclick = function () {
+        var v = ta.value.trim();
+        if (!v) return;
+        store.global.push({ id: nextId(store.global, "g"), text: v, at: new Date().toISOString() });
+        pop.hidden = true;
+        persist();
+      };
+      pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-del]"), function (b) {
+        b.onclick = function () {
+          store.global = store.global.filter(function (g) { return g.id !== b.getAttribute("data-del"); });
+          pop.hidden = true;
+          persist();
+        };
+      });
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-drop]"), function (b) {
+        b.onclick = function () {
+          store.items = store.items.filter(function (x) { return x.id !== b.getAttribute("data-drop"); });
+          pop.hidden = true;
+          persist();
+        };
+      });
+      place(pop, bar.querySelector('[data-act="global"]'));
+      ta.focus();
+    }
+
+    /* ---------- 拾取模式 ---------- */
+
+    function setPicking(on) {
+      picking = on;
+      var btn = bar.querySelector('[data-act="pick"]');
+      btn.setAttribute("aria-pressed", String(on));
+      btn.innerHTML = on ? ico("i-x") + "点选元素…（Esc 退出）" : ico("i-plus") + "加注释";
+      if (on) moveCursor();
+      cursor.hidden = !on;
+      if (on) document.documentElement.setAttribute("data-anno-picking", "");
+      else {
+        document.documentElement.removeAttribute("data-anno-picking");
+        clearHit();
+      }
+    }
+
+    function clearHit() {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-anno-hit]"), function (n) { n.removeAttribute("data-anno-hit"); });
+    }
+
+    // 始终记录指针位置：进入拾取模式时鼠标往往停在刚点过的按钮上，不会立刻产生
+    // mousemove，光标气泡就会停在上一次的位置直到鼠标移动——所以要拿它先摆正。
+    var ptrX = 0;
+    var ptrY = 0;
+
+    document.addEventListener("mousemove", function (e) {
+      ptrX = e.clientX;
+      ptrY = e.clientY;
+      if (!picking) return;
+      moveCursor();
+    });
+
+    function moveCursor() {
+      cursor.style.left = ptrX + "px";
+      cursor.style.top = ptrY + "px";
+    }
+
+    CANVAS.addEventListener("mouseover", function (e) {
+      if (!picking) return;
+      clearHit();
+      var el = e.target;
+      if (el && el.nodeType === 1 && !el.closest(".anno-pin")) el.setAttribute("data-anno-hit", "");
+    });
+
+    CANVAS.addEventListener("click", function (e) {
+      if (!picking) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var el = e.target;
+      if (!el || el.nodeType !== 1 || el.closest(".anno-pin")) return;
+      setPicking(false);
+      newNote(el);
+    }, true);
+
+    function screenOf(el) {
+      var wrap = el.closest(".device-wrap");
+      var name = wrap && wrap.querySelector(".device-name");
+      return name ? name.textContent.trim() : "";
+    }
+
+    function labelOf(el) {
+      var t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!t && el.value) t = String(el.value);
+      if (!t) t = el.getAttribute("aria-label") || el.getAttribute("placeholder") || "";
+      return t.slice(0, 60);
+    }
+
+    // 结构路径只作辅助线索；定位以元素上的 data-anno-user 为准。
+    function pathOf(el) {
+      var parts = [];
+      var node = el;
+      while (node && node.nodeType === 1 && node !== CANVAS && parts.length < 6) {
+        var seg = node.tagName.toLowerCase();
+        if (node.id) { parts.unshift("#" + node.id); break; }
+        var cls = String(node.className || "").trim().split(/\s+/).filter(function (c) {
+          return c && c.indexOf("anno-") !== 0;
+        })[0];
+        if (cls) seg += "." + cls;
+        var p = node.parentElement;
+        if (p) {
+          var same = Array.prototype.filter.call(p.children, function (n) { return n.tagName === node.tagName; });
+          if (same.length > 1) seg += ":nth-of-type(" + (same.indexOf(node) + 1) + ")";
+        }
+        parts.unshift(seg);
+        node = node.parentElement;
+      }
+      return parts.join(" > ");
+    }
+
+    function newNote(el) {
+      var existing = el.getAttribute("data-anno-user");
+      if (existing) {
+        var oldPin = document.querySelector('[data-anno-ref="' + existing + '"]');
+        if (oldPin) { openThread("items", existing, oldPin); return; }
+      }
+      var id = nextId(store.items, "u");
+      pop.innerHTML =
+        '<div class="anno-pop__head">' + esc(screenOf(el) || "本页") + " · " + esc(labelOf(el) || el.tagName.toLowerCase()) + "</div>" +
+        '<textarea data-role="text" placeholder="对这个元素的意见"></textarea>' +
+        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">取消</button>' +
+        '<button type="button" class="anno-btn" data-role="ok">保存</button></div>';
+      var ta = pop.querySelector('[data-role="text"]');
+      pop.querySelector('[data-role="ok"]').onclick = function () {
+        var v = ta.value.trim();
+        pop.hidden = true;
+        if (!v) return;
+        el.setAttribute("data-anno-user", id);
+        store.items.push({
+          id: id,
+          screen: screenOf(el),
+          tag: el.tagName.toLowerCase(),
+          label: labelOf(el),
+          path: pathOf(el),
+          text: v,
+          at: new Date().toISOString()
+        });
+        persist();
+      };
+      pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
+      place(pop, el);
+      ta.focus();
+    }
+
+    /* ---------- 启动 ---------- */
+
+    render();
+    if (SERVED) {
+      fetch("", { method: "HEAD" }).then(function (r) {
+        docVersion = r.headers.get("x-proto-version");
+      }).catch(function () { /* 忽略 */ });
+    }
+    if (CAN_FS) {
+      idb("get").then(function (h) {
+        if (!h) return;
+        handle = h;
+        return h.queryPermission({ mode: "readwrite" }).then(function (p) {
+          granted = p === "granted";
+          paint();
+        });
+      }).catch(function () { /* 忽略 */ });
+    }
+  })();
+  </script>
+  <!-- ANNO-FRAMEWORK:JS:END -->
+</body>
+</html>

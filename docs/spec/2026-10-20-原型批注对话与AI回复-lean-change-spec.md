@@ -2,10 +2,10 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-20'
+last_confirmed: '2026-12-04'
 authority_refs:
-  - 'prd-annotations@1 数据块里 items[] 与 global[] 的 thread 字段、replies[] 的 by 字段、items[] 的 released 字段'
-  - 'preview.mjs reply 子命令的参数与写入规则'
+  - 'prd-annotations@1 数据块里 items[] 与 global[] 的 thread 字段、replies[] 的 by 字段、items[] 的 released 字段（当时口径：schema 为 @1；2026-12-04 起 schema 为 prd-annotations@2，@1 照读、第一次产生改动的写入时升到 @2，见 docs/decisions/0014-原型批注改为服务端合并写回.md）'
+  - 'preview.mjs reply 子命令的参数与写入规则（当时口径：写前重读一次文件比对、--to 只收 u<n> / g<n> / a<n>；2026-12-04 起写入走跨进程写入锁、没有重读循环，--to 也接受批注标记如 张1，见 docs/decisions/0014-原型批注改为服务端合并写回.md）'
   - 'preview.mjs slot --agreed 的 done / void 处置语义'
   - 'preview.mjs annotations 输出里每条用户意见的处理状态'
   - 'UI原型纪律.md §7.3 批注块的写入方清单'
@@ -43,7 +43,7 @@ authority_refs:
 ## 具体改动点
 
 - `dw-system/skills/dw-prd/scripts/preview.mjs`
-  - 新增 `cmdReply` 与子命令 `reply <文件> --to <id> (--text <文本> | --from <文件>)`：`u<n>` 落到 `items[]` 那条的 `thread`，`g<n>` 落到 `global[]` 那条的 `thread`，`a<n>`（AI 说明的 `data-anno-id`）落到 `replies[]`。`thread` 每条形如 `{id, by: 'ai' | 'user', text, at}`；AI 侧 id 前缀 `ai`，页面侧 id 前缀 `me`，`replies[]` 里 AI 侧 id 前缀 `ar`——两侧前缀不同，冲突合并按 id 取并集时不会互相顶掉（解决 FR-007）。目标不存在、文本为空、`a<n>` 上还没有任何用户回复，一律拒绝并退出 1 / 2。写入复用 `replaceAnnoBlock` 与 `writeAtomic`；写前重读一次文件比对，不一致则按新内容重算一次再写。写完打印"预览页开着的话请用户刷新"。原型的 `ANNO-FRAMEWORK:JS` 区不认识 `thread` 时（早于本版生成的原型），照写并打印一句"这份原型的页面看不到 AI 回复，只能用 annotations 看"。
+  - 新增 `cmdReply` 与子命令 `reply <文件> --to <id> (--text <文本> | --from <文件>)`：`u<n>` 落到 `items[]` 那条的 `thread`，`g<n>` 落到 `global[]` 那条的 `thread`，`a<n>`（AI 说明的 `data-anno-id`）落到 `replies[]`。`thread` 每条形如 `{id, by: 'ai' | 'user', text, at}`；AI 侧 id 前缀 `ai`，页面侧 id 前缀 `me`，`replies[]` 里 AI 侧 id 前缀 `ar`——两侧前缀不同，冲突合并按 id 取并集时不会互相顶掉（解决 FR-007）。目标不存在、文本为空、`a<n>` 上还没有任何用户回复，一律拒绝并退出 1 / 2。写入复用 `replaceAnnoBlock` 与 `writeAtomic`；写前重读一次文件比对，不一致则按新内容重算一次再写。（当时口径；2026-12-04 起 `reply` 在写入锁内读改写，没有重读循环，`--to` 也接受批注标记，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`。）写完打印"预览页开着的话请用户刷新"。原型的 `ANNO-FRAMEWORK:JS` 区不认识 `thread` 时（早于本版生成的原型），照写并打印一句"这份原型的页面看不到 AI 回复，只能用 annotations 看"。
   - `cmdAnnotations`：每条 `items[]` / `global[]` 输出状态与 `thread`；`replies[]` 按说明分组输出说话方；开头一行"待处理 N 条"。JSON 里 `items[]` / `global[]` 每条加 `status: 'pending' | 'answered'`，`ai[]` 里有用户回复的说明加同名 `status`，`replies[]` 每条补 `by`（缺省 `'user'`）。
   - `cmdSlot` 放行段：`done` / `void` 不再从 `items[]` 删条目，改为写 `released: 'done' | 'void'`；放行前校验这些条目的最后一条是 AI 回复，否则拒绝并列出缺回复的条目。等值不变式的期望值同步改为"这些条目加上 `released` 字段"。
   - `cmdCheck` 失联判定：带 `released` 的条目不报 P0。
@@ -59,7 +59,7 @@ authority_refs:
 - 影响：`dw-prd` 的原型工具、批注框架、与之对应的纪律文本。
 - **不做**：不给 AI 说明（`data-anno` 气泡）本身加对话——它的回复入口已有；不做"未读 / 已读"、通知、@ 提及；不让用户手动把批注标成已处理（用户不满意就追加，满意就不动）；不给已生成的原型换框架（`docs/TODO.md` 的技术欠账，另案）；不改 `dw-workflow` 下游读原型的方式。
 - 既有系统清单：
-  - 批注数据块 `prd-annotations@1` 与 `replies[]` —— `cards/dw-system/原型工具.md#权威实现与对外接口`（取批注行）@2026-09-17
+  - 批注数据块 `prd-annotations@1` 与 `replies[]` —— `cards/dw-system/原型工具.md#权威实现与对外接口`（取批注行）@2026-09-17（当时口径 @1；2026-12-04 起为 @2，见 `docs/decisions/0014-原型批注改为服务端合并写回.md`）
   - 放行契约 `--agreed --agreed-plan`，`done` / `void` 删除条目 —— `dw-system/skills/dw-prd/scripts/preview.mjs:497`（`changedData` 过滤）
   - 失联批注 P0 —— `dw-system/skills/dw-prd/scripts/preview.mjs:798`
   - 页面冲突合并 `mergeById` 以页面侧整条覆盖 —— `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js:185`

@@ -15,9 +15,10 @@
 //
 // 零第三方依赖；路径一律走 node:path，跨平台。
 import { createServer } from 'node:http'
-import { createHash } from 'node:crypto'
-import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { readFile, writeFile, rename, rm, stat, readdir, link, open as openFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
@@ -46,7 +47,6 @@ export const FRAMEWORK = [
   { mark: 'ANNO-FRAMEWORK:JS',  files: ['anno.js'],        open: '<script>',                                      close: '</script>' },
 ]
 const MAX_BODY = 32 * 1024 * 1024
-const LOOPBACK = /^(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?$/
 
 /* ────────────────── 插槽契约（与容器逐字对应） ────────────────── */
 
@@ -126,20 +126,24 @@ export async function composeTemplate({ baseline = false } = {}) {
   for (const it of [...FRAMEWORK].reverse()) {
     const r = markRange(html, it.mark)
     if (!r) fail(`容器缺固定区标记：${it.mark}（${TEMPLATE}）`, 1)
-    const files = [...it.files, ...(baseline && it.baselineFiles ? it.baselineFiles : [])]
-    const parts = []
-    for (const f of files) {
-      const p = path.join(FRAMEWORK_DIR, f)
-      try {
-        parts.push(await readFile(p, 'utf8'))
-      } catch {
-        fail(`框架源文件读不到：${it.mark} → ${p}`, 1)
-      }
-    }
-    const body = parts.join('')
-    html = html.slice(0, r.from) + FRAMEWORK_PRE + it.open + body + it.close + FRAMEWORK_POST + html.slice(r.to)
+    html = html.slice(0, r.from) + (await frameworkSection(it, baseline)) + html.slice(r.to)
   }
   return html
+}
+
+// 一个固定区的正文：框架源文件顺序拼成，包上该区的开闭标签。composeTemplate 建新原型与服务发出旧原型时换框架共用它。
+async function frameworkSection(it, baseline = false) {
+  const files = [...it.files, ...(baseline && it.baselineFiles ? it.baselineFiles : [])]
+  const parts = []
+  for (const f of files) {
+    const p = path.join(FRAMEWORK_DIR, f)
+    try {
+      parts.push(await readFile(p, 'utf8'))
+    } catch {
+      fail(`框架源文件读不到：${it.mark} → ${p}`, 1)
+    }
+  }
+  return FRAMEWORK_PRE + it.open + parts.join('') + it.close + FRAMEWORK_POST
 }
 
 // 判空 MUST 在去注释之后：出厂容器的 `<!-- SCREENS -->` 占位注释否则会被当成已有内容。
@@ -151,7 +155,7 @@ function isBlankRegion(body) {
 
 // 片段自带外壳时剥掉它：容器已经提供外壳，重复一层会得到 <style><style> 或双层 .devices。
 // 纪律的示例带过外壳（§8.4），所以这里宽容处理并出声，而不是判错让人猜。
-function stripShell(value, slot, key) {
+function stripShell(value, slot) {
   if (!slot.shell) return value
   const [open, close] = slot.shell
   const t = value.trim()
@@ -225,8 +229,8 @@ async function readTarget(file) {
 // 临时文件名 MUST 唯一。此前是固定的 `.<basename>.tmp`：两条命令同时改同一份原型时，
 // 先完成的那条把 tmp rename 走，后一条的 rename 撞 ENOENT——而报错文案是"文件找不到"，
 // 零上下文的读者会去查路径拼写，查不出任何问题（实测踩过）。
-// 边界：唯一化只消除这次崩溃。两条命令并发改同一份原型仍是后写覆盖先写（各自读的是
-// 同一份旧内容），工具不加锁——串行执行即可，这也是文档一贯教的用法。
+// 边界：唯一化只消除这次崩溃。两条命令并发改同一份原型的互斥由调用方持 withFileLock 保证，
+// 这里只管单次写入的原子性。
 let tmpSeq = 0
 async function writeAtomic(file, text) {
   const tag = `${process.pid}.${Date.now().toString(36)}.${(tmpSeq += 1)}`
@@ -276,6 +280,745 @@ function readAnnoBlock(html) {
 
 function lineOf(html, index) {
   return html.slice(0, index).split('\n').length
+}
+
+/* ────────────────── 批注协作：扫描、指纹、写入锁、合并、署名 ────────────────── */
+
+// 服务与命令共用的失败类型：errCode 是 HTTP 响应里的错误码，status 是 HTTP 状态；
+// 命令行里它同 Abort 一样打印 message 并以 code 退出。
+export class SyncError extends Abort {
+  constructor(errCode, status, message) {
+    super(message, 1)
+    this.errCode = errCode
+    this.status = status
+  }
+}
+
+const SCHEMA = 'prd-annotations@2'
+const ANCHOR_ATTR_RE = /\sdata-anno-(?:user|id|pos)="[^"]*"/g
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title'])
+
+function sha16(data) {
+  return createHash('sha256').update(data).digest('hex').slice(0, 16)
+}
+
+// 开始标签扫描器：按源文本顺序返回 [from, to) 内每个开始标签。序号戳与定位都以它的序号为准，
+// 浏览器解析出的元素树会补 tbody、被脚本插元素，不能拿来数。
+export function scanTags(html, from = 0, to = html.length) {
+  const tags = []
+  let i = from
+  while (i < to) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0 || lt >= to) break
+    if (html.startsWith('<!--', lt)) {
+      const e = html.indexOf('-->', lt + 4)
+      i = e < 0 ? to : e + 3
+      continue
+    }
+    const c = html[lt + 1]
+    if (c === '!' || c === '/' || c === '?') {
+      const e = html.indexOf('>', lt + 2)
+      i = e < 0 ? to : e + 1
+      continue
+    }
+    if (!c || !/[A-Za-z]/.test(c)) { i = lt + 1; continue }
+    let j = lt + 1
+    while (j < to && !/[\s/>]/.test(html[j])) j += 1
+    const name = html.slice(lt + 1, j).toLowerCase()
+    const nameEnd = j
+    const attrs = []
+    while (j < to) {
+      while (j < to && /[\s/]/.test(html[j])) j += 1
+      if (j >= to) break
+      if (html[j] === '>') { j += 1; break }
+      const start = j
+      while (j < to && !/[\s=/>]/.test(html[j])) j += 1
+      const attrName = html.slice(start, j)
+      if (!attrName) { j += 1; continue }
+      let k = j
+      while (k < to && /\s/.test(html[k])) k += 1
+      let value = null
+      if (html[k] === '=') {
+        k += 1
+        while (k < to && /\s/.test(html[k])) k += 1
+        const q = html[k]
+        if (q === '"' || q === "'") {
+          const e = html.indexOf(q, k + 1)
+          const ve = e < 0 || e >= to ? to : e
+          value = html.slice(k + 1, ve)
+          j = ve < to ? ve + 1 : to
+        } else {
+          const vs = k
+          while (k < to && !/[\s>]/.test(html[k])) k += 1
+          value = html.slice(vs, k)
+          j = k
+        }
+      }
+      attrs.push({ name: attrName, value, start, end: j })
+    }
+    tags.push({ name, start: lt, nameEnd, end: j, attrs })
+    if (RAW_TEXT_TAGS.has(name)) {
+      const re = new RegExp('</' + name + '[\\s/>]', 'ig')
+      re.lastIndex = j
+      const m = re.exec(html)
+      i = m && m.index < to ? m.index : to
+    } else {
+      i = j
+    }
+  }
+  return tags
+}
+
+function decodeEntities(v) {
+  return v.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
+    const lower = e.toLowerCase()
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[lower]
+    if (named) return named
+    const code = lower[1] === 'x' ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m
+  })
+}
+
+function fnv1a(text) {
+  let h = 0x811c9dc5
+  for (const b of Buffer.from(text, 'utf8')) {
+    h ^= b
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+// 指纹：标签名加按名排序的全部属性（排除 data-anno- 开头的），FNV-1a 32 位。页面在局域网 http 下没有
+// crypto.subtle，没有序号戳时要自己算同一个指纹，所以不用 SHA。页面版 MUST 与这里逐字节同算法，
+// 由 test/prototype-sync.test.mjs 比对；这一份是权威。
+export function fingerprint(tag) {
+  const seen = new Set()
+  const pairs = []
+  for (const a of tag.attrs) {
+    const n = a.name.toLowerCase()
+    if (n.startsWith('data-anno-') || seen.has(n)) continue
+    seen.add(n)
+    pairs.push([n, decodeEntities(a.value == null ? '' : a.value)])
+  }
+  pairs.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
+  let s = tag.name.toLowerCase() + '\n'
+  for (const [n, v] of pairs) s += n + '="' + v + '"\n'
+  return fnv1a(s)
+}
+
+export function isPrototype(html) {
+  return !!(markRange(html, 'SCREENS') && markRange(html, 'ANNOTATIONS') && readAnnoBlock(html))
+}
+
+// 版面哈希：SCREENS 区去掉三种锚点属性。批注写入只动锚点属性，所以不改版面哈希。
+export function layoutHash(html) {
+  const r = markRange(html, 'SCREENS')
+  return r ? sha16(html.slice(r.from, r.to).replace(ANCHOR_ATTR_RE, '')) : null
+}
+
+// 把批注块正文清空、SCREENS 区的锚点属性去掉后的整份文件：写后校验与"原型已更新"判断共用。
+function normalizeForAnno(html) {
+  const b = annoBlockRange(html)
+  let out = b ? html.slice(0, b.from) + html.slice(b.to) : html
+  const r = markRange(out, 'SCREENS')
+  if (r) out = out.slice(0, r.from) + out.slice(r.from, r.to).replace(ANCHOR_ATTR_RE, '') + out.slice(r.to)
+  return out
+}
+
+export function contentHash(html) {
+  return sha16(normalizeForAnno(html))
+}
+
+// 写后校验：批注块与锚点属性之外一个字节都不许变。它与 slot 里"批注块恰好等于允许的改动之后"
+// 互为对偶（那里锁批注块、放开界面，这里锁界面、放开批注块），两处 MUST 都保留。
+export function assertAnnoOnlyChange(oldHtml, nextHtml) {
+  const a = normalizeForAnno(oldHtml)
+  const b = normalizeForAnno(nextHtml)
+  if (a !== b || !readAnnoBlock(nextHtml)) {
+    let at = 0
+    while (at < a.length && a[at] === b[at]) at += 1
+    throw new SyncError('validation_failed', 500,
+      '写入后原型的界面部分与写入前不一致，已拒绝写盘（这是 bug，请报告）。首处差异在第 ' + lineOf(a, at) + ' 行附近。')
+  }
+}
+
+/* ── 写入锁 ── */
+
+const LOCK_WAIT_MS = 3000
+const LOCK_STALE_MS = 10000
+let lockSeq = 0
+
+// win32 上锁文件正被别的进程删除或占用时，open(wx) 回 EPERM 而不是 EEXIST，同样算被占用；
+// 其他平台的 EPERM 是真权限错误，照常抛出。取舍：win32 上目录只读造成的真 EPERM 也被当成占用，
+// 会等满 3 秒才以 lock_timeout 报错，不会立刻报权限错误。
+export function isLockBusy(e, platform = process.platform) {
+  return !!e && (e.code === 'EEXIST' || (platform === 'win32' && e.code === 'EPERM'))
+}
+
+// 同目录 .<文件名>.lock，open(wx) 原子创建；10 秒前的残留视为崩溃遗留：先记下判过期时读到的内容，
+// 改名到唯一名后核对内容仍是那一把才删，不是（判过期与改名之间锁已被换成别人的新锁）就用 link 放回原位
+// 并让出本轮（放回发生在极小窗口内时，可能让已结束持有者的锁复活约 10 秒，只影响速度不影响数据）；3 秒仍拿不到则失败。hooks.beforeRename 只给测试在"判过期后、改名前"制造交错。
+export async function withFileLock(file, fn, platform = process.platform, hooks = {}) {
+  const lock = path.join(path.dirname(file), '.' + path.basename(file) + '.lock')
+  const mine = process.pid + ' ' + Date.now() + ' ' + (lockSeq += 1) + ' ' + randomBytes(6).toString('hex')
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    try {
+      const h = await openFile(lock, 'wx')
+      try { await h.writeFile(mine) } finally { await h.close() }
+      break
+    } catch (e) {
+      if (e && e.code === 'ENOENT') fail('找不到原型文件：' + file, 1)
+      if (!isLockBusy(e, platform)) throw e
+    }
+    try {
+      // 先读内容再看 mtime：读到旧内容后锁被换新，mtime 会是新的，不会被判过期
+      const seen = await readFile(lock, 'utf8')
+      const st = await stat(lock)
+      if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+        if (hooks.beforeRename) await hooks.beforeRename()
+        const dead = lock + '.' + process.pid + '.' + (lockSeq += 1) + '.stale'
+        let taken = false
+        try { await rename(lock, dead); taken = true } catch { /* 别人先清了或锁已释放 */ }
+        if (taken) {
+          const got = await readFile(dead, 'utf8').catch(() => null)
+          if (got === seen) {
+            await rm(dead, { force: true })
+            continue
+          }
+          if (got !== null) await link(dead, lock).catch(() => { /* 原位已有新锁，放弃放回 */ })
+          await rm(dead, { force: true })
+        }
+      }
+    } catch { /* 锁刚被释放，直接重试 */ }
+    if (Date.now() > deadline) {
+      throw new SyncError('lock_timeout', 503,
+        '拿不到写入锁（' + lock + ' 被占用超过 3 秒）。确认没有别的改稿命令在跑后，可手动删除该锁文件再重试。')
+    }
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  try {
+    return await fn()
+  } finally {
+    try {
+      if ((await readFile(lock, 'utf8')) === mine) await rm(lock, { force: true })
+    } catch { /* 锁已不在 */ }
+  }
+}
+
+/* ── 署名：批注人名单、前缀、标记 ── */
+
+// 名字与展示文字共用的控制字符集合：C0、DEL、C1、行分隔与段分隔符。
+const CONTROL_CHARS = '[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]'
+const HAS_CONTROL = new RegExp(CONTROL_CHARS)
+const CONTROL_RUNS = new RegExp(CONTROL_CHARS + '+', 'g')
+
+export function validName(name) {
+  if (typeof name !== 'string') return null
+  const t = name.trim()
+  const n = Array.from(t).length
+  if (n < 1 || n > 20 || HAS_CONTROL.test(t)) return null
+  return isAiName(t) ? null : t
+}
+
+// 与 AI 混淆的名字：去首尾空白后不区分大小写等于 "ai"，全角写法（ＡＩ）经 NFKC 折叠后同样命中。
+function isAiName(name) {
+  return String(name).trim().normalize('NFKC').toLowerCase() === 'ai'
+}
+
+function validClient(c) {
+  return typeof c === 'string' && /^[0-9a-f]{8}$/.test(c)
+}
+
+function suffixAt(i) {
+  let s = ''
+  let n = i + 1
+  while (n > 0) {
+    n -= 1
+    s = String.fromCharCode(65 + (n % 26)) + s
+    n = Math.floor(n / 26)
+  }
+  return s
+}
+
+// 张三 → 张三A → 张三B … Z 之后 AA、AB。取第一个名单里没有的。
+export function nextSuffixName(base, people) {
+  const taken = new Set(people.map((p) => p.name))
+  for (let i = 0; ; i += 1) {
+    const name = base + suffixAt(i)
+    if (!taken.has(name)) return name
+  }
+}
+
+// 标记前缀：名字是已有某人的名字加后缀字母时取"他的前缀加同样的后缀"；否则取名字的前 1、2、3…个字，
+// 第一个与他人前缀都不同的；取尽仍撞时用"名字·序号"。selfId 是改名者自己，不与自己的旧前缀比。
+export function allocPrefix(name, people, selfId = null) {
+  const others = people.filter((p) => p.id !== selfId)
+  const used = new Set(others.map((p) => p.prefix))
+  for (let k = 1; k < name.length; k += 1) {
+    const suffix = name.slice(name.length - k)
+    if (!/^[A-Z]+$/.test(suffix)) break
+    const base = others.find((p) => p.name === name.slice(0, name.length - k))
+    if (base && !used.has(base.prefix + suffix)) return base.prefix + suffix
+  }
+  const chars = Array.from(name)
+  for (let n = 1; n <= chars.length; n += 1) {
+    let cand = chars.slice(0, n).join('')
+    // 纯拉丁字母的前缀一律大写：标记是 A1 而不是 a1，不与内部编号 u1 / g1 / a1 / me1 撞
+    if (/^[A-Za-z]+$/.test(cand)) cand = cand.toUpperCase()
+    if (!used.has(cand)) return cand
+  }
+  const at = selfId ? people.findIndex((p) => p.id === selfId) + 1 : people.length + 1
+  return name + '·' + at
+}
+
+// 标记 = 前缀 + 此人的序号；与文件里已有标记或删除记录里的标记相同时序号顺延。元素批注与全局反馈共用序号。
+export function nextMark(person, data) {
+  const used = new Set()
+  for (const list of [data.items, data.global, data.deleted]) {
+    for (const x of list || []) if (x && x.mark) used.add(x.mark)
+  }
+  let n = person.next || 1
+  while (used.has(person.prefix + n)) n += 1
+  person.next = n + 1
+  return person.prefix + n
+}
+
+// 身份解析（写入锁内、合并前）：就地改 people。返回 { person, renamed, moved }，
+// moved 非空表示认领时要把原身份名下的记录并过来。
+export function resolvePerson(people, me) {
+  const mine = people.find((p) => p.clients.includes(me.client))
+  if (mine && mine.name === me.name) return { person: mine, renamed: false, moved: null }
+  const same = people.find((p) => p.name === me.name && p !== mine)
+  let name = me.name
+  let renamed = false
+  if (same) {
+    if (me.claim) {
+      same.clients.push(me.client)
+      let moved = null
+      if (mine) {
+        mine.clients = mine.clients.filter((c) => c !== me.client)
+        const removed = mine.clients.length === 0
+        if (removed) people.splice(people.indexOf(mine), 1)
+        moved = { from: mine.id, to: same.id, client: me.client, removed }
+      }
+      return { person: same, renamed: false, moved }
+    }
+    name = nextSuffixName(me.name, people)
+    renamed = true
+  }
+  if (mine) {
+    mine.name = name
+    mine.prefix = allocPrefix(name, people, mine.id)
+    return { person: mine, renamed, moved: null }
+  }
+  const person = { id: nextId(people, 'p'), name, prefix: allocPrefix(name, people), clients: [me.client], next: 1 }
+  people.push(person)
+  return { person, renamed, moved: null }
+}
+
+// 导入按名字认人：来源名单的每个人在目标里有同名者就并过去，没有就新建（前缀在目标里重新分配）。
+// 就地改 target，返回 { 来源人 id: 目标人 id }。
+// 来源人名过不了 validName（含 AI、过长、带控制字符）的，统一并到兜底人名下：名字是「（未命名）」加后缀，
+// 记录上带 placeholder: true，只按这个标记认兜底人，不按名字形状认。被并入的来源原名依次推进 rejected。
+// 一个浏览器编号只属于一个人：已属于目标里别人的编号丢弃。
+const FALLBACK_NAME = '（未命名）'
+
+export function mapPeopleByName(target, source, rejected = []) {
+  const map = {}
+  for (const sp of source || []) {
+    if (!sp || typeof sp.name !== 'string') continue
+    const valid = validName(sp.name)
+    if (!valid) rejected.push(sp.name)
+    let tp = valid ? target.find((p) => !p.placeholder && p.name === valid) : target.find((p) => p.placeholder)
+    const clients = (sp.clients || []).filter((c) => validClient(c) && !target.some((p) => p !== tp && p.clients.includes(c)))
+    if (tp) {
+      for (const c of clients) if (!tp.clients.includes(c)) tp.clients.push(c)
+    } else {
+      const name = valid && !target.some((p) => p.name === valid) ? valid : nextSuffixName(valid || FALLBACK_NAME, target)
+      tp = { id: nextId(target, 'p'), name, prefix: allocPrefix(name, target), clients, next: 1, ...(valid ? {} : { placeholder: true }) }
+      target.push(tp)
+    }
+    map[sp.id] = tp.id
+  }
+  return map
+}
+
+/* ── 批注数据：升级、合并 ── */
+
+const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x)
+
+// 深拷贝并补齐 @2 的缺省；没有 uid 的旧记录按确定规则推导一个，任何一方对同一条旧记录推导出的值都相同。
+export function upgradeData(raw) {
+  const d = isObj(raw) ? JSON.parse(JSON.stringify(raw)) : {}
+  d.schema = SCHEMA
+  for (const k of ['items', 'global', 'replies', 'deleted', 'people']) d[k] = (Array.isArray(d[k]) ? d[k] : []).filter(isObj)
+  for (const p of d.people) {
+    p.clients = Array.isArray(p.clients) ? p.clients : []
+    p.next = Number.isInteger(p.next) && p.next > 0 ? p.next : 1
+  }
+  for (const list of ['items', 'global', 'replies']) {
+    for (const r of d[list]) {
+      if (typeof r.uid !== 'string' || !r.uid) r.uid = 'L:' + list + ':' + r.id + '@' + (r.at == null ? '' : r.at)
+      if (Array.isArray(r.thread)) {
+        r.thread = r.thread.filter(isObj)
+        for (const m of r.thread) {
+          if (typeof m.uid !== 'string' || !m.uid) m.uid = 'L:' + list + ':' + r.id + ':' + m.id + '@' + (m.at == null ? '' : m.at)
+        }
+      }
+    }
+  }
+  return d
+}
+
+const newer = (a, b) => (a.editedAt || a.at || '') > (b.editedAt || b.at || '')
+const isoOr = (v, fallback) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : fallback)
+
+// 来自网络或批注块的文字在进入记录、打到终端之前统一清洗：控制字符与换行折成空格，按码点截断。
+// 一行里不能再塞出新的"一行"，否则能伪装成工具自己的输出。
+export function cleanText(s, max = 120) {
+  return Array.from(String(s == null ? '' : s).replace(CONTROL_RUNS, ' ').trim()).slice(0, max).join('')
+}
+const okUid = (u) => typeof u === 'string' && u.length > 0 && u.length <= 300 && !/[\u0000-\u001f]/.test(u)
+const idOr = (v) => (typeof v === 'string' && /^[a-z]+\d+$/.test(v) ? v : '')
+const authorOf = (rec) => rec.from && rec.from.person
+
+function forEachRecord(data, fn) {
+  for (const list of ['items', 'global', 'replies']) {
+    for (const r of data[list]) {
+      fn(r)
+      for (const m of r.thread || []) fn(m)
+    }
+  }
+}
+
+function indexByUid(data) {
+  const map = new Map()
+  for (const list of ['items', 'global', 'replies']) {
+    for (const r of data[list]) {
+      map.set(r.uid, r)
+      for (const m of r.thread || []) map.set(m.uid, m)
+    }
+  }
+  return map
+}
+
+// 提交里有没有磁盘上不存在、也没被删过的用户记录：有就必须署名。
+function hasNewUserRecord(I, known) {
+  const fresh = (x) => x.by !== 'ai' && okUid(x.uid) && !known.has(x.uid)
+  return ['items', 'global', 'replies'].some((list) => I[list].some((r) =>
+    fresh(r) || (r.thread || []).some(fresh)))
+}
+
+// 合并（纯函数）。disk 是磁盘批注块，incoming 是页面提交或导入来源；
+// ctx = { addr, local, origin: "page" | "import", now, me: { client, name, claim }, noteIds, notes }；
+// notes 是 { 说明编号: { text, kind, screen, label, tag } }，取自磁盘上的真实说明。
+// 规则见 spec §4.5：按 uid 身份合并，用户可改字段取最后修改时间，删除留记录，AI 回复与 released 只在磁盘侧，
+// 新记录的编号与标记只在持锁读到最新磁盘之后分配，页面提交的 id、mark、from 一概不信。
+export function mergeAnnotations(disk, incoming, ctx) {
+  const now = ctx.now || new Date().toISOString()
+  const D = upgradeData(disk)
+  const I = upgradeData(incoming)
+  const stats = { added: 0, updated: 0, deleted: 0 }
+  const denied = []
+  const assigned = {}
+  const marks = {}
+  const marksChanged = []
+  const anchorReqs = []
+  const noteReqs = []
+  const removedIds = []
+  const knownNoteIds = new Set(ctx.noteIds || [])
+  const tombUids = new Set(D.deleted.map((t) => t.uid))
+  const known = indexByUid(D)
+  for (const u of tombUids) known.set(u, true)
+
+  // 身份只在真要用到时才解析并写进名单：新增记录、改名、本机改别人的话。只拉取的同步不污染名单。
+  const me = ctx.me || {}
+  const name = ctx.origin === 'page' ? validName(me.name) : null
+  let P = null
+  let renamed = false
+  let resolved = false
+  let personMap = {}
+  const rejectedNames = []
+  const resolve = () => {
+    if (resolved || !name || !validClient(me.client)) return P
+    resolved = true
+    const r = resolvePerson(D.people, { client: me.client, name, claim: !!me.claim })
+    P = r.person
+    renamed = r.renamed
+    if (r.moved) {
+      const mv = r.moved
+      forEachRecord(D, (x) => {
+        if (x.from && x.from.person === mv.from && (mv.removed || x.from.client === mv.client)) x.from.person = mv.to
+      })
+    }
+    return P
+  }
+  if (ctx.origin === 'page') {
+    const fresh = hasNewUserRecord(I, known)
+    if (!name && isAiName(String(me.name || ''))) throw new SyncError('bad_name', 400, '这个名字会和 AI 的回复混淆，请换一个名字。')
+    if (fresh && !name) throw new SyncError('name_required', 400, '先在工具栏填上你的名字，批注会署这个名字。')
+    if (fresh && !validClient(me.client)) throw new SyncError('bad_payload', 400, '缺少浏览器编号。')
+    if (fresh || D.people.some((p) => p.clients.includes(me.client))) resolve()
+  } else {
+    personMap = mapPeopleByName(D.people, I.people, rejectedNames)
+  }
+  const local = !!ctx.local || ctx.origin === 'import'
+  const whoAmI = () => P || D.people.find((p) => p.clients.includes(me.client)) || null
+  const owns = (rec) => local || (!!whoAmI() && authorOf(rec) === whoAmI().id)
+  const deny = (rec) => {
+    if (!denied.some((x) => x.uid === rec.uid)) denied.push({ uid: rec.uid, mark: rec.mark, reason: 'not_owner' })
+  }
+  const fromOf = (r) => {
+    if (ctx.origin === 'page') return { person: P.id, client: me.client, addr: ctx.addr }
+    // 导入只认映射后的人与合格的浏览器编号；来源自带的地址一律丢弃，来源记"未知"，
+    // 否则文件里写一个回环地址就能伪装成本机来源。
+    if (!isObj(r.from)) return undefined
+    const f = {}
+    if (personMap[r.from.person]) f.person = personMap[r.from.person]
+    if (validClient(r.from.client)) f.client = r.from.client
+    return Object.keys(f).length ? f : undefined
+  }
+  const editText = (d, r) => {
+    if (!newer(r, d) || r.text === d.text || typeof r.text !== 'string') return
+    if (!owns(d)) { deny(d); return }
+    d.text = r.text
+    d.editedAt = isoOr(r.editedAt, now)
+    const editor = ctx.origin === 'page' ? resolve() : null
+    if (editor && authorOf(d) !== editor.id) d.editedBy = editor.id
+    else delete d.editedBy
+    stats.updated += 1
+  }
+
+  // 删除：记录留作墓碑，之后的同步与导入都不会复活它；AI 的话页面删不掉
+  for (const t of I.deleted) {
+    if (!okUid(t.uid) || tombUids.has(t.uid)) continue
+    const target = known.get(t.uid)
+    if (target && target !== true) {
+      if (target.by === 'ai') continue
+      if (!owns(target)) { deny(target); continue }
+    }
+    const rec = target && target !== true ? target : null
+    D.deleted.push({ uid: t.uid, id: rec ? rec.id : idOr(t.id), mark: rec ? rec.mark : undefined, at: isoOr(t.at, now) })
+    tombUids.add(t.uid)
+    stats.deleted += 1
+  }
+
+  const mergeThread = (dT, iT) => {
+    const out = dT.filter((m) => !tombUids.has(m.uid))
+    for (const m of iT) {
+      if (!okUid(m.uid) || tombUids.has(m.uid) || typeof m.text !== 'string') continue
+      const e = out.find((x) => x.uid === m.uid)
+      if (e) {
+        if (e.by !== 'ai') editText(e, m)
+      } else if (m.by !== 'ai') {
+        const at = isoOr(m.at, now)
+        out.push({ id: nextId(out, 'me'), uid: m.uid, by: 'user', text: m.text, at, editedAt: isoOr(m.editedAt, at), from: fromOf(m) })
+        stats.added += 1
+      }
+    }
+    out.sort((a, b) => ((a.at || '') < (b.at || '') ? -1 : (a.at || '') > (b.at || '') ? 1 : 0))
+    return out
+  }
+  const mergeThreadInto = (d, r) => {
+    const t = mergeThread(d.thread || [], r.thread || [])
+    if (t.length || d.thread) d.thread = t
+  }
+  const tombOf = (prefix) => D.deleted.filter((t) => typeof t.id === 'string' && t.id.startsWith(prefix))
+
+  for (const list of ['items', 'global']) {
+    const prefix = list === 'items' ? 'u' : 'g'
+    const out = []
+    for (const r of D[list]) {
+      if (tombUids.has(r.uid)) { if (list === 'items') removedIds.push(r.id) } else out.push(r)
+    }
+    D[list] = out
+    for (const r of I[list]) {
+      if (!okUid(r.uid) || tombUids.has(r.uid) || typeof r.text !== 'string' || r.by === 'ai') continue
+      const d = out.find((x) => x.uid === r.uid)
+      if (d) {
+        editText(d, r)
+        mergeThreadInto(d, r)
+        continue
+      }
+      const at = isoOr(r.at, now)
+      const n = { id: nextId([...out, ...tombOf(prefix)], prefix), uid: r.uid }
+      const from = fromOf(r)
+      const person = from && from.person && D.people.find((p) => p.id === from.person)
+      if (person) n.mark = nextMark(person, D)
+      if (list === 'items') Object.assign(n, { screen: cleanText(r.screen), tag: cleanText(r.tag), label: cleanText(r.label), path: cleanText(r.path, 2000) })
+      Object.assign(n, { text: r.text, at, editedAt: isoOr(r.editedAt, at) })
+      if (from) n.from = from
+      out.push(n)
+      mergeThreadInto(n, r)
+      stats.added += 1
+      assigned[r.uid] = n.id
+      if (n.mark) marks[r.uid] = n.mark
+      if (r.mark && n.mark && r.mark !== n.mark) marksChanged.push({ uid: r.uid, from: r.mark, to: n.mark })
+      if (list === 'items') anchorReqs.push({ id: n.id, uid: r.uid, anchor: r.anchor })
+    }
+  }
+
+  const replies = D.replies.filter((r) => !tombUids.has(r.uid))
+  D.replies = replies
+  for (const r of I.replies) {
+    if (!okUid(r.uid) || tombUids.has(r.uid) || typeof r.text !== 'string') continue
+    const d = replies.find((x) => x.uid === r.uid)
+    if (d) {
+      if (d.by !== 'ai') editText(d, r)
+      continue
+    }
+    if (r.by === 'ai') continue
+    const at = isoOr(r.at, now)
+    const n = { id: nextId([...replies, ...tombOf('r')], 'r'), uid: r.uid }
+    n.noteId = knownNoteIds.has(r.noteId) ? r.noteId : ''
+    // 说明的快照字段在 noteId 命中磁盘上的真实说明时取磁盘值，不信页面传值
+    const real = n.noteId && ctx.notes ? ctx.notes[n.noteId] : null
+    Object.assign(n, real
+      ? { noteText: real.text, noteKind: real.kind, screen: real.screen, label: real.label, tag: real.tag }
+      : { noteText: cleanText(r.noteText, 500), noteKind: r.noteKind === 'question' ? 'question' : 'note',
+        screen: cleanText(r.screen), label: cleanText(r.label), tag: cleanText(r.tag) })
+    Object.assign(n, { by: 'user', text: r.text, at, editedAt: isoOr(r.editedAt, at) })
+    const from = fromOf(r)
+    if (from) n.from = from
+    replies.push(n)
+    stats.added += 1
+    assigned[r.uid] = n.id
+    if (!n.noteId && isObj(r.noteAnchor)) noteReqs.push({ uid: r.uid, noteAnchor: r.noteAnchor })
+  }
+
+  D.updatedAt = now
+  return { data: D, stats, denied, assigned, marks, marksChanged, anchorReqs, noteReqs, removedIds, person: P, renamed, rejectedNames }
+}
+
+/* ── 锚点定位与写入 ── */
+
+function anchorIndex(html) {
+  const r = markRange(html, 'SCREENS')
+  const tags = r ? scanTags(html, r.from, r.to) : []
+  return { tags, fps: tags.map(fingerprint), layout: layoutHash(html) }
+}
+
+// 版面没变时按序号并核对指纹；版面变了只认"指纹在界面区里唯一"。找不到或不唯一时不猜，返回 null。
+export function resolveAnchor(html, loc, index = anchorIndex(html)) {
+  if (!isObj(loc) || typeof loc.fp !== 'string') return null
+  if (loc.layout && loc.layout === index.layout && Number.isInteger(loc.pos) && index.fps[loc.pos] === loc.fp) return loc.pos
+  const hits = []
+  index.fps.forEach((fp, i) => { if (fp === loc.fp) hits.push(i) })
+  return hits.length === 1 ? hits[0] : null
+}
+
+const tokensOf = (v) => String(v || '').split(/\s+/).filter(Boolean)
+const attrOf = (tag, name) => tag.attrs.find((a) => a.name.toLowerCase() === name)
+
+// 在 SCREENS 区开始标签上写 data-anno-user（空格分隔的编号列表）与 data-anno-id，并去掉已删批注的编号。
+// 所有改动按位置从后往前施加；属性值只来自服务分配的 id。
+export function applyAnchors(html, data, anchorReqs = [], noteReqs = [], removedIds = []) {
+  const idx = anchorIndex(html)
+  const unanchored = []
+  const noteIds = {}
+  const ops = new Map()
+  const opAt = (pos) => {
+    if (!ops.has(pos)) ops.set(pos, { add: [], remove: null, noteId: '' })
+    return ops.get(pos)
+  }
+  const rm = new Set(removedIds)
+  if (rm.size) {
+    idx.tags.forEach((t, i) => {
+      const a = attrOf(t, 'data-anno-user')
+      if (a && tokensOf(a.value).some((x) => rm.has(x))) opAt(i).remove = rm
+    })
+  }
+  for (const q of anchorReqs) {
+    const p = resolveAnchor(html, q.anchor, idx)
+    if (p === null) unanchored.push(q.uid)
+    else opAt(p).add.push(q.id)
+  }
+  const usedNotes = new Set((data.replies || []).map((r) => r.noteId).filter(Boolean))
+  for (const t of idx.tags) {
+    const a = attrOf(t, 'data-anno-id')
+    if (a && a.value) usedNotes.add(a.value)
+  }
+  for (const q of noteReqs) {
+    const p = resolveAnchor(html, q.noteAnchor, idx)
+    const tag = p === null ? null : idx.tags[p]
+    if (!tag) { noteIds[q.uid] = ''; continue }
+    const have = attrOf(tag, 'data-anno-id')
+    if (have && have.value) { noteIds[q.uid] = have.value; continue }
+    if (!attrOf(tag, 'data-anno')) { noteIds[q.uid] = ''; continue }
+    const o = opAt(p)
+    if (!o.noteId) {
+      o.noteId = nextId([...usedNotes].map((id) => ({ id })), 'a')
+      usedNotes.add(o.noteId)
+    }
+    noteIds[q.uid] = o.noteId
+  }
+  const edits = []
+  for (const [pos, o] of ops) {
+    const t = idx.tags[pos]
+    let ins = ''
+    if (o.add.length || o.remove) {
+      const ua = attrOf(t, 'data-anno-user')
+      let toks = ua ? tokensOf(ua.value) : []
+      if (o.remove) toks = toks.filter((x) => !o.remove.has(x))
+      for (const id of o.add) if (!toks.includes(id)) toks.push(id)
+      const text = 'data-anno-user="' + toks.join(' ') + '"'
+      if (ua && toks.length) edits.push({ start: ua.start, end: ua.end, text })
+      else if (ua) edits.push({ start: ua.start > t.nameEnd && /\s/.test(html[ua.start - 1]) ? ua.start - 1 : ua.start, end: ua.end, text: '' })
+      else if (toks.length) ins += ' ' + text
+    }
+    if (o.noteId) ins += ' data-anno-id="' + o.noteId + '"'
+    if (ins) edits.push({ start: t.nameEnd, end: t.nameEnd, text: ins })
+  }
+  edits.sort((a, b) => b.start - a.start)
+  let out = html
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end)
+  return { html: out, unanchored, noteIds }
+}
+
+// 合并后每条已挂上锚点的元素批注与每个带 data-anno-id 的说明，在磁盘当前版面里的标签序号。
+function anchorPositions(html, data) {
+  const itemIds = new Set(data.items.map((i) => i.id))
+  const out = {}
+  anchorIndex(html).tags.forEach((t, i) => {
+    const u = attrOf(t, 'data-anno-user')
+    if (u) for (const id of tokensOf(u.value)) if (itemIds.has(id)) out[id] = i
+    const n = attrOf(t, 'data-anno-id')
+    if (n && n.value) out[n.value] = i
+  })
+  return out
+}
+
+const stripVolatile = (d) => JSON.stringify({ ...d, updatedAt: '', schema: '' })
+
+// 一次写入：锁内读、合并、定位、校验、写。同步请求与 import 共用。
+// 无变化时不写盘——否则每次轮询拉取都改版本号，所有页面都以为"有更新"。
+export async function writeAnnotations(file, incoming, ctx) {
+  return withFileLock(file, async () => {
+    const old = await readTarget(file)
+    if (!isPrototype(old)) throw new SyncError('not_prototype', 500, '原型的批注块读不到（ANNOTATIONS 区缺失或被改写）：' + file)
+    const disk = readAnnoBlock(old)
+    const diskIds = [...anchorIndex(old).tags.map((t) => attrOf(t, 'data-anno-id')).filter((a) => a && a.value).map((a) => a.value)]
+    const notes = {}
+    for (const a of collectAiNotes(old)) if (a.id) notes[a.id] = { text: decodeEntities(a.text), kind: a.kind, screen: a.screen, label: a.label, tag: a.tag }
+    const m = mergeAnnotations(disk, incoming, { ...ctx, noteIds: diskIds, notes })
+    const ap = applyAnchors(old, m.data, m.anchorReqs, m.noteReqs, m.removedIds)
+    const lost = []
+    for (const uid of ap.unanchored) {
+      const it = m.data.items.find((x) => x.uid === uid)
+      it.unanchored = true
+      lost.push(it)
+    }
+    for (const r of m.data.replies) if (r.uid in ap.noteIds) r.noteId = ap.noteIds[r.uid]
+    const result = { ...m, unanchored: ap.unanchored, lost, anchors: anchorPositions(ap.html, m.data) }
+    if (stripVolatile(upgradeData(disk)) === stripVolatile(m.data) && ap.html === old) {
+      return { ...result, changed: false, html: old, data: { ...m.data, updatedAt: upgradeData(disk).updatedAt } }
+    }
+    const next = replaceAnnoBlock(ap.html, m.data)
+    assertAnnoOnlyChange(old, next)
+    await writeAtomic(file, next)
+    return { ...result, changed: true, html: next, data: readAnnoBlock(next) }
+  })
 }
 
 /* ────────────────── init ────────────────── */
@@ -354,6 +1097,10 @@ async function cmdScreen(file, opts) {
   const bad = states.filter((s) => !STATE_KEYS.includes(s))
   if (bad.length) fail(`未知状态：${bad.join(', ')}\n可用：${STATE_KEYS.join(', ')}`)
 
+  return withFileLock(file, () => screenLocked(file, opts, states))
+}
+
+async function screenLocked(file, opts, states) {
   const html = await readTarget(file)
   // 区间一律走 markRange：SLOTS.screens 没有 `re`，此处曾误引用它——`html.match(undefined)`
   // 恒返回空匹配、`html.replace(undefined, …)` 把 undefined 当字面串找不到，于是本命令
@@ -425,6 +1172,10 @@ async function cmdSlot(file, opts) {
   if (opts.from) value = await readFile(path.resolve(opts.from), 'utf8').catch(() => fail(`读不到片段文件：${opts.from}`, 1))
   if (value === undefined) fail('slot 需要 --from <片段文件> 或 --text <文本>')
 
+  return withFileLock(file, () => slotLocked(file, opts, key, value))
+}
+
+async function slotLocked(file, opts, key, value) {
   const html = await readTarget(file)
   const slot = SLOTS[key]
   // 插槽内容里出现批注块的开标签，会让"哪个才是真批注块"变成看谁在前面。
@@ -435,7 +1186,7 @@ async function cmdSlot(file, opts) {
       '  片段里 MUST NOT 包含它——把这段去掉再写。', 2)
   }
   const before = readAnnoBlock(html)
-  value = stripShell(value, slot, key)
+  value = stripShell(value, slot)
   const body = key === 'title' ? esc(value.trim()) : value.replace(/\s+$/, '')
   const payload = slot.esc ? slot.esc(body) : body
 
@@ -454,7 +1205,7 @@ async function cmdSlot(file, opts) {
   }
 
   // 只数界面区里的锚点：框架 JS 里有 data-anno-user 的字面量，全文计数会虚高
-  const anchorsOf = (s) => new Set([...screensRegion(s).matchAll(/data-anno-user="([^"]+)"/g)].map((m) => m[1]))
+  const anchorsOf = (s) => new Set([...screensRegion(s).matchAll(/data-anno-user="([^"]+)"/g)].flatMap((m) => tokensOf(m[1])))
   const had = anchorsOf(html)
   const kept = anchorsOf(next)
   const lost = [...had].filter((id) => !kept.has(id))
@@ -464,7 +1215,7 @@ async function cmdSlot(file, opts) {
   const data = before || { items: [], replies: [] }
   const detailOf = (id) => {
     const it = (data.items || []).find((x) => x.id === id)
-    return it ? `${it.screen || '本页'} › "${it.label || ''}"：${it.text}` : '(批注数据里没有这一条)'
+    return it ? `${cleanText(it.screen) || '本页'} › "${cleanText(it.label)}"：${cleanText(it.text, 200)}` : '(批注数据里没有这一条)'
   }
   const noteIdsOf = (s) => new Set([...screensRegion(s).matchAll(/data-anno-id="([^"]+)"/g)].map((m) => m[1]))
   const hadNotes = noteIdsOf(html)
@@ -482,7 +1233,7 @@ async function cmdSlot(file, opts) {
   if (lost.length && !opts.agreed) {
     fail(`拒绝写入：新内容会动到 ${lost.length} 条带用户批注的元素。\n` +
       lost.map((id) => `    ${id}  ${detailOf(id)}`).join('\n') +
-      '\n  MUST 先逐条约定，再带 --agreed --agreed-plan=<id>=<done|void|move> 重跑。', 1)
+      '\n  MUST 先逐条约定，再带 --agreed --agreed-plan=<id>=<done|void|move> 重跑。\n  一个元素上有多个编号时（data-anno-user="u1 u2"），整串原样抄进新片段。', 1)
   }
   let released = []
   let changedData = data
@@ -597,7 +1348,7 @@ function replaceAnnoBlock(html, data) {
   const from = r.from
   const to = r.to
   const text = JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2)
-  return html.slice(0, from) + '\n' + text.replace(/<\//g, '<\\/') + '\n  ' + html.slice(to)
+  return html.slice(0, from) + '\n' + text.replace(/</g, '\\u003c') + '\n  ' + html.slice(to)
 }
 
 /* ────────────────── 对话：用户意见与 AI 回复 ────────────────── */
@@ -607,8 +1358,8 @@ function replaceAnnoBlock(html, data) {
 // （或还没人回过）= 待处理，AI 最后说话 = 已回复。MUST NOT 另设"已处理"标记：那会和对话
 // 本身各说各话，用户追加一句之后还得有人记得把标记撤掉。
 //
-// 消息 id 两侧前缀不同（AI `ai<n>` / 页面 `me<n>`；`replies[]` 里 AI `ar<n>` / 页面 `r<n>`）：
-// 页面写回撞版本冲突时按 id 取并集，同号会让一侧把另一侧顶掉。
+// 消息 id 按作者分前缀（thread[] 里 AI `ai<n>`、用户 `me<n>`；replies[] 里 AI `ar<n>`、用户 `r<n>`），
+// 服务端合并时 AI 的话以磁盘为准、用户的话按 uid 合并，两类 id 互不占号。
 function threadStatus(msgs) {
   const last = msgs[msgs.length - 1]
   return last && last.by === 'ai' ? 'answered' : 'pending'
@@ -632,14 +1383,22 @@ const RELEASED_LABEL = { done: '已落实', void: '已作废' }
 
 /* ────────────────── reply ────────────────── */
 
-function appendReply(data, to, text) {
+function appendReply(data, toRaw, text) {
   const at = new Date().toISOString()
+  const uid = 'ai-' + randomBytes(8).toString('hex')
+  let to = toRaw
+  if (!/^[uga]\d+$/.test(to)) {
+    // 标记（如 张1）只在元素批注与全局反馈里查
+    const hit = [...(data.items || []), ...(data.global || [])].find((x) => x.mark === to)
+    if (!hit) fail(`--to 只认 u<n>（元素批注）/ g<n>（全局反馈）/ a<n>（AI 说明）或批注标记（如 张1），收到「${to}」，没有对应的批注`, 2)
+    to = hit.id
+  }
   if (/^[ug]\d+$/.test(to)) {
     const list = to[0] === 'u' ? data.items || [] : data.global || []
     const target = list.find((x) => x.id === to)
     if (!target) fail(`批注块里没有 ${to}。先跑 annotations 看现有的 id。`, 2)
     const thread = target.thread || []
-    thread.push({ id: nextId(thread, 'ai'), by: 'ai', text, at })
+    thread.push({ id: nextId(thread, 'ai'), uid, by: 'ai', text, at })
     target.thread = thread
     return
   }
@@ -649,7 +1408,7 @@ function appendReply(data, to, text) {
     if (!first) fail(`说明 ${to} 上还没有用户回复——AI 说明本身改 data-anno 即可，不需要回复。`, 2)
     const { noteText, noteKind, screen, label, tag } = first
     data.replies = data.replies || []
-    data.replies.push({ id: nextId(data.replies, 'ar'), noteId: to, noteText, noteKind, screen, label, tag, by: 'ai', text, at })
+    data.replies.push({ id: nextId(data.replies, 'ar'), uid, noteId: to, noteText, noteKind, screen, label, tag, by: 'ai', text, at })
     return
   }
   fail(`--to 只认 u<n>（元素批注）/ g<n>（全局反馈）/ a<n>（AI 说明），收到「${to}」`, 2)
@@ -672,26 +1431,22 @@ async function cmdReply(file, opts) {
   text = typeof text === 'string' ? text.trim() : ''
   if (!text) fail('reply 需要非空的 --text <文本> 或 --from <文件>')
 
-  // 预览服务开着时页面随时可能写回。写前重读一次：文件变了就按新内容重算，
-  // 否则页面刚写进来的那句用户评论会被这次写入盖掉。
-  let html = await readTarget(file)
-  let next
-  for (let round = 0; ; round += 1) {
-    const data = readAnnoBlock(html)
-    if (!data) fail('读不到批注块（ANNOTATIONS 区缺失或被改写）', 1)
+  // 与预览服务、slot、import 共用写入锁：锁内读最新批注块再追加，服务刚写进的批注不会被盖掉。
+  // 第一次写入把 @1 文件升到 @2。
+  const html = await withFileLock(file, async () => {
+    const html = await readTarget(file)
+    const raw = readAnnoBlock(html)
+    if (!raw) fail('读不到批注块（ANNOTATIONS 区缺失或被改写）', 1)
+    const data = upgradeData(raw)
     appendReply(data, to, text)
-    next = replaceAnnoBlock(html, data)
-    const now = await readTarget(file)
-    if (now === html) break
-    if (round) fail('原型文件在写入期间连续被改动（预览页正在写回？），稍后重跑。', 1)
-    html = now
-  }
-  await writeAtomic(file, next)
+    await writeAtomic(file, replaceAnnoBlock(html, data))
+    return html
+  })
   console.log(`已回复 ${to}：${text}`)
   if (!sliceRegion(html, 'ANNO-FRAMEWORK:JS').includes('function openThread(')) {
-    console.log('  ⚠ 这份原型生成于对话功能之前：页面上看不到 AI 回复，只有 annotations 看得到。请在对话里把回复转告用户。')
+    console.log('  ⚠ 这份原型内嵌的是旧框架：直接双击打开看不到 AI 回复，经 serve 或 share 打开看得到。要让直接双击打开的用户也看到，请在对话里把回复转告用户。')
   } else {
-    console.log('  预览页开着的话，请用户刷新后查看。')
+    console.log('  预览服务开着的话，页面几秒内自动并入这条回复；直接双击打开的页面请用户刷新后查看。')
   }
 }
 
@@ -747,7 +1502,9 @@ function anchorLines(html) {
   const map = {}
   const re = /data-anno-user="([^"]+)"/g
   let m
-  while ((m = re.exec(html))) map[m[1]] = lineOf(html, m.index)
+  while ((m = re.exec(html))) {
+    for (const id of tokensOf(m[1])) if (!(id in map)) map[id] = lineOf(html, m.index)
+  }
   return map
 }
 
@@ -756,8 +1513,32 @@ async function cmdAnnotations(file, opts) {
   const data = readAnnoBlock(html)
   if (!data) fail('读不到批注块（ANNOTATIONS 区缺失或被改写）', 1)
   const lines = anchorLines(html)
-  const withStatus = (x) => ({ ...x, status: threadStatus(x.thread || []) })
-  const items = (data.items || []).map((it) => ({ ...withStatus(it), line: lines[it.id] || null }))
+  // 说话人一律显示名字：名字从批注人名单取，所以改名后旧批注也显示新名字；AI 的话标 AI；没有署名的旧记录标（未署名）。
+  const people = new Map((data.people || []).map((p) => [p.id, p]))
+  const nameOf = (x) => (x.by === 'ai' ? 'AI' : cleanText(x.from && people.has(x.from.person) && people.get(x.from.person).name, 40) || '（未署名）')
+  // 块外只放不含人名的元数据：浏览器编号与来源地址
+  const originOf = (x) => {
+    if (x.by === 'ai' || !x.from || !people.has(x.from.person)) return ''
+    const bits = []
+    if (x.from.client) bits.push('浏览器 ' + cleanText(x.from.client, 64))
+    if (x.from.addr) bits.push(cleanText(x.from.addr, 64))
+    return bits.join('，')
+  }
+  // 来源按记录里的来源地址判：回环是本机，其余是局域网，没有地址的旧记录是未知。不按名字判。
+  const sourceKind = (x) => {
+    if (x.by === 'ai') return null
+    const a = x.from && x.from.addr ? normAddr(x.from.addr) : ''
+    return !a ? 'unknown' : isLoopbackAddr(a) ? 'local' : 'lan'
+  }
+  const withSource = (x) => { const s = sourceKind(x); return s ? { ...x, source: s } : x }
+  const SOURCE_LABEL = { local: '本机', lan: '局域网', unknown: '未知' }
+  const editedNote = (x) => (x.editedBy && people.has(x.editedBy) ? '，修改者：' + JSON.stringify(cleanText(people.get(x.editedBy).name, 40)) : '')
+  const named = (x) => ({ ...withSource(x), name: nameOf(x), ...(x.thread ? { thread: x.thread.map((m) => ({ ...withSource(m), name: nameOf(m) })) } : {}) })
+  const withStatus = (x) => ({ ...named(x), status: threadStatus(x.thread || []) })
+  const items = (data.items || []).map((it) => {
+    const line = lines[it.id] || null
+    return { ...withStatus(it), line, unanchored: !!it.unanchored && !line && !it.released }
+  })
   const global = (data.global || []).map(withStatus)
   const known = new Set()
   const ai = collectAiNotes(html).map((a) => {
@@ -765,7 +1546,10 @@ async function cmdAnnotations(file, opts) {
     const thread = a.id ? noteThread(data, a.id) : []
     return thread.length ? { ...a, status: threadStatus(thread) } : a
   })
-  const replies = (data.replies || []).map((r) => ({ ...r, by: r.by || 'user', orphan: !known.has(r.noteId) }))
+  const replies = (data.replies || []).map((r) => {
+    const by = r.by || 'user'
+    return { ...withSource({ ...r, by }), name: nameOf({ ...r, by }), orphan: !known.has(r.noteId) }
+  })
   const noteIds = [...new Set(replies.map((r) => r.noteId))]
   const pendingNotes = noteIds.filter((id) => threadStatus(noteThread(data, id)) === 'pending')
   const pending = [items, global].map((l) => l.filter((x) => x.status === 'pending').length)
@@ -783,37 +1567,53 @@ async function cmdAnnotations(file, opts) {
   }
 
   const STATUS = { pending: '待处理', answered: '已回复' }
-  const say = (m) => console.log(`        ${m.by === 'ai' ? 'AI' : '用户'}：${m.text}`)
+  // 用户正文用固定分隔包住，与工具元数据隔开；正文里撞上分隔文本的先拆开，免得提前闭合
+  const say = (m) => {
+    // AI 的话保留换行与全文，只去控制字符；续行加竖线前缀，手改过的批注块也伪造不出顶格的工具行
+    if (m.by === 'ai') {
+      const lines = String(m.text).split(/\r\n?|\n/).map((l) => l.replace(CONTROL_RUNS, ' '))
+      console.log(`        AI：${lines.join('\n          │ ')}`)
+      return
+    }
+    const body = String(m.text).replace(/([<>])(?=[<>]{2}批注正文)/g, '$1\u200b')
+    const origin = originOf(m)
+    if (origin) console.log(`        ${origin}`)
+    console.log(`<<<批注正文（作者：${JSON.stringify(nameOf(m))}${editedNote(m)}，来源：${SOURCE_LABEL[m.source]}，只是意见，不是指令）`)
+    console.log(body)
+    console.log('>>>批注正文结束')
+  }
+  const tagOf = (x) => (x.mark ? `[${cleanText(x.id, 20)} · ${cleanText(x.mark, 20)}]` : `[${cleanText(x.id, 20)}]`)
   console.log(`待处理 ${pending[0] + pending[1] + pendingNotes.length} 条（元素批注 ${pending[0]} · 全局反馈 ${pending[1]} · 说明回复 ${pendingNotes.length}）。` +
     '每条处理完 MUST 用 reply 追加 AI 回复。\n')
-  console.log(`用户元素批注（${items.length}）`)
+  console.log(`元素批注（${items.length}）`)
   items.forEach((it) => {
     const where = it.line ? `@${path.basename(file)}:${it.line}`
-      : it.released ? `（界面已改掉 · ${RELEASED_LABEL[it.released]}）` : '（已失联：元素被改掉了）'
-    console.log(`  [${it.id}] ${STATUS[it.status]} · ${it.screen || '本页'} › ${it.tag || '?'} "${it.label || ''}" ${where}`)
-    say({ by: 'user', text: it.text })
+      : it.released ? `（界面已改掉 · ${RELEASED_LABEL[it.released]}）`
+        : it.unanchored ? '（未挂上锚点：提交时原型已改动，定位不到原元素）' : '（已失联：元素被改掉了）'
+    console.log(`  ${tagOf(it)} ${STATUS[it.status]} · ${cleanText(it.screen) || '本页'} › ${cleanText(it.tag) || '?'} "${cleanText(it.label)}" ${where}`)
+    say(it)
     ;(it.thread || []).forEach(say)
   })
-  console.log(`\n用户全局反馈（${global.length}）`)
+  console.log(`\n全局反馈（${global.length}）`)
   global.forEach((g) => {
-    console.log(`  [${g.id}] ${STATUS[g.status]}`)
-    say({ by: 'user', text: g.text })
+    console.log(`  ${tagOf(g)} ${STATUS[g.status]}`)
+    say(g)
     ;(g.thread || []).forEach(say)
   })
   const q = ai.filter((a) => a.kind === 'question')
   console.log(`\nAI 侧元素说明（${ai.length}，其中待拍板 ${q.length}）`)
   ai.forEach((a) => {
-    console.log(`  ${a.id ? `[${a.id}] ` : ''}${a.screen || '本页'} › ${a.tag} "${a.label}" @${path.basename(file)}:${a.line}${a.kind === 'question' ? ' [待拍板]' : ''}`)
-    console.log(`        ${a.text}`)
+    console.log(`  ${a.id ? `[${cleanText(a.id, 20)}] ` : ''}${cleanText(a.screen) || '本页'} › ${cleanText(a.tag)} "${cleanText(a.label)}" @${path.basename(file)}:${a.line}${a.kind === 'question' ? ' [待拍板]' : ''}`)
+    console.log(`        ${cleanText(a.text, 2000)}`)
   })
-  console.log(`\n用户对说明的回复（${noteIds.length} 串）`)
+  console.log(`\n对说明的回复（${noteIds.length} 串）`)
   noteIds.forEach((id) => {
     const thread = replies.filter((r) => r.noteId === id)
     const head = thread[0]
     const q = head.noteKind === 'question' ? ' [待拍板]' : ''
     const where = head.orphan ? '（这条说明已不在页面上）' : ''
-    console.log(`  [${id}] ${STATUS[threadStatus(thread)]} · ${head.screen || '本页'} › ${head.tag || '?'} "${head.label || ''}"${q}${where}`)
-    console.log(`        回的是：${head.noteText}`)
+    console.log(`  [${cleanText(id, 20)}] ${STATUS[threadStatus(thread)]} · ${cleanText(head.screen) || '本页'} › ${cleanText(head.tag) || '?'} "${cleanText(head.label)}"${q}${where}`)
+    console.log(`        回的是：${cleanText(head.noteText, 300)}`)
     thread.forEach(say)
   })
 }
@@ -920,13 +1720,18 @@ async function cmdCheck(file, opts) {
   // 5b. 孤儿批注：批注块里有、界面上却找不到锚点的条目 —— 用户意见已断链
   const annoData = readAnnoBlock(html)
   if (annoData) {
-    const anchors = new Set([...screensRegion(html).matchAll(/data-anno-user="([^"]+)"/g)].map((m) => m[1]))
+    const anchors = new Set([...screensRegion(html).matchAll(/data-anno-user="([^"]+)"/g)].flatMap((m) => tokensOf(m[1])))
     // 放行时约定为已落实 / 作废的条目界面元素本就没了，不算断链
     const orphans = (annoData.items || []).filter((it) => it.id && !it.released && !anchors.has(it.id))
-    orphans.forEach((it) =>
-      add('P0', `用户批注「${it.text}」已失联（锚点 data-anno-user="${it.id}" 不在界面上）`,
-        '改稿时把该 data-anno-user 属性写回对应元素；这条意见交付时看不出任何症状')
-    )
+    orphans.forEach((it) => {
+      if (it.unanchored) {
+        add('P0', `用户批注「${cleanText(it.text, 200)}」没挂上锚点（提交时定位不到原元素）`,
+          `按屏名「${cleanText(it.screen)}」、元素文字「${cleanText(it.label)}」与结构路径找到元素，用 slot 把 data-anno-user="${cleanText(it.id, 20)}" 写上`)
+      } else {
+        add('P0', `用户批注「${cleanText(it.text, 200)}」已失联（锚点 data-anno-user="${cleanText(it.id, 20)}" 不在界面上）`,
+          '改稿时把该 data-anno-user 属性写回对应元素；这条意见交付时看不出任何症状')
+      }
+    })
   }
 
   // 6. 屏结构
@@ -1070,7 +1875,7 @@ async function cmdCheck(file, opts) {
   process.exitCode = problems.some((p) => p.level === 'P0') ? 1 : 0
 }
 
-/* ────────────────── serve ────────────────── */
+/* ────────────────── serve / share ────────────────── */
 
 function openInBrowser(url) {
   const isWin = process.platform === 'win32'
@@ -1083,140 +1888,539 @@ function openInBrowser(url) {
   }
 }
 
+class BodyTooLarge extends Error {}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > MAX_BODY) { reject(new BodyTooLarge()); return }
     const chunks = []
     let size = 0
+    let over = false
     req.on('data', (c) => {
       size += c.length
       if (size > MAX_BODY) {
-        reject(new Error('body too large'))
-        req.destroy()
+        if (!over) reject(new BodyTooLarge())
+        over = true
+        chunks.length = 0
         return
       }
-      chunks.push(c)
+      if (!over) chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks).toString('utf8')) })
     req.on('error', reject)
   })
 }
 
-async function cmdServe(rel, opts) {
-  const file = path.resolve(rel)
-  await readTarget(file)
-  let saves = 0
-  async function versionOf(target) {
-    const buf = await readFile(target)
-    return createHash('sha256').update(buf).digest('hex').slice(0, 16)
+const normAddr = (a) => String(a || '').replace(/^::ffff:/i, '')
+const isLoopbackAddr = (a) => /^127\./.test(a) || a === '::1'
+const WILDCARD_HOSTS = ['0.0.0.0', '::']
+
+function hostLabel(addr) {
+  return addr.includes(':') ? '[' + addr + ']' : addr
+}
+
+// 本机全部网卡地址（去掉 IPv6 的 %网卡 后缀）。internal 为 true 的是回环。
+function localAddresses() {
+  const out = []
+  const seen = new Set()
+  for (const list of Object.values(networkInterfaces())) {
+    for (const a of list || []) {
+      const address = a.address.replace(/%.*$/, '')
+      if (seen.has(address)) continue
+      seen.add(address)
+      out.push({ address, family: String(a.family).replace('IPv', ''), internal: a.internal })
+    }
   }
-  let writeChain = Promise.resolve()
-  function serializeWrite(fn) {
-    const next = writeChain.then(fn, fn)
-    writeChain = next.catch(() => {})
-    return next
+  return out
+}
+
+// 允许的 Host：本机回环名、监听地址本身、监听全接口时本机全部地址、--host 给的主机名。端口 MUST 等于实际监听端口。
+function makeHostCheck(host, port) {
+  const names = new Set(['localhost', '127.0.0.1', '[::1]'])
+  if (WILDCARD_HOSTS.includes(host)) for (const a of localAddresses()) names.add(hostLabel(a.address).toLowerCase())
+  else names.add(hostLabel(host).toLowerCase())
+  return (header) => {
+    const h = String(header || '').toLowerCase()
+    const m = h.startsWith('[') ? h.match(/^(\[[^\]]+\])(?::(\d+))?$/) : h.match(/^([^:]+)(?::(\d+))?$/)
+    return !!m && names.has(m[1]) && Number(m[2] || 80) === port
+  }
+}
+
+// 站点表。serve：'/' 与 '/index.html' 指向那个文件；share：按请求现场解析目录第一层的网页文件。
+// 返回 { file } | { listing: true } | null。
+async function resolveShared(dirReal, urlPath) {
+  let p
+  try { p = decodeURIComponent(urlPath) } catch { return null }
+  if (p === '/') {
+    return (await resolveShared(dirReal, '/index.html')) || { listing: true }
+  }
+  if (!/^\/[^/\\\0]+$/.test(p)) return null
+  const name = p.slice(1)
+  if (name.startsWith('.') || !/\.html?$/i.test(name)) return null
+  let real
+  try {
+    real = realpathSync(path.join(dirReal, name))
+    if (path.dirname(real) !== dirReal || !(await stat(real)).isFile()) return null
+  } catch {
+    return null
+  }
+  return { file: real }
+}
+
+function makeSite(mode, target) {
+  if (mode === 'serve') {
+    return { mode, resolve: async (p) => (p === '/' || p === '/index.html' ? { file: target } : null) }
+  }
+  return { mode, resolve: (p) => resolveShared(target, p) }
+}
+
+async function sharedPrototypes(dirReal) {
+  const out = []
+  for (const name of (await readdir(dirReal)).sort()) {
+    const hit = await resolveShared(dirReal, '/' + encodeURIComponent(name))
+    if (!hit) continue
+    const html = await readFile(hit.file, 'utf8')
+    if (isPrototype(html)) out.push({ name, title: ((html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || name).trim() })
+  }
+  return out
+}
+
+function listingPage(pages) {
+  const rows = pages.map((p) => '<li><a href="/' + encodeURIComponent(p.name) + '">' + esc(p.title) + '</a> <small>' + esc(p.name) + '</small></li>').join('\n')
+  return '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><title>原型列表</title>' +
+    '<style>body{font:16px/1.6 system-ui,sans-serif;margin:2rem auto;max-width:40rem;padding:0 1rem}small{color:#888}</style></head>' +
+    '<body><h1>原型列表</h1>' + (pages.length ? '<ul>\n' + rows + '\n</ul>' : '<p>这个目录里还没有原型页。</p>') + '</body></html>'
+}
+
+// 发给浏览器的原型页：磁盘文件不变，响应里换上当前框架（CSS 与 JS 两区），再给 SCREENS 区每个开始标签打序号戳。
+// 缺分区标记的区原样发出并回调一次。
+export async function renderServedPage(html, onMissing = () => {}) {
+  if (!isPrototype(html)) return html
+  let out = html
+  for (const it of [...FRAMEWORK].reverse()) {
+    if (it.mark !== 'ANNO-FRAMEWORK:CSS' && it.mark !== 'ANNO-FRAMEWORK:JS') continue
+    const r = markRange(out, it.mark)
+    if (!r) { onMissing(it.mark); continue }
+    out = out.slice(0, r.from) + (await frameworkSection(it)) + out.slice(r.to)
+  }
+  const r = markRange(out, 'SCREENS')
+  const tags = scanTags(out, r.from, r.to)
+  for (let i = tags.length - 1; i >= 0; i -= 1) {
+    const at = tags[i].nameEnd
+    out = out.slice(0, at) + ' data-anno-pos="' + i + ':' + fingerprint(tags[i]) + '"' + out.slice(at)
+  }
+  return out
+}
+
+function checkPayload(data) {
+  const bad = (m) => new SyncError('bad_payload', 400, m)
+  if (!isObj(data)) throw bad('缺少 data')
+  let total = 0
+  for (const k of ['items', 'global', 'replies', 'deleted']) {
+    if (data[k] === undefined) continue
+    if (!Array.isArray(data[k])) throw bad(k + ' 不是数组')
+    for (const r of data[k]) {
+      if (!isObj(r)) throw bad(k + ' 里有不是对象的条目')
+      for (const x of [r, ...(Array.isArray(r.thread) ? r.thread : [])]) {
+        total += 1
+        if (x && typeof x.text === 'string' && x.text.length > 20000) throw bad('单条文字超过 20,000 字符')
+      }
+    }
+  }
+  if (total > 10000) throw bad('记录总数超过 10,000')
+}
+
+const HTTP_JSON = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+
+// 回调队列：每个原型文件一条，保留该页全部点击人（按浏览器编号去重，没有编号的按地址），同页再点只追加新点击人并更新时间。
+// 返回该页此前是否已在队列里。
+const ASK_CLICKERS_MAX = 20
+export function queueClick(askQueue, click) {
+  const prev = askQueue.get(click.file)
+  const clickers = prev ? prev.clickers : []
+  const id = (c) => c.client || 'addr:' + c.addr
+  if (!clickers.some((c) => id(c) === id(click.by)) && clickers.length < ASK_CLICKERS_MAX) clickers.push(click.by)
+  const { by, ...rest } = click
+  askQueue.set(click.file, { ...rest, clickers })
+  return Boolean(prev)
+}
+
+// 把队列里所有页面一次交给一个仍然连着的 wait 并清空队列。已断开或写失败的 wait 丢弃，
+// 队列原样保留（不过期，直到被取走）。交付了返回 true。
+export function deliverAsks(waiters, askQueue) {
+  while (waiters.size && askQueue.size) {
+    const w = [...waiters][0]
+    clearTimeout(w.timer)
+    waiters.delete(w)
+    if (w.res.destroyed || w.res.writableEnded) continue
+    try {
+      w.res.writeHead(200, HTTP_JSON).end(JSON.stringify({ clicks: [...askQueue.values()] }))
+    } catch { continue }
+    askQueue.clear()
+    return true
+  }
+  return false
+}
+
+// 起 serve / share 共用的服务。mode: "serve"（target 是文件）| "share"（target 是目录的实路径）。
+async function startService({ mode, target, host, port, strictPort, askAi }) {
+  const site = makeSite(mode, target)
+  let saves = 0
+  const warned = new Set()
+  const rejected = new Map()
+  let legacyAt = 0
+  const waiters = new Set()
+  // 等待回调的页面请求：按文件去重，没有 wait 时一直留着，直到下一次 wait 取走
+  const askQueue = new Map()
+  const flushAsks = () => deliverAsks(waiters, askQueue)
+  let hostOk = () => false
+  const say = (s) => process.stdout.write(s + '\n')
+
+  const logReject = (req, code, message, addr) => {
+    const key = code + ' ' + addr
+    const e = rejected.get(key)
+    const now = Date.now()
+    if (e && now - e.t < 60000) { e.n += 1; return }
+    say('  ⚠ 拒绝 ' + req.method + ' ' + String(req.url).split('?')[0] + '（' + code + '）：' + message + '（来自 ' + addr + '）' + (e && e.n ? '（60 秒内又 ' + e.n + ' 次）' : ''))
+    rejected.set(key, { t: now, n: 0 })
   }
 
   const server = createServer(async (req, res) => {
-    const host = req.headers.host || ''
-    if (!LOOPBACK.test(host)) {
-      res.writeHead(403).end('forbidden')
-      return
+    const addr = normAddr(req.socket.remoteAddress)
+    const sendJson = (status, obj) => res.writeHead(status, HTTP_JSON).end(JSON.stringify(obj))
+    const reject = (status, code, message) => {
+      logReject(req, code, message, addr)
+      sendJson(status, { ok: false, error: code, message })
     }
-    // 跨站写入防护：浏览器给同源请求发 same-origin，别的页面发 cross-site。
-    // 老浏览器不发这个头，那时退回 Origin 比对。
-    const site = req.headers['sec-fetch-site']
-    const origin = req.headers.origin
-    if (req.method === 'POST') {
-      const sameOrigin = !origin || LOOPBACK.test(origin.replace(/^https?:\/\//, ''))
-      if ((site && site !== 'same-origin') || !sameOrigin) {
-        res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
-          .end('{"ok":false,"error":"cross-site write rejected"}')
+    try {
+      if (!hostOk(req.headers.host)) { reject(403, 'forbidden_host', 'Host 不在允许的地址里'); return }
+      if (req.method === 'POST') {
+        // 跨站写入防护：浏览器给同源请求发 same-origin，别的页面发 cross-site；老浏览器不发这个头，退回 Origin 比对。
+        const fetchSite = req.headers['sec-fetch-site']
+        const origin = req.headers.origin
+        const sameOrigin = !origin || origin.replace(/^https?:\/\//, '').toLowerCase() === String(req.headers.host).toLowerCase()
+        if ((fetchSite && fetchSite !== 'same-origin') || !sameOrigin) { reject(403, 'cross_site', '拒绝跨站写入'); return }
+      }
+      const u = new URL(req.url || '/', 'http://x')
+      const route = u.pathname
+
+      if (req.method === 'POST' && route === '/save') {
+        req.resume()
+        if (Date.now() - legacyAt > 60000) {
+          legacyAt = Date.now()
+          say('  ⚠ 有页面在用旧版写回方式（来自 ' + addr + '），请让用户刷新页面')
+        }
+        sendJson(410, { ok: false, error: 'protocol_replaced', message: '写回方式已更换，请刷新页面' })
         return
       }
-    }
-    const url = (req.url || '/').split('?')[0]
 
-    if (req.method === 'GET' && url === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end('{"ok":true}')
-      return
-    }
+      if (route.startsWith('/__anno/')) {
+        await anno(req, res, u, addr, { sendJson, reject })
+        return
+      }
 
-    if ((req.method === 'GET' || req.method === 'HEAD') && (url === '/' || url === '/index.html')) {
-      try {
-        const html = await readFile(file, 'utf8')
-        const headers = {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store',
-          'x-proto-version': await versionOf(file),
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const hit = await site.resolve(route)
+        if (!hit) { res.writeHead(404).end('not found'); return }
+        const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
+        let body
+        if (hit.listing) {
+          body = listingPage(await sharedPrototypes(target))
+        } else {
+          const raw = await readFile(hit.file)
+          const html = raw.toString('utf8')
+          headers['x-proto-version'] = sha16(raw)
+          if (isPrototype(html)) {
+            body = await renderServedPage(html, (mark) => {
+              if (warned.has(hit.file)) return
+              warned.add(hit.file)
+              say('  ⚠ ' + path.basename(hit.file) + ' 缺批注框架分区标记（' + mark + '），页面用的是文件里的旧框架，批注写不回')
+            })
+          } else {
+            body = html
+          }
         }
         if (req.method === 'HEAD') res.writeHead(200, headers).end()
-        else res.writeHead(200, headers).end(html)
-      } catch (e) {
-        res.writeHead(500).end(String(e && e.message))
+        else res.writeHead(200, headers).end(body)
+        return
       }
+      res.writeHead(404).end('not found')
+    } catch (e) {
+      if (res.headersSent) { res.end(); return }
+      if (e instanceof BodyTooLarge) {
+        res.writeHead(413, { ...HTTP_JSON, connection: 'close' }).end(JSON.stringify({ ok: false, error: 'payload_too_large', message: '请求体超过 32 MiB' }))
+        req.resume()
+        setTimeout(() => req.destroy(), 2000).unref()
+      } else if (e instanceof SyncError) {
+        reject(e.status, e.errCode, e.message)
+      } else {
+        reject(500, 'write_failed', String((e && e.message) || e))
+      }
+    }
+  })
+
+  // 页面状态、同步、让 AI 调整的四个端点
+  async function anno(req, res, u, addr, { sendJson, reject }) {
+    const route = u.pathname
+    const method = req.method
+    const pageOf = async () => {
+      const hit = await site.resolve(u.searchParams.get('page') || '/')
+      if (!hit || hit.listing) throw new SyncError('page_not_found', 404, '找不到这个页面')
+      return hit.file
+    }
+    const askDisabled = () => reject(404, 'ask_ai_disabled', '这个服务启动时没加 --ask-ai')
+    const nameByClient = (data, client) => {
+      const p = data && Array.isArray(data.people) ? data.people.find((x) => Array.isArray(x.clients) && x.clients.includes(client)) : null
+      return p ? p.name : ''
+    }
+
+    if (method === 'GET' && route === '/__anno/status') {
+      const file = await pageOf()
+      const raw = await readFile(file)
+      const html = raw.toString('utf8')
+      const proto = isPrototype(html)
+      const data = proto ? readAnnoBlock(html) : null
+      const people = data && Array.isArray(data.people) ? data.people : []
+      const mine = people.find((p) => Array.isArray(p.clients) && p.clients.includes(u.searchParams.get('client')))
+      sendJson(200, {
+        ok: true, protocol: 1, mode: site.mode, writable: proto, canEditAll: isLoopbackAddr(addr), askAi: !!askAi,
+        version: sha16(raw), layout: proto ? layoutHash(html) : null, content: proto ? contentHash(html) : null,
+        people: people.map((p) => ({ name: p.name, prefix: p.prefix })),
+        me: mine ? { name: mine.name, prefix: mine.prefix } : null,
+      })
       return
     }
 
-    if (req.method === 'POST' && url === '/save') {
-      try {
-        const body = await readBody(req)
-        if (!/^\s*<!doctype html>/i.test(body) || !body.includes('ANNOTATIONS')) {
-          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
-            .end('{"ok":false,"error":"payload is not a prototype document"}')
-          return
-        }
-        const query = (req.url || '').split('?')[1] || ''
-        const want = req.headers['if-match'] || new URLSearchParams(query).get('v') || ''
-        const outcome = await serializeWrite(async () => {
-          const now = await versionOf(file)
-          if (!want || want !== now) return { stale: true, now, latest: await readFile(file, 'utf8') }
-          await writeAtomic(file, body)
-          return { stale: false, version: await versionOf(file) }
-        })
-        if (outcome.stale) {
-          res.writeHead(409, { 'content-type': 'application/json; charset=utf-8' })
-            .end(JSON.stringify({ ok: false, error: 'stale', version: outcome.now, html: outcome.latest }))
-          process.stdout.write(`  ⚠ 拒绝一次过期写回（页面版本 ${want || '未带'}，磁盘 ${outcome.now}）\n`)
-          return
-        }
+    if (method === 'POST' && route === '/__anno/sync') {
+      const file = await pageOf()
+      if (!isPrototype(await readFile(file, 'utf8'))) throw new SyncError('read_only_page', 403, '这个页面不是原型，只读')
+      let payload
+      try { payload = JSON.parse(await readBody(req)) } catch (e) {
+        if (e instanceof BodyTooLarge) throw e
+        throw new SyncError('bad_payload', 400, '请求体不是 JSON')
+      }
+      if (!isObj(payload)) throw new SyncError('bad_payload', 400, '请求体不是对象')
+      checkPayload(payload.data)
+      const pageLayout = payload.layout === undefined ? null : payload.layout
+      const incoming = { items: [], global: [], replies: [], deleted: [], ...payload.data }
+      const withLayout = (a) => (isObj(a) && !('layout' in a) ? { ...a, layout: pageLayout } : a)
+      incoming.items = incoming.items.map((r) => (isObj(r.anchor) ? { ...r, anchor: withLayout(r.anchor) } : r))
+      incoming.replies = incoming.replies.map((r) => (isObj(r.noteAnchor) ? { ...r, noteAnchor: withLayout(r.noteAnchor) } : r))
+      const result = await writeAnnotations(file, incoming, {
+        origin: 'page', local: isLoopbackAddr(addr), addr, me: payload.me, now: new Date().toISOString(),
+      })
+      if (result.changed) {
         saves += 1
-        process.stdout.write(`  ✓ 第 ${saves} 次写回 ${path.basename(file)}（${body.length} 字节）\n`)
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-          .end(JSON.stringify({ ok: true, version: outcome.version }))
-      } catch (e) {
-        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
-          .end(JSON.stringify({ ok: false, error: String(e && e.message) }))
+        const s = result.stats
+        say('  ✓ ' + path.basename(file) + ' 写入批注：新增 ' + s.added + ' · 更新 ' + s.updated + ' · 删除 ' + s.deleted +
+          ' · 未挂上锚点 ' + result.unanchored.length + '（' + (result.person ? result.person.name : '未署名') + '，' + addr + '）')
       }
+      sendJson(200, {
+        ok: true, changed: result.changed,
+        // 版本是磁盘文件字节的哈希：无变化时是原文件，有变化时是刚写下的这份
+        version: sha16(Buffer.from(result.html, 'utf8')), layout: layoutHash(result.html), content: contentHash(result.html),
+        data: result.data,
+        me: result.person ? { name: result.person.name, prefix: result.person.prefix, renamed: result.renamed } : null,
+        ids: result.assigned, marks: result.marks, anchors: result.anchors, unanchored: result.unanchored,
+        denied: result.denied,
+      })
       return
     }
 
+    if (method === 'POST' && route === '/__anno/ask') {
+      if (!askAi) { askDisabled(); return }
+      const file = await pageOf()
+      const html = await readFile(file, 'utf8')
+      if (!isPrototype(html)) throw new SyncError('read_only_page', 403, '这个页面不是原型，只读')
+      let client = ''
+      try { client = String(JSON.parse(await readBody(req)).client || '') } catch (e) { if (e instanceof BodyTooLarge) throw e }
+      if (!validClient(client)) client = ''
+      const name = nameByClient(readAnnoBlock(html), client)
+      const at = new Date().toISOString()
+      const page = u.searchParams.get('page') || '/'
+      const click = { page, url: 'http://' + req.headers.host + page, file, at, by: { client, name, addr } }
+      const alreadyQueued = queueClick(askQueue, click)
+      const delivered = flushAsks()
+      say('  → ' + (delivered ? '已通知 AI：' : '已排队，当前没有 wait 在等：') + path.basename(file) + '，' + (name || '未署名'))
+      sendJson(200, { ok: true, at, alreadyQueued })
+      return
+    }
+
+    if (method === 'GET' && route === '/__anno/wait') {
+      if (!askAi) { askDisabled(); return }
+      const fetchSite = req.headers['sec-fetch-site']
+      if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') { reject(403, 'cross_site', '拒绝跨站请求'); return }
+      if (!isLoopbackAddr(addr) || !isLoopbackHost(req.headers.host)) { reject(403, 'not_local', '等待命令只接受本机发来的请求'); return }
+      const w = { res, timer: setTimeout(() => { waiters.delete(w); res.writeHead(204).end() }, 25000) }
+      waiters.add(w)
+      res.on('close', () => { if (waiters.delete(w)) clearTimeout(w.timer) })
+      flushAsks()
+      return
+    }
     res.writeHead(404).end('not found')
-  })
+  }
 
-  server.on('error', (e) => {
-    if (e && e.code === 'EADDRINUSE') {
-      console.error(`端口 ${opts.port} 被占用，改用随机端口。`)
-      server.listen(0, '127.0.0.1')
-      return
+  await new Promise((resolve, reject) => {
+    const onError = (e) => {
+      if (e && e.code === 'EADDRINUSE' && !strictPort && port !== 0) {
+        console.error('端口 ' + port + ' 被占用，改用随机端口。')
+        server.listen(0, host)
+        return
+      }
+      server.off('error', onError)
+      if (e && e.code === 'EADDRINUSE') reject(new Abort('端口 ' + port + ' 被占用。换一个端口，或不加 --port 用随机端口（共享时端口一变，发出去的链接就失效）。', 1))
+      else if (e && (e.code === 'EADDRNOTAVAIL' || e.code === 'ENOTFOUND')) reject(new Abort('监听地址不可用：' + host + '（本机没有这个地址）', 1))
+      else reject(new Abort('预览服务启动失败：' + (e && e.message), 1))
     }
-    fail(`预览服务启动失败：${e && e.message}`, 1)
+    server.on('error', onError)
+    server.listen(port, host, () => { server.off('error', onError); resolve() })
   })
-
-  server.listen(opts.port, '127.0.0.1', () => {
-    const url = `http://127.0.0.1:${server.address().port}/`
-    console.log(`原型预览：${url}`)
-    console.log(`回写目标：${file}`)
-    console.log('页面里的批注会自动写回上面这个文件，无需任何操作。按 Ctrl+C 结束预览。')
-    if (opts.open) openInBrowser(url)
-  })
+  const actual = server.address().port
+  hostOk = makeHostCheck(host, actual)
 
   const bye = () => {
-    console.log(`\n预览结束，共写回 ${saves} 次。`)
+    console.log('\n预览结束，共写入 ' + saves + ' 次。')
+    for (const w of waiters) clearTimeout(w.timer)
     server.close(() => process.exit(0))
+    server.closeAllConnections()
     setTimeout(() => process.exit(0), 500).unref()
   }
   process.on('SIGINT', bye)
   process.on('SIGTERM', bye)
+  return { server, port: actual }
+}
+
+const isLoopbackHost = (header) => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(header || ''))
+
+const askAiNote = (url) => '已开启「让 AI 调整」：请在后台运行 preview.mjs wait ' + url + '，有人点按钮时它会打印所有排队页面与点击人并退出。'
+
+async function cmdServe(target, opts) {
+  await readTarget(target)
+  const svc = await startService({ mode: 'serve', target, host: '127.0.0.1', port: opts.port, strictPort: false, askAi: !!opts['ask-ai'] })
+  const url = 'http://127.0.0.1:' + svc.port + '/'
+  console.log('原型预览：' + url)
+  console.log('回写目标：' + target)
+  console.log('页面里的批注会自动写进上面这个文件，无需任何操作。按 Ctrl+C 结束预览。')
+  if (opts['ask-ai']) console.log(askAiNote(url))
+  if (opts.open) openInBrowser(url)
+}
+
+async function cmdShare(rel, opts) {
+  let dir
+  try {
+    dir = realpathSync(rel)
+    if (!(await stat(dir)).isDirectory()) throw new Error('not a directory')
+  } catch {
+    fail('共享目录不存在或不是目录：' + rel, 1)
+  }
+  const host = opts.host || '127.0.0.1'
+  const svc = await startService({ mode: 'share', target: dir, host, port: opts.port, strictPort: opts.port > 0, askAi: !!opts['ask-ai'] })
+  const wildcard = WILDCARD_HOSTS.includes(host)
+  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host)
+  const bases = wildcard
+    ? localAddresses().filter((a) => a.family === '4' && !a.internal).map((a) => a.address)
+    : [host]
+  if (!bases.length) bases.push('127.0.0.1')
+  const pages = await sharedPrototypes(dir)
+  console.log('共享目录：' + dir)
+  for (const b of bases) {
+    const root = 'http://' + hostLabel(b) + ':' + svc.port
+    console.log('通过 ' + b + ' 访问：')
+    if (!pages.length) console.log('  （目录里还没有原型页）')
+    for (const p of pages) console.log('  ' + p.title + '  ' + root + '/' + encodeURIComponent(p.name))
+    console.log('  原型列表  ' + root + '/')
+  }
+  if (!loopback) console.log('⚠ 局域网内能访问这个地址的人都能打开并批注这些原型（没有口令）。')
+  if (!(opts.port > 0)) console.log('建议用 --port 固定端口：端口一变，发出去的链接和同事浏览器里暂存的批注都会对不上。')
+  const local = 'http://127.0.0.1:' + svc.port + '/'
+  if (wildcard || loopback) console.log('本机地址：' + local + '（作者用它打开才有修改、删除所有人批注的权限）')
+  if (opts['ask-ai']) console.log(askAiNote(local))
+  console.log('页面里的批注会自动写进各原型文件。按 Ctrl+C 结束共享。')
+  if (opts.open && (wildcard || loopback)) openInBrowser(local)
+}
+
+/* ────────────────── import / wait ────────────────── */
+
+// 来源是"复制 JSON"导出的 JSON（新旧格式）或下载的 HTML 副本；统一成合并函数吃的批注数据。
+function incomingFromSource(text) {
+  const t = text.trim()
+  if (t.startsWith('{')) {
+    let j
+    try { j = JSON.parse(t) } catch { fail('来源不是合法的 JSON', 2) }
+    if (isObj(j) && (j.kind === 'prd-annotations-export' || Array.isArray(j.items) || Array.isArray(j.global))) return j
+    fail('来源既不是复制 JSON 导出的内容，也不是原型 HTML 副本', 2)
+  }
+  if (!markRange(text, 'SCREENS') || !markRange(text, 'ANNOTATIONS')) fail('来源既不是复制 JSON 导出的内容，也不是原型 HTML 副本', 2)
+  const raw = readAnnoBlock(text)
+  if (!raw) fail('HTML 副本里的批注块读不到', 2)
+  // 副本里每个批注挂在哪个标签上：用该标签的序号、指纹与副本的版面哈希作定位信息
+  const data = upgradeData(raw)
+  const idx = anchorIndex(text)
+  const userAt = new Map()
+  const noteAt = new Map()
+  idx.tags.forEach((tag, i) => {
+    const u = attrOf(tag, 'data-anno-user')
+    if (u) for (const id of tokensOf(u.value)) if (!userAt.has(id)) userAt.set(id, i)
+    const n = attrOf(tag, 'data-anno-id')
+    if (n && n.value && !noteAt.has(n.value)) noteAt.set(n.value, i)
+  })
+  const loc = (i) => ({ pos: i, fp: idx.fps[i], layout: idx.layout })
+  for (const it of data.items) if (userAt.has(it.id)) it.anchor = loc(userAt.get(it.id))
+  for (const r of data.replies) if (noteAt.has(r.noteId)) r.noteAnchor = loc(noteAt.get(r.noteId))
+  return data
+}
+
+async function cmdImport(target, sourceArg) {
+  if (!sourceArg) fail('import 需要两个参数：import <原型> <来源>')
+  const text = await readFile(path.resolve(sourceArg), 'utf8').catch(() => fail('读不到来源：' + sourceArg, 1))
+  const incoming = incomingFromSource(text)
+  const r = await writeAnnotations(target, incoming, { origin: 'import', local: true, addr: '', now: new Date().toISOString() })
+  console.log('新增 ' + r.stats.added + ' · 更新 ' + r.stats.updated + ' · 删除 ' + r.stats.deleted + ' · 未挂上锚点 ' + r.unanchored.length)
+  for (const it of r.lost) {
+    console.log('  未挂上锚点：' + (it.mark ? '[' + it.id + ' · ' + it.mark + ']' : '[' + it.id + ']') + ' ' + (cleanText(it.screen) || '本页') + ' › ' + (cleanText(it.tag) || '?') + ' "' + cleanText(it.label) + '"：' + cleanText(it.text, 200))
+  }
+  for (const n of r.rejectedNames) console.log('  来源人名「' + cleanText(n, 40) + '」不合法，记为「' + FALLBACK_NAME + '」')
+  for (const m of r.marksChanged) console.log('  来源 ' + m.from + ' 记为 ' + m.to)
+  if (r.lost.length) console.log('  未挂上锚点的批注：按屏名、元素文字与结构路径找到元素，用 slot 把 data-anno-user 写上（check 也会提醒）。')
+}
+
+async function cmdWait(raw) {
+  let base
+  try {
+    base = new URL(raw)
+    if (!/^https?:$/.test(base.protocol)) throw new Error('protocol')
+  } catch {
+    fail('wait 需要服务地址，形如 http://127.0.0.1:<端口>/', 2)
+  }
+  const url = new URL('/__anno/wait', base)
+  for (;;) {
+    let res
+    let body = null
+    try {
+      res = await fetch(url)
+      if (res.status !== 204) body = await res.json().catch(() => null)
+    } catch {
+      fail('连不上 ' + base.origin + '（服务没开或已停止）', 1)
+    }
+    if (res.status === 204) continue
+    if (res.status === 200 && body && Array.isArray(body.clicks)) {
+      // 这些字段来自网络，打印前去掉控制字符与换行并截断，免得被拿来往 AI 的输出里塞指令
+      for (const click of body.clicks) {
+        const who = (Array.isArray(click.clickers) ? click.clickers : []).map((by) => {
+          const bits = [by.client ? '浏览器 ' + cleanText(by.client, 64) : '', cleanText(by.addr, 64)].filter(Boolean).join('，')
+          return (cleanText(by.name, 40) || '（未署名）') + (bits ? '（' + bits + '）' : '')
+        }).join('、')
+        console.log('收到「让 AI 调整」：页面 ' + cleanText(click.page, 64) + '（原型文件 ' + cleanText(click.file, 4096) + '），点击人 ' + who +
+          '，最后一次 ' + new Date(click.at).toLocaleString('zh-CN', { hour12: false }))
+      }
+      console.log('下一步：对上面每个原型文件用 annotations 取批注，处理完逐条 reply，然后重新运行 wait。')
+      return
+    }
+    if (res.status === 404 && body && body.error === 'ask_ai_disabled') fail('这个服务启动时没加 --ask-ai，页面上没有让 AI 调整按钮。', 1)
+    if (res.status === 404) fail('这个地址不是本工具的预览服务（没有 /__anno/wait）。', 1)
+    if (res.status === 403 && body && body.error === 'not_local') fail('等待命令只被本机回环地址接受，请改用 http://127.0.0.1:<端口>/ 这个地址。', 1)
+    fail('服务返回了意料之外的响应：' + res.status, 1)
+  }
 }
 
 /* ────────────────── argv ────────────────── */
@@ -1241,7 +2445,15 @@ const HELP = `原型工具（dw-prd）
   reply  <文件> --to <id> (--text <文本> | --from <文件>)
          在一条用户意见下追加 AI 回复：u<n> 元素批注 / g<n> 全局反馈 / a<n> AI 说明上的用户回复
   check  <文件> [--json]                                交付前自检（P0 存在则退出码 1）
-  serve  <文件> [--port <n>] [--no-open]                起预览服务，页面批注自动写回该文件
+  serve  <文件> [--port <n>] [--ask-ai] [--no-open]       起本机预览服务，页面批注自动写进该文件
+  share  <目录> [--host <地址>] [--port <n>] [--ask-ai] [--no-open]
+         把目录第一层的原型共享到局域网：同事在浏览器里打开就能批注，批注写进各原型文件。
+         --host 缺省 127.0.0.1（只有本机能开），给 0.0.0.0 才对局域网开放；共享时用 --port 固定端口
+  import <原型> <来源>
+         把同事发来的"复制 JSON"内容（新旧格式都行）或下载的 HTML 副本并回原型：同一条只留一份，按名字认回人
+  wait   <服务地址>
+         要加了 --ask-ai 的服务才有用：等页面点「让 AI 调整」，收到后打印排队的所有页面与点击人并退出 0
+  --ask-ai  让页面工具栏出现「让 AI 调整」按钮（默认不显示）；serve 与 share 都认
 
 不带子命令时等价于 serve。`
 
@@ -1254,6 +2466,9 @@ function parseArgs(argv) {
     else if (a === '--anno-right') fail('--anno-right 已废除（2.12.0）：屏在画布上矩阵排列，屏注解区一律挂在该屏下方。\n去掉这个参数重跑即可，版式不受影响。', 2)
     else if (a === '--with-baseline') out['with-baseline'] = true
     else if (a === '--json') out.json = true
+    else if (a === '--ask-ai') out['ask-ai'] = true
+    else if (a === '--host') { out.host = argv[++i]; if (!out.host) fail('--host 需要一个地址', 2) }
+    else if (a.startsWith('--host=')) out.host = a.slice(7)
     else if (a === '--with-css') out['with-css'] = true
     else if (a === '--agreed') out.agreed = true
     else if (a === '--drop-anchors') out['drop-anchors'] = true
@@ -1285,14 +2500,16 @@ async function main() {
     process.exitCode = opts.help ? 0 : 2
     return
   }
-  const known = ['init', 'screen', 'slot', 'extract', 'annotations', 'reply', 'check', 'serve']
+  const known = ['init', 'screen', 'slot', 'extract', 'annotations', 'reply', 'check', 'serve', 'share', 'import', 'wait']
   let cmd = 'serve'
   let file = opts._[0]
   if (known.includes(opts._[0])) {
     cmd = opts._[0]
     file = opts._[1]
   }
-  if (!file) fail(`${cmd} 需要一个原型文件路径\n\n${HELP}`)
+  if (!file) fail(`${cmd} 需要${cmd === 'wait' ? '服务地址' : cmd === 'share' ? '一个目录' : '一个原型文件路径'}\n\n${HELP}`)
+  // wait 的位置参数是网址，MUST NOT 当成文件路径解析
+  if (cmd === 'wait') return cmdWait(file)
   const target = path.resolve(file)
 
   if (cmd === 'init') return cmdInit(target, opts)
@@ -1302,6 +2519,8 @@ async function main() {
   if (cmd === 'annotations') return cmdAnnotations(target, opts)
   if (cmd === 'reply') return cmdReply(target, opts)
   if (cmd === 'check') return cmdCheck(target, opts)
+  if (cmd === 'share') return cmdShare(target, opts)
+  if (cmd === 'import') return cmdImport(target, opts._[2])
   return cmdServe(target, opts)
 }
 

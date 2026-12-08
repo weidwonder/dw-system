@@ -5,53 +5,151 @@
     var VOID = /^(input|img|br|hr|select|textarea|area|base|col|embed|link|meta|param|source|track|wbr)$/i;
     var SLOT = document.getElementById("anno-data");
     var CANVAS = document.querySelector("[data-anno-canvas]") || document.querySelector(".devices") || document.body;
-    var FILE = decodeURIComponent((location.pathname.split("/").pop() || "prototype.html"));
-    var KEY = "prd-anno:" + location.pathname;
+    var PAGE = location.pathname;
+    var FILE = decodeURIComponent((PAGE.split("/").pop() || "prototype.html"));
+    var KEY = "prd-anno@2:" + PAGE;
+    var OLD_KEY = "prd-anno:" + PAGE;
     var CAN_FS = typeof window.showOpenFilePicker === "function";
-    // 由 scripts/preview.mjs 以 http 打开时，批注直接 POST 回去由它写回原文件，
-    // 全程零操作。直接双击 html（file://）打开则降级到下面的手动授权/下载。
-    var SERVED = location.protocol === "http:" || location.protocol === "https:";
+    // 经 preview.mjs 的 serve / share 以 http 打开时，批注只提交给服务，由服务合并写进原型文件；
+    // 直接双击 html（file://）打开则走手动授权写文件或下载副本，页面自己发号。
+    var LOCAL = location.protocol !== "http:" && location.protocol !== "https:";
+    // 探测或同步失败后的重试间隔（秒），用尽即停：不能写回时静态服务的日志里最多出现 9 行探测。
+    var RETRY = [2, 4, 8, 16, 32, 60, 60, 60];
+    var POLL_MS = 5000;
+    var SCHEMA = "prd-annotations@2";
 
-    var store = load();
+    var store;
+    var pending = false;         // 有批注还没写进原型文件
     var handle = null;
     var granted = false;
-    var dirty = false;
     var picking = false;
-    var timer = 0;
-    var servedOk = true;   // 预览服务是否还在（写回失败即转 false）
-    var docVersion = null;
+    var saveTimer = 0;
+    var mode = LOCAL ? "local" : "probing";   // local | probing | writable | retrywait | offline | stopped
+    var revision = 0;            // 本地每改一次加一，同步响应回来时据此判断请求在途期间有没有新改动
+    var syncing = false;
+    var syncTimer = 0;
+    var retryIdx = 0;
+    var retryTimer = 0;
+    var knownVersion = null;
+    var baseLayout = null;       // 首次探测拿到的版面哈希，新元素批注的定位信息带它
+    var baseContent = null;      // 首次探测拿到的内容哈希，之后变了就提示"原型已更新"
+    var updated = false;
+    var canEditAll = LOCAL;
+    var askAi = false;
+    var askNote = "";
+    var statusPeople = null;
+    var serverMe = null;
+    var claimFlag = false;
+    var CLIENT = "";
+    var myName = "";
 
     /* ---------- 数据 ---------- */
 
     function blank() {
-      return { schema: "prd-annotations@1", updatedAt: "", global: [], items: [], replies: [] };
+      return { schema: SCHEMA, updatedAt: "", people: [], global: [], items: [], replies: [], deleted: [] };
+    }
+
+    function normalize(d) {
+      if (!d || typeof d !== "object") return null;
+      d.people = Array.isArray(d.people) ? d.people : [];
+      d.global = Array.isArray(d.global) ? d.global : [];
+      d.items = Array.isArray(d.items) ? d.items : [];
+      d.replies = Array.isArray(d.replies) ? d.replies : [];
+      d.deleted = Array.isArray(d.deleted) ? d.deleted : [];
+      d.people.forEach(function (p) { p.clients = Array.isArray(p.clients) ? p.clients : []; });
+      d.updatedAt = d.updatedAt || "";
+      d.schema = SCHEMA;
+      return upgrade(d);
     }
 
     function parse(text) {
-      try {
-        var d = JSON.parse(text);
-        if (!d || typeof d !== "object") return null;
-        d.global = Array.isArray(d.global) ? d.global : [];
-        d.items = Array.isArray(d.items) ? d.items : [];
-        d.replies = Array.isArray(d.replies) ? d.replies : [];
-        d.updatedAt = d.updatedAt || "";
-        d.schema = d.schema || "prd-annotations@1";
-        return d;
-      } catch (e) {
-        return null;
-      }
+      try { return normalize(JSON.parse(text)); } catch (e) { return null; }
     }
 
-    // 文件内的批注是基线；本机改过但还没写回文件时，以更新时间更晚的一方为准。
+    // 旧数据（没有 uid）的编号推导：服务、页面、导入三方对同一条旧记录推导出同一个值。
+    function legacyUid(list, rec, parent) {
+      return "L:" + list + ":" + (parent ? parent + ":" : "") + rec.id + "@" + (rec.at || "");
+    }
+
+    function upgrade(d) {
+      ["items", "global", "replies"].forEach(function (list) {
+        d[list].forEach(function (r) {
+          if (!r.uid) r.uid = legacyUid(list, r, "");
+          (r.thread || []).forEach(function (m) { if (!m.uid) m.uid = legacyUid(list, m, r.id); });
+        });
+      });
+      return d;
+    }
+
+    // 把 extra 里 base 没有的记录并进 base（对话按 uid 取并集），并按 extra 的删除记录去掉 base 里的对应记录。
+    // 返回并入的条数。读本地暂存与旧版本地存储时用：宁可多出一条重复，也不丢一条批注。
+    function mergeLocal(base, extra) {
+      var added = 0;
+      var gone = {};
+      base.deleted.forEach(function (t) { gone[t.uid] = true; });
+      extra.deleted.forEach(function (t) {
+        if (gone[t.uid]) return;
+        gone[t.uid] = true;
+        base.deleted.push(t);
+        ["items", "global", "replies"].forEach(function (list) {
+          base[list] = base[list].filter(function (r) { return r.uid !== t.uid; });
+          base[list].forEach(function (r) {
+            if (r.thread) r.thread = r.thread.filter(function (m) { return m.uid !== t.uid; });
+          });
+        });
+      });
+      ["items", "global", "replies"].forEach(function (list) {
+        var have = {};
+        base[list].forEach(function (r) { have[r.uid] = r; });
+        extra[list].forEach(function (r) {
+          if (gone[r.uid]) return;
+          var d = have[r.uid];
+          if (!d) { base[list].push(r); added += 1; return; }
+          var seen = {};
+          (d.thread || []).forEach(function (m) { seen[m.uid] = true; });
+          (r.thread || []).forEach(function (m) {
+            if (seen[m.uid] || gone[m.uid]) return;
+            d.thread = (d.thread || []).concat([m]);
+            added += 1;
+          });
+        });
+      });
+      return added;
+    }
+
+    function readJson(key) {
+      try {
+        var raw = window.localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) { return null; }
+    }
+
+    // 文件内的批注是基线。本地存储里标了"有未写回"的以本地为准（再并入文件里别人与 AI 新写的）；
+    // 旧版本地存储键里文件里没有的批注作为滞留批注并入，同样标"有未写回"。
     function load() {
       var fromFile = (SLOT && parse(SLOT.textContent)) || blank();
-      var cached = null;
+      var data = fromFile;
+      var dirty = false;
+      var cur = readJson(KEY);
+      var local = cur && cur.pending && cur.data ? normalize(cur.data) : null;
+      if (local) {
+        mergeLocal(local, fromFile);
+        local.people = LOCAL ? local.people : fromFile.people;
+        data = local;
+        dirty = true;
+      }
+      var oldRaw = null;
+      try { oldRaw = window.localStorage.getItem(OLD_KEY); } catch (e) { oldRaw = null; }
+      var old = oldRaw ? parse(oldRaw) : null;
+      if (old && mergeLocal(data, old) > 0) dirty = true;
+      return { data: data, pending: dirty };
+    }
+
+    function dropOldKeys() {
       try {
-        var raw = window.localStorage.getItem(KEY);
-        if (raw) cached = parse(raw);
-      } catch (e) { /* 隐私模式等：忽略 */ }
-      if (cached && (cached.updatedAt || "") > (fromFile.updatedAt || "")) return cached;
-      return fromFile;
+        window.localStorage.removeItem(OLD_KEY);
+        window.localStorage.removeItem(OLD_KEY + ":explained");
+      } catch (e) { /* 忽略 */ }
     }
 
     function nextId(list, prefix) {
@@ -63,44 +161,183 @@
       return prefix + (max + 1);
     }
 
+    function hex8() {
+      var a = new Uint32Array(1);
+      if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a);
+      else a[0] = Math.floor(Math.random() * 4294967296);
+      return ("00000000" + (a[0] >>> 0).toString(16)).slice(-8);
+    }
+
+    function clientId() {
+      if (CLIENT) return CLIENT;
+      try { CLIENT = window.localStorage.getItem("prd-anno:client") || ""; } catch (e) { CLIENT = ""; }
+      if (!/^[0-9a-f]{8}$/.test(CLIENT)) {
+        CLIENT = hex8();
+        try { window.localStorage.setItem("prd-anno:client", CLIENT); } catch (e) { /* 隐私模式：本次会话内有效 */ }
+      }
+      return CLIENT;
+    }
+
+    var memSeq = 0;
+
+    function newUid() {
+      var n = memSeq;
+      try { n = Math.max(n, parseInt(window.localStorage.getItem("prd-anno:seq") || "0", 10) || 0); } catch (e) { /* 忽略 */ }
+      n += 1;
+      memSeq = n;
+      try { window.localStorage.setItem("prd-anno:seq", String(n)); } catch (e) { /* 忽略 */ }
+      return clientId() + "-" + n;
+    }
+
+    // 新记录的编号：file:// 下页面自己发号；经服务打开时先用 "t" 加 uid 作临时编号，同步响应里换成服务发的号。
+    function newId(list, prefix, uid) {
+      if (!LOCAL) return "t" + uid;
+      return nextId(store[list].concat(store.deleted), prefix);
+    }
+
+    function fnv1a(s) {
+      var bytes = new TextEncoder().encode(s);
+      var h = 0x811c9dc5;
+      for (var i = 0; i < bytes.length; i++) {
+        h ^= bytes[i];
+        h = Math.imul(h, 0x01000193);
+      }
+      return (h >>> 0).toString(16).padStart(8, "0");
+    }
+
+    // 与 preview.mjs 的 fingerprint 同一算法（FNV-1a 32 位，按 UTF-8 字节）：标签名（小写）加换行，再加
+    // 按属性名排序后的每个 名="值" 加换行，排除 data-anno- 开头的属性。入参是 DOM 元素，
+    // 属性值是浏览器已解码的文本。
+    function fingerprint(el) {
+      var attrs = Array.prototype.map.call(el.attributes, function (a) {
+        return [String(a.name).toLowerCase(), String(a.value == null ? "" : a.value)];
+      }).filter(function (a) { return a[0].indexOf("data-anno-") !== 0; })
+        .sort(function (x, y) { return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0; });
+      var s = String(el.localName || el.tagName).toLowerCase() + "\n";
+      attrs.forEach(function (x) { s += x[0] + '="' + x[1] + '"\n'; });
+      return fnv1a(s);
+    }
+
+    /* ---------- 署名：名字、前缀、标记（与 preview.mjs 同一规则，file:// 下页面自己用） ---------- */
+
+    function nameValid(name) {
+      var v = String(name == null ? "" : name).trim();
+      var n = Array.from(v).length;
+      return n >= 1 && n <= 20 && !/[\u0000-\u001f\u007f]/.test(v) && !isAiName(v);
+    }
+
+    // 与 AI 混淆的名字：不区分大小写等于 "ai"，全角写法经 NFKC 折叠后同样命中。
+    function isAiName(name) {
+      return String(name == null ? "" : name).trim().normalize("NFKC").toLowerCase() === "ai";
+    }
+
+    // 张三 -> 张三A -> ... -> 张三Z -> 张三AA：取第一个名单里没有的。
+    function nextSuffixName(base, people) {
+      var names = people.map(function (p) { return p.name; });
+      for (var n = 1; ; n++) {
+        var s = "";
+        for (var k = n; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(65 + (k - 1) % 26) + s;
+        if (names.indexOf(base + s) < 0) return base + s;
+      }
+    }
+
+    function allocPrefix(name, people) {
+      var used = people.map(function (p) { return p.prefix; });
+      for (var i = 0; i < people.length; i++) {
+        var pe = people[i];
+        if (name.length > pe.name.length && name.indexOf(pe.name) === 0 && /^[A-Z]+$/.test(name.slice(pe.name.length))) {
+          var viaBase = pe.prefix + name.slice(pe.name.length);
+          if (used.indexOf(viaBase) < 0) return viaBase;
+        }
+      }
+      var chars = Array.from(name);
+      for (var n = 1; n <= chars.length; n++) {
+        var c = chars.slice(0, n).join("");
+        // 纯拉丁字母的前缀一律大写，标记是 A1 而不是 a1，不与内部编号 u1 / g1 / a1 / me1 撞
+        if (/^[A-Za-z]+$/.test(c)) c = c.toUpperCase();
+        if (used.indexOf(c) < 0) return c;
+      }
+      return name + "·" + (people.length + 1);
+    }
+
+    function nextMark(person, data) {
+      var taken = {};
+      data.items.concat(data.global).forEach(function (r) { if (r.mark) taken[r.mark] = true; });
+      data.deleted.forEach(function (t) { if (t.mark) taken[t.mark] = true; });
+      var n = person.next || 1;
+      while (taken[person.prefix + n]) n += 1;
+      person.next = n + 1;
+      return person.prefix + n;
+    }
+
+    // 浏览器编号加名字解析出批注人；可能新建、改名、认领或加后缀。remap 非空时调用方把
+    // 旧人名下记录的 from.person 改指新人。
+    function resolvePerson(people, me) {
+      var name = me.name;
+      var renamed = false;
+      var p = null;
+      var q = null;
+      people.forEach(function (x) { if (x.clients.indexOf(me.client) >= 0) p = x; });
+      if (p && p.name === name) return { person: p, name: name, renamed: false, remap: null };
+      people.forEach(function (x) { if (x.name === name && x !== p) q = x; });
+      if (q) {
+        if (me.claim) {
+          var remap = null;
+          if (q.clients.indexOf(me.client) < 0) q.clients.push(me.client);
+          if (p) {
+            p.clients = p.clients.filter(function (c) { return c !== me.client; });
+            var removed = !p.clients.length;
+            remap = { from: p.id, to: q.id, client: me.client, removed: removed };
+            if (removed) people.splice(people.indexOf(p), 1);
+          }
+          return { person: q, name: name, renamed: false, remap: remap };
+        }
+        name = nextSuffixName(name, people);
+        renamed = true;
+      }
+      if (p) {
+        p.name = name;
+        p.prefix = allocPrefix(name, people.filter(function (x) { return x !== p; }));
+        return { person: p, name: name, renamed: renamed, remap: null };
+      }
+      var maxId = 0;
+      people.forEach(function (x) { maxId = Math.max(maxId, parseInt(String(x.id).replace("p", ""), 10) || 0); });
+      var np = { id: "p" + (maxId + 1), name: name, prefix: allocPrefix(name, people), clients: [me.client], next: 1 };
+      people.push(np);
+      return { person: np, name: name, renamed: renamed, remap: null };
+    }
+
+    /* ---------- 持久化：写进数据块、本地存储 ---------- */
+
+    // 本地才有的字段（定位信息）不写进数据块，也不进下载的副本。
+    function slotText() {
+      return JSON.stringify(store, function (k, v) {
+        return k === "anchor" || k === "noteAnchor" ? undefined : v;
+      }, 2);
+    }
+
+    function saveLocal() {
+      try { window.localStorage.setItem(KEY, JSON.stringify({ data: store, pending: pending })); } catch (e) { /* 隐私模式等：忽略 */ }
+    }
+
+    // 页面里的数据块始终与 store 一致：下载的副本、file:// 下写文件都靠它。
+    function writeSlot() {
+      var text = slotText();
+      // 写进数据块前 "<" 一律转成 \u003c：批注文本里的脚本结束标签会把数据块提前闭合，
+      // 注释开头加脚本开标签的写法会让浏览器改变脚本数据态的解析。JSON 里 \u003c 是合法转义，解析回来仍是 "<"。
+      if (SLOT) SLOT.textContent = "\n" + text.replace(/</g, "\\u003c") + "\n";
+    }
+
     function persist() {
       store.updatedAt = new Date().toISOString();
-      var text = JSON.stringify(store, null, 2);
-      // 写进数据块前必须转义 "<" + "/"：批注文本里出现脚本结束标签会把数据块提前闭合，
-      // 整份文件的批注就此报废。JSON 里 \/ 是合法转义，解析回来仍是 /。
-      // （本行刻意不写出那个标签的字面形态——写出来同样会闭合这段脚本。）
-      if (SLOT) SLOT.textContent = "\n" + text.replace(/<\//g, "<\\/") + "\n";
-      try { window.localStorage.setItem(KEY, text); } catch (e) { /* 忽略 */ }
-      dirty = true;
+      pending = true;
+      revision += 1;
+      writeSlot();
+      saveLocal();
       render();
-      autosave();
-      explainOnce();
+      if (LOCAL) autosave();
+      else scheduleSync();
     }
-
-    // 浏览器不能擅自写硬盘，所以第一次写批注时讲清楚"为什么还要点一下保存"，
-    // 否则用户写完一堆意见，文件里一条都没有，而他以为已经存好了。
-    function explainOnce() {
-      if (SERVED) return;   // 自动写回，没有需要解释的动作
-      if (handle && granted) return;
-      try {
-        if (window.localStorage.getItem(KEY + ":explained")) return;
-        window.localStorage.setItem(KEY + ":explained", "1");
-      } catch (e) { /* 隐私模式：讲一次总比不讲好 */ }
-      var act = CAN_FS ? "保存到文件" : "下载副本";
-      var how = CAN_FS
-        ? "点下面的「" + act + "」，在弹窗里<b>选中这个原型文件本身</b>并允许保存——之后每次增删改都会自动写回它，不用再点第二次。"
-        : "这个浏览器不能直接写文件：点「" + act + "」拿到一份带批注的文件，覆盖原文件即可（用 Chrome 或 Edge 打开可以自动写回）。";
-      pop.innerHTML =
-        '<div class="anno-pop__head">批注要存进文件，AI 才读得到</div>' +
-        "<p style=\"margin:0 0 4px\">你写的批注现在只在这台电脑的浏览器里。" + how + "</p>" +
-        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="later">以后再说</button>' +
-        '<button type="button" class="anno-btn" data-role="now">' + ico("i-save") + act + "</button></div>";
-      pop.querySelector('[data-role="later"]').onclick = function () { pop.hidden = true; };
-      pop.querySelector('[data-role="now"]').onclick = function () { pop.hidden = true; connect(); };
-      place(pop, bar.querySelector('[data-act="save"]'));
-    }
-
-    /* ---------- 回写文件 ---------- */
 
     // 序列化时剥掉所有运行时节点与运行时属性，产出的就是这份原型的干净源文件。
     function serialize() {
@@ -108,6 +345,7 @@
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-rt]"), function (n) { n.remove(); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-hit]"), function (n) { n.removeAttribute("data-anno-hit"); });
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-pos]"), function (n) { n.removeAttribute("data-anno-pos"); });
       // 运行时点过的状态不能烘进文件：否则这份原型以后每次打开都停在错误态。
       Array.prototype.forEach.call(clone.querySelectorAll(".screen"), function (el) {
         Array.prototype.slice.call(el.classList).forEach(function (c) {
@@ -146,18 +384,9 @@
       });
     }
 
-    function write() {
-      if (SERVED) {
-        return fetch("save", {
-          method: "POST",
-          headers: { "Content-Type": "text/html; charset=utf-8", "If-Match": docVersion || "" },
-          body: serialize()
-        }).then(function (r) {
-          if (r.status === 409) return r.json().then(function (d) { return adoptLatest(d.html, d.version); });
-          if (!r.ok) return false;
-          return r.json().then(function (d) { docVersion = d.version || docVersion; return true; }, function () { return true; });
-        }).catch(function () { return false; });
-      }
+    /* ---------- file:// 下的手动保存 ---------- */
+
+    function writeFile() {
       if (!handle) return Promise.resolve(false);
       return handle.createWritable()
         .then(function (w) { return w.write(serialize()).then(function () { return w.close(); }); })
@@ -165,85 +394,13 @@
         .catch(function () { return false; });
     }
 
-    function serializeWith(data, html) {
-      var text = JSON.stringify(data, null, 2).replace(/<\//g, "<\\/");
-      var s = html.indexOf('<script type="application/json" id="anno-data">');
-      if (s < 0) return html;
-      var from = html.indexOf(">", s) + 1;
-      var to = html.indexOf("</scr" + "ipt>", from);
-      return to < 0 ? html : html.slice(0, from) + "\n" + text + "\n  " + html.slice(to);
-    }
-
-    // 版本号一律用服务端给的那个（409 响应体里的 version）。
-    // MUST NOT 在这里自己重算：服务端算的是磁盘文件的字节，页面能拿到的只有 HTTP
-    // 返回的字符串，两者要逐字节一致才对得上——那是一条没有任何东西守着的隐性契约，
-    // 而服务端明明已经算好了。少一处重复实现，也少一个对 crypto.subtle 的依赖。
-    function adoptLatest(latestHtml, latestVersion) {
-      var doc = new DOMParser().parseFromString(latestHtml, "text/html");
-      var slot = doc.getElementById("anno-data");
-      var disk = (slot && parse(slot.textContent)) || blank();
-      // 同一条两边都有时按字段合并、对话按 id 取并集：AI 用 reply 写进文件的回复与工具记下的
-      // released 只在磁盘侧，整条以页面侧覆盖会把它们静默丢掉。
-      function mergeById(diskList, mineList) {
-        var by = {};
-        (diskList || []).forEach(function (x) { by[x.id] = x; });
-        (mineList || []).forEach(function (x) {
-          var d = by[x.id];
-          if (!d) { by[x.id] = x; return; }
-          var m = Object.assign({}, d, x);
-          if (d.thread || x.thread) {
-            m.thread = mergeById(d.thread, x.thread).sort(function (a, b) {
-              return String(a.at || "").localeCompare(String(b.at || ""));
-            });
-          }
-          by[x.id] = m;
-        });
-        return Object.keys(by).map(function (k) { return by[k]; });
-      }
-      var merged = {
-        schema: disk.schema || "prd-annotations@1",
-        global: mergeById(disk.global, store.global),
-        items: mergeById(disk.items, store.items),
-        replies: mergeById(disk.replies, store.replies),
-        updatedAt: new Date().toISOString()
-      };
-      try { window.localStorage.setItem(KEY, JSON.stringify(merged)); } catch (e) { /* 隐私模式 */ }
-      store = merged;
-      docVersion = latestVersion || docVersion;
-      return fetch("save", {
-        method: "POST",
-        headers: { "Content-Type": "text/html; charset=utf-8", "If-Match": docVersion || "" },
-        body: serializeWith(merged, latestHtml)
-      }).then(function (response) {
-        if (!response.ok) return false;
-        return response.json().then(function (data) {
-          if (!data || !data.version) return false;
-          docVersion = data.version;
-          window.location.reload();
-          return true;
-        }, function () { return false; });
-      }, function () { return false; });
-    }
-
-    window.addEventListener("beforeunload", function () {
-      if (!dirty || !SERVED) return;
-      try {
-        var blob = new Blob([serialize()], { type: "text/html; charset=utf-8" });
-        navigator.sendBeacon("save?v=" + encodeURIComponent(docVersion || ""), blob);
-      } catch (e) { /* 忽略 */ }
-    });
-
     function autosave() {
-      if (!SERVED && (!handle || !granted)) { paint(); return; }
-      window.clearTimeout(timer);
-      timer = window.setTimeout(function () {
-        write().then(function (ok) {
-          dirty = !ok;
-          if (!SERVED) granted = ok;
-          else {
-            servedOk = ok;
-            if (!ok && !retryTimer) retryTimer = window.setTimeout(retry, 4000);
-          }
+      if (!handle || !granted) { paint(); return; }
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(function () {
+        writeFile().then(function (ok) {
+          granted = ok;
+          if (ok) { pending = false; saveLocal(); dropOldKeys(); }
           paint();
         });
       }, 400);
@@ -266,7 +423,10 @@
         granted = p === "granted";
         if (!granted) { paint(); return null; }
         idb("put", handle);
-        return write().then(function (ok) { dirty = !ok; paint(); });
+        return writeFile().then(function (ok) {
+          if (ok) { pending = false; saveLocal(); dropOldKeys(); }
+          paint();
+        });
       }).catch(function () { paint(); });
     }
 
@@ -280,8 +440,44 @@
       window.setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
     }
 
+    /* ---------- 导出 ---------- */
+
+    // "复制 JSON"的导出内容：完整批注加定位信息。locate.item(id) / locate.note(noteId) 给出
+    // 元素的定位信息（页面里按当前 DOM 计算），找不到元素时返回 null。
+    function buildExport(data, file, now, locate) {
+      function clone(o) { return JSON.parse(JSON.stringify(o)); }
+      var items = clone(data.items).map(function (it) {
+        var a = it.anchor || locate.item(it.id);
+        if (a) it.anchor = a;
+        return it;
+      });
+      var replies = clone(data.replies).map(function (r) {
+        var a = r.noteAnchor || (r.noteId ? locate.note(r.noteId) : null);
+        if (a) r.noteAnchor = a;
+        return r;
+      });
+      return {
+        kind: "prd-annotations-export",
+        schema: SCHEMA,
+        file: file,
+        exportedAt: now,
+        people: clone(data.people),
+        items: items,
+        global: clone(data.global),
+        replies: replies,
+        deleted: clone(data.deleted)
+      };
+    }
+
     function copyJson() {
-      var text = JSON.stringify({ file: FILE, global: store.global, items: store.items }, null, 2);
+      var payload = buildExport(store, FILE, new Date().toISOString(), {
+        item: function (id) { var el = findEl(id); return el ? anchorOf(el) : null; },
+        note: function (nid) {
+          var el = document.querySelector('[data-anno-id="' + nid + '"]');
+          return el ? anchorOf(el) : null;
+        }
+      });
+      var text = JSON.stringify(payload, null, 2);
       var done = function () { flash("批注 JSON 已复制，可直接粘贴给 AI"); };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text, done); });
@@ -308,6 +504,8 @@
 
     /* ---------- 工具栏 ---------- */
 
+    var BANNER_TEXT = "这些批注还没保存到原型文件，AI 看不到。换地址打开前，先点复制 JSON 或下载副本。";
+
     var bar = document.createElement("div");
     bar.className = "anno-bar";
     bar.setAttribute("data-anno-rt", "");
@@ -318,12 +516,28 @@
       '<button type="button" class="anno-btn anno-btn--ghost" data-act="toggle" aria-pressed="false">' + ico("i-eye") + "隐藏批注</button>" +
       '<span class="anno-count"></span>' +
       '<span class="anno-bar__spacer"></span>' +
+      '<span class="anno-ask" hidden><button type="button" class="anno-btn anno-btn--outline" data-act="ask">' + ico("i-message") + "让 AI 调整</button>" +
+      '<span class="anno-ask-hint"></span></span>' +
+      '<input type="text" class="anno-name" maxlength="20" placeholder="你的名字（必填）" aria-label="你的名字" />' +
       '<button type="button" class="anno-btn anno-btn--outline" data-act="notes" aria-pressed="false"><svg class="icon"><use href="#i-file"/></svg>设计说明</button>' +
       '<button type="button" class="anno-btn" data-act="save"></button>' +
       '<button type="button" class="anno-btn anno-btn--ghost" data-act="copy">' + ico("i-copy") + "复制 JSON</button>" +
-      '<span class="anno-state"><span class="anno-state__dot"></span><span class="anno-state__text"></span></span>';
+      '<span class="anno-state"><span class="anno-state__dot"></span><span class="anno-state__text"></span></span>' +
+      '<div class="anno-banner" data-banner="unsaved" hidden>' +
+        '<span class="anno-banner__text">' + BANNER_TEXT + "</span>" +
+        '<span class="anno-banner__note" data-part="name" hidden>填上名字后才会保存。</span>' +
+        '<span class="anno-banner__note" data-part="stop" hidden>已停止自动重试。</span>' +
+        '<button type="button" class="anno-btn anno-btn--outline" data-act="b-copy">' + ico("i-copy") + "复制 JSON</button>" +
+        '<button type="button" class="anno-btn anno-btn--outline" data-act="b-download">' + ico("i-download") + "下载副本</button>" +
+        '<button type="button" class="anno-btn" data-act="b-save" hidden>' + ico("i-save") + "保存到文件</button>" +
+        '<button type="button" class="anno-btn" data-act="b-retry" hidden>' + ico("i-save") + "重新尝试保存</button>" +
+      "</div>" +
+      '<div class="anno-banner anno-banner--info" data-banner="updated" hidden>' +
+        '<button type="button" class="anno-btn" data-act="reload">原型已更新，点此刷新</button>' +
+      "</div>";
     document.body.insertBefore(bar, document.body.firstChild);
 
+    var nameInput = bar.querySelector(".anno-name");
     var tip = mkPop("anno-pop anno-pop--tip");
     var pop = mkPop("anno-pop");
     var cursor = document.createElement("div");
@@ -342,77 +556,96 @@
       return el;
     }
 
+    // 横幅显示条件：本地有未写回的批注，且不能写回 / 已停止 / 重试等待 / 名字没填；
+    // file:// 下是还没授权写文件。
+    function showBanner() {
+      if (!pending) return false;
+      if (LOCAL) return !(handle && granted);
+      return mode === "offline" || mode === "stopped" || mode === "retrywait" || (mode === "writable" && !nameOk());
+    }
+
     function paint() {
       var live = store.items.filter(function (it) { return !!findEl(it.id); }).length;
       var lost = store.items.filter(function (it) { return !it.released && !findEl(it.id); }).length;
       // 与 annotations 的待处理总数同一口径：说明回复按 noteId 成串，看每串最后一句
-      var lastByNote = {};
-      store.replies.forEach(function (r) { lastByNote[r.noteId] = r.by === "ai"; });
-      var waiting = store.items.concat(store.global).filter(isPending).length +
-        Object.keys(lastByNote).filter(function (k) { return !lastByNote[k]; }).length;
+      var states = noteStates(store.replies);
+      var waitingCount = store.items.concat(store.global).filter(isPending).length +
+        Object.keys(states).filter(function (k) { return !states[k]; }).length;
       bar.querySelector(".anno-count").textContent =
         "元素批注 " + live + (lost ? "（另有 " + lost + " 条已失联）" : "") + " · 全局 " + store.global.length +
-        " · 待 AI 处理 " + waiting;
+        " · 待 AI 处理 " + waitingCount;
 
       var save = bar.querySelector('[data-act="save"]');
       var copy = bar.querySelector('[data-act="copy"]');
       var state = bar.querySelector(".anno-state");
       var text = bar.querySelector(".anno-state__text");
       state.className = "anno-state";
-      save.hidden = false;
-      copy.hidden = SERVED && servedOk;
-      if (SERVED) {
-        // 预览服务模式：批注直接写回原文件，用户什么都不用点
-        save.hidden = servedOk && !dirty;
-        save.className = "anno-btn anno-btn--outline";
-        save.innerHTML = ico("i-save") + "重试写回";
-        save.title = "预览服务暂时写不进文件时，点一下重试";
-        if (servedOk && !dirty) {
-          state.className = "anno-state anno-state--saved";
-          text.textContent = "批注自动写回文件，无需操作";
-        } else if (servedOk) {
+      save.hidden = true;
+      copy.hidden = false;
+      if (!LOCAL) {
+        copy.hidden = mode === "writable";
+        if (mode === "probing") {
+          text.textContent = "正在连接预览服务…";
+        } else if (mode === "writable") {
+          if (pending && !nameOk()) {
+            state.className = "anno-state anno-state--dirty";
+            text.textContent = "填上名字后批注才会写进文件";
+          } else if (pending || syncing) {
+            state.className = "anno-state anno-state--dirty";
+            text.textContent = "正在写回…";
+          } else {
+            state.className = "anno-state anno-state--saved";
+            text.textContent = "批注自动写回文件，无需操作";
+          }
+        } else if (mode === "retrywait") {
           state.className = "anno-state anno-state--dirty";
-          text.textContent = "正在写回…";
+          text.textContent = "写回失败，稍后自动重试";
+        } else if (mode === "stopped") {
+          text.textContent = "已停止自动重试——批注暂存本机";
         } else {
-          text.textContent = "预览服务没响应——批注暂存本机，恢复后会补写";
+          text.textContent = "写不回原型文件——批注暂存本机";
         }
-      } else if (!CAN_FS) {
-        save.className = "anno-btn";
-        save.innerHTML = ico("i-download") + "下载副本";
-        save.title = "本浏览器不能直接写文件：下载后覆盖原文件，AI 才读得到这些批注";
-        text.textContent = "批注还没进文件——下载后覆盖原文件";
-      } else if (handle && granted && !dirty) {
-        save.className = "anno-btn";
-        save.innerHTML = ico("i-check") + "已保存到文件";
-        save.title = "每次增删改都会自动写回 " + FILE + "，不用再点";
-        state.className = "anno-state anno-state--saved";
-        text.textContent = "批注已在文件里，AI 读得到";
-      } else if (handle && dirty) {
-        save.className = "anno-btn";
-        save.innerHTML = ico("i-save") + "保存到文件";
-        save.title = "有改动还没写回文件，点一下补写";
-        state.className = "anno-state anno-state--dirty";
-        text.textContent = "有改动还没写回文件";
       } else {
-        save.className = "anno-btn";
-        save.innerHTML = ico("i-save") + "保存到文件";
-        save.title = "点一下，在弹窗里选中这个原型文件本身；之后每次批注都会自动写回它";
-        text.textContent = "批注只在本机浏览器里，AI 读不到";
+        save.hidden = false;
+        if (!CAN_FS) {
+          save.className = "anno-btn";
+          save.innerHTML = ico("i-download") + "下载副本";
+          save.title = "本浏览器不能直接写文件：下载后覆盖原文件，AI 才读得到这些批注";
+          text.textContent = pending ? "批注还没进文件——下载后覆盖原文件" : "没有未保存的批注";
+        } else if (handle && granted && !pending) {
+          save.className = "anno-btn";
+          save.innerHTML = ico("i-check") + "已保存到文件";
+          save.title = "每次增删改都会自动写回 " + FILE + "，不用再点";
+          state.className = "anno-state anno-state--saved";
+          text.textContent = "批注已在文件里，AI 读得到";
+        } else if (handle && pending) {
+          save.className = "anno-btn";
+          save.innerHTML = ico("i-save") + "保存到文件";
+          save.title = "有改动还没写回文件，点一下补写";
+          state.className = "anno-state anno-state--dirty";
+          text.textContent = "有改动还没写回文件";
+        } else {
+          save.className = "anno-btn";
+          save.innerHTML = ico("i-save") + "保存到文件";
+          save.title = "点一下，在弹窗里选中这个原型文件本身；之后每次批注都会自动写回它";
+          text.textContent = pending ? "批注只在本机浏览器里，AI 读不到" : "没有未保存的批注";
+        }
       }
-    }
 
-    // 预览服务写回失败后自动退避重试——状态栏承诺了"恢复后会补写"，就得真的补。
-    var retryTimer = 0;
+      var banner = bar.querySelector('[data-banner="unsaved"]');
+      banner.hidden = !showBanner();
+      banner.querySelector('[data-part="name"]').hidden = !(!LOCAL && mode === "writable" && !nameOk());
+      banner.querySelector('[data-part="stop"]').hidden = mode !== "stopped";
+      banner.querySelector('[data-act="b-save"]').hidden = !(LOCAL && CAN_FS && !(handle && granted));
+      banner.querySelector('[data-act="b-retry"]').hidden = mode !== "stopped";
+      bar.querySelector('[data-banner="updated"]').hidden = !updated;
 
-    function retry() {
-      window.clearTimeout(retryTimer);
-      retryTimer = 0;
-      write().then(function (ok) {
-        servedOk = ok;
-        dirty = !ok;
-        paint();
-        if (!ok) retryTimer = window.setTimeout(retry, 4000);
-      });
+      var askBox = bar.querySelector(".anno-ask");
+      var showAsk = !LOCAL && askAi && mode === "writable";
+      askBox.hidden = !showAsk;
+      if (showAsk) {
+        bar.querySelector(".anno-ask-hint").textContent = askNote;
+      }
     }
 
     function flash(msg) {
@@ -420,36 +653,483 @@
       window.setTimeout(paint, 2200);
     }
 
-
     bar.addEventListener("click", function (e) {
       var btn = e.target.closest("[data-act]");
       if (!btn) return;
       var act = btn.getAttribute("data-act");
-      if (act === "pick") setPicking(!picking);
-      else if (act === "global") openGlobal();
+      if (act === "pick") {
+        if (!picking && !nameOk()) { askName(); return; }
+        setPicking(!picking);
+      } else if (act === "global") openGlobal();
       else if (act === "toggle") {
         var on = document.documentElement.hasAttribute("data-anno-hidden");
         if (on) document.documentElement.removeAttribute("data-anno-hidden");
         else document.documentElement.setAttribute("data-anno-hidden", "");
         btn.setAttribute("aria-pressed", String(!on));
         btn.innerHTML = ico("i-eye") + (on ? "隐藏批注" : "显示批注");
-      } else if (act === "save") {
-        if (SERVED) retry();
-        else connect();
-      }
+      } else if (act === "save" || act === "b-save") connect();
       else if (act === "notes") {
         var panel = document.getElementById("proto-notes-panel");
         if (!panel) return;
         panel.hidden = !panel.hidden;
         btn.setAttribute("aria-pressed", String(!panel.hidden));
       }
-      else if (act === "copy") copyJson();
+      else if (act === "copy" || act === "b-copy") copyJson();
+      else if (act === "b-download") download();
+      else if (act === "b-retry") { retryIdx = 0; probe(); }
+      else if (act === "reload") window.location.reload();
+      else if (act === "ask") askNow();
     });
+
+    /* ---------- 署名：名字输入框 ---------- */
+
+    function nameOk() { return nameValid(myName); }
+
+    function readName() {
+      try { return window.localStorage.getItem("prd-anno:name") || ""; } catch (e) { return ""; }
+    }
+
+    function storeName(v) {
+      myName = v;
+      nameInput.value = v;
+      try { window.localStorage.setItem("prd-anno:name", v); } catch (e) { /* 忽略 */ }
+    }
+
+    // 第一次要写时提示并把焦点放到名字输入框；不填就写不了。
+    function askName() {
+      tip.textContent = "先在工具栏填上你的名字，批注会署这个名字";
+      place(tip, nameInput);
+      window.setTimeout(function () { tip.hidden = true; }, 4000);
+      nameInput.focus();
+    }
+
+    function submitState() {
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-submit]"), function (b) { b.disabled = !nameOk(); });
+    }
+
+    function knownPeople() { return (!LOCAL && statusPeople) || store.people; }
+
+    // 名字确认：与批注人名单里别人同名时先问是不是本人。
+    function confirmName() {
+      var v = nameInput.value.trim();
+      if (v === myName) { nameInput.value = myName; return; }
+      if (!nameValid(v)) {
+        nameInput.value = myName;
+        flash(isAiName(v) ? "不能用 AI 做名字，会和 AI 的回复混淆" : "名字要 1 到 20 个字符，不含控制字符");
+        return;
+      }
+      var people = knownPeople();
+      var clash = people.filter(function (p) {
+        if (p.name !== v) return false;
+        if (p.clients && p.clients.indexOf(clientId()) >= 0) return false;
+        return !(serverMe && serverMe.name === v);
+      })[0];
+      if (!clash) { applyName(v, false); return; }
+      pop.innerHTML =
+        '<div class="anno-pop__head">名字重复</div>' +
+        "<p style=\"margin:0 0 4px\">已经有人叫" + esc(v) + "，是你本人吗？</p>" +
+        '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="no">不是</button>' +
+        '<button type="button" class="anno-btn" data-role="yes">是我本人</button></div>';
+      pop.querySelector('[data-role="yes"]').onclick = function () { pop.hidden = true; applyName(v, true); };
+      pop.querySelector('[data-role="no"]').onclick = function () {
+        pop.hidden = true;
+        var alt = nextSuffixName(v, people);
+        applyName(alt, false);
+        flash("名字已改为" + alt);
+      };
+      place(pop, nameInput);
+    }
+
+    function applyName(v, claim) {
+      var changed = !!myName && myName !== v;
+      storeName(v);
+      if (claim) claimFlag = true;
+      submitState();
+      if (LOCAL) {
+        // 本机文件：页面自己改名单。没写过批注的人没有记录可改。
+        var mine = store.people.filter(function (p) { return p.clients.indexOf(clientId()) >= 0; })[0];
+        if (mine && (changed || claim)) { localPerson(); persist(); }
+      } else if (mode === "writable" && (changed || claim || pending)) {
+        sync();
+      }
+      paint();
+    }
+
+    // 认领迁移：只改被认领浏览器写的记录；原身份名下已无浏览器时全部改。与服务端同规则。
+    function moveFrom(rec, rm) {
+      if (rec.from && rec.from.person === rm.from && (rm.removed || rec.from.client === rm.client)) rec.from.person = rm.to;
+    }
+
+    // file:// 下：按名字解析出本浏览器所属的批注人，必要时改写旧人名下记录的指向。
+    function localPerson() {
+      var res = resolvePerson(store.people, { client: clientId(), name: myName, claim: claimFlag });
+      if (res.remap) {
+        store.items.concat(store.global, store.replies).forEach(function (r) {
+          moveFrom(r, res.remap);
+          (r.thread || []).forEach(function (m) { moveFrom(m, res.remap); });
+        });
+      }
+      claimFlag = false;
+      if (res.name !== myName) storeName(res.name);
+      return res.person;
+    }
+
+    // file:// 下新记录署名：from 指向此人，元素批注与全局反馈再发一个标记。
+    function stampLocal(rec, list) {
+      if (!LOCAL) return;
+      var person = localPerson();
+      rec.from = { person: person.id, client: clientId() };
+      if (list === "items" || list === "global") rec.mark = nextMark(person, store);
+    }
+
+    nameInput.addEventListener("change", confirmName);
+    nameInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") nameInput.blur();
+    });
+
+    // 记录属于谁：from 指向本浏览器所属的人；还没写进文件的新记录没有 from，按 uid 里的浏览器编号认。
+    function myPersonId() {
+      var p = store.people.filter(function (x) { return x.clients.indexOf(clientId()) >= 0; })[0];
+      return p ? p.id : "";
+    }
+
+    function mine(rec) {
+      if (rec.from && rec.from.person) return rec.from.person === myPersonId();
+      return String(rec.uid || "").indexOf(clientId() + "-") === 0;
+    }
+
+    function canEdit(rec) { return canEditAll || mine(rec); }
+
+    function nameOf(rec) {
+      var pid = rec.from && rec.from.person;
+      var p = pid && store.people.filter(function (x) { return x.id === pid; })[0];
+      if (p) return p.name;
+      if (!rec.from && mine(rec) && myName) return myName;
+      return "（未署名）";
+    }
+
+    /* ---------- 状态探测、同步与重试 ---------- */
+
+    function enc() { return encodeURIComponent(PAGE); }
+
+    function request(url, opts, ms) {
+      var ctl = typeof AbortController === "function" ? new AbortController() : null;
+      var t = ctl ? window.setTimeout(function () { ctl.abort(); }, ms) : 0;
+      var o = opts || {};
+      o.cache = "no-store";
+      if (ctl) o.signal = ctl.signal;
+      return fetch(url, o).then(function (r) {
+        window.clearTimeout(t);
+        return r.json().then(
+          function (d) { return { status: r.status, ok: r.ok, body: d }; },
+          function () { return { status: r.status, ok: r.ok, body: null }; }
+        );
+      }, function (err) { window.clearTimeout(t); throw err; });
+    }
+
+    function postJson(url, body, ms) {
+      return request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, ms);
+    }
+
+    function statusUrl() { return "/__anno/status?page=" + enc() + "&client=" + clientId(); }
+    function syncUrl() { return "/__anno/sync?page=" + enc(); }
+
+    // 退避重试：用尽进入"已停止"，不再发任何请求，等用户手动重试。
+    function scheduleRetry(fn) {
+      window.clearTimeout(retryTimer);
+      retryTimer = 0;
+      if (retryIdx >= RETRY.length) { mode = "stopped"; paint(); return; }
+      var wait = RETRY[retryIdx] * 1000;
+      retryIdx += 1;
+      retryTimer = window.setTimeout(fn, wait);
+      paint();
+    }
+
+    function probe() {
+      window.clearTimeout(retryTimer);
+      retryTimer = 0;
+      mode = "probing";
+      paint();
+      request(statusUrl(), {}, 4000).then(function (r) {
+        var s = r.body;
+        if (r.status === 200 && s && s.ok && s.protocol === 1 && s.writable) onStatus(s);
+        else probeFailed();
+      }, probeFailed);
+    }
+
+    function probeFailed() {
+      mode = "offline";
+      scheduleRetry(probe);
+    }
+
+    function applyStatus(s) {
+      askAi = !!s.askAi;
+      canEditAll = !!s.canEditAll;
+      statusPeople = s.people || null;
+      serverMe = s.me || null;
+      if (baseContent === null) { baseContent = s.content || ""; baseLayout = s.layout || null; }
+      else if (s.content && s.content !== baseContent) { if (!updated) askNote = ""; updated = true; }
+    }
+
+    function onStatus(s) {
+      mode = "writable";
+      retryIdx = 0;
+      applyStatus(s);
+      if (pending && nameOk()) sync();
+      else if (knownVersion === null) knownVersion = s.version;
+      else if (s.version !== knownVersion) sync();
+      paint();
+    }
+
+    // 每 5 秒查一次状态（页面不可见时暂停）：版本变了就同步一次，把别人与 AI 的新批注并进来。
+    function poll() {
+      if (mode !== "writable" || syncing || document.visibilityState === "hidden") return;
+      request(statusUrl(), {}, 4000).then(function (r) {
+        var s = r.body;
+        if (!(r.status === 200 && s && s.ok && s.protocol === 1 && s.writable)) { probeFailed(); return; }
+        if (mode !== "writable") return;
+        applyStatus(s);
+        if ((pending && nameOk()) || s.version !== knownVersion) sync();
+        paint();
+      }, probeFailed);
+    }
+
+    function scheduleSync() {
+      window.clearTimeout(syncTimer);
+      if (mode !== "writable") { paint(); return; }
+      syncTimer = window.setTimeout(function () { sync(); }, 400);
+      paint();
+    }
+
+    function syncBody() {
+      return {
+        schema: SCHEMA,
+        layout: baseLayout,
+        me: { client: clientId(), name: myName, claim: claimFlag },
+        data: { items: store.items, global: store.global, replies: store.replies, deleted: store.deleted }
+      };
+    }
+
+    var syncPromise = null;
+
+    // 返回的 Promise 在这一轮同步结束后给出"本地是否已没有未写回的批注"。
+    function sync(fromRetry) {
+      if (syncing) {
+        return syncPromise.then(function () { return pending && mode === "writable" ? sync() : !pending; });
+      }
+      if (mode === "retrywait" && !fromRetry) return Promise.resolve(!pending);
+      if (mode !== "writable" && mode !== "retrywait") return Promise.resolve(!pending);
+      if (!nameOk()) { paint(); return Promise.resolve(!pending); }
+      window.clearTimeout(syncTimer);
+      window.clearTimeout(retryTimer);
+      syncing = true;
+      var rev = revision;
+      paint();
+      syncPromise = postJson(syncUrl(), syncBody(), 15000).then(function (r) {
+        syncing = false;
+        if (r.ok && r.body && r.body.ok) onSynced(r.body, rev);
+        else onSyncFailed(r);
+        return !pending;
+      }, function () {
+        syncing = false;
+        onSyncFailed(null);
+        return !pending;
+      });
+      return syncPromise;
+    }
+
+    function onSyncFailed(r) {
+      if (r && r.status === 400 && r.body && r.body.error === "name_required") {
+        mode = "writable";
+        askName();
+        paint();
+        return;
+      }
+      mode = "retrywait";
+      scheduleRetry(function () { sync(true); });
+    }
+
+    function indexByUid() {
+      var out = { id: {}, note: {} };
+      store.items.concat(store.global, store.replies).forEach(function (r) {
+        out.id[r.uid] = r.id;
+        if (r.noteId !== undefined) out.note[r.uid] = r.noteId;
+      });
+      return out;
+    }
+
+    function swapToken(attr, from, to) {
+      var el = document.querySelector("[" + attr + '~="' + from + '"]');
+      if (!el) return;
+      var list = (el.getAttribute(attr) || "").split(/\s+/).filter(Boolean).map(function (t) { return t === from ? to : t; });
+      el.setAttribute(attr, list.join(" "));
+    }
+
+    function onSynced(d, rev) {
+      var before = indexByUid();
+      mode = "writable";
+      retryIdx = 0;
+      knownVersion = d.version;
+      var notice = "";
+      if (d.me && d.me.renamed) {
+        storeName(d.me.name);
+        notice = "名字已被占用，已改为" + d.me.name;
+      } else if (d.me && d.me.name && d.me.name !== myName) {
+        storeName(d.me.name);
+      }
+      var data = normalize(d.data) || blank();
+      if (rev === revision) {
+        store = data;
+        pending = false;
+        claimFlag = false;
+        saveLocal();
+        dropOldKeys();
+      } else {
+        // 请求在途时用户又写了：只把服务发的编号与标记并到本地记录上，下一轮同步再拉别人的。
+        var ids = d.ids || {};
+        var marks = d.marks || {};
+        store.items.concat(store.global, store.replies).forEach(function (r) {
+          if (ids[r.uid]) r.id = ids[r.uid];
+          if (marks[r.uid]) r.mark = marks[r.uid];
+        });
+        store.people = data.people;
+        restoreDenied(d.denied || [], data);
+        claimFlag = false;
+        saveLocal();
+        scheduleSync();
+      }
+      remapDom(before);
+      (d.unanchored || []).forEach(function (uid) {
+        var rec = store.items.filter(function (x) { return x.uid === uid; })[0];
+        var el = rec && findEl(rec.id);
+        if (el) dropToken(el, rec.id);
+      });
+      attachByAnchors(d.anchors, d.layout);
+      if (d.denied && d.denied.length) notice = "只能修改或删除自己的批注，已恢复 " + d.denied.length + " 条";
+      writeSlot();
+      render();
+      if (notice) flash(notice);
+    }
+
+    // 越权的改删被服务忽略：用响应里的记录覆盖本地对应记录（被删的放回来）。
+    function restoreDenied(denied, data) {
+      denied.forEach(function (x) {
+        ["items", "global", "replies"].forEach(function (list) {
+          var src = null;
+          data[list].forEach(function (r) {
+            if (r.uid === x.uid) src = r;
+            (r.thread || []).forEach(function (m) {
+              if (m.uid !== x.uid) return;
+              var dst = store[list].filter(function (y) { return y.uid === r.uid; })[0];
+              if (dst) dst.thread = (dst.thread || []).filter(function (n) { return n.uid !== m.uid; }).concat([m]);
+            });
+          });
+          if (!src) return;
+          store[list] = store[list].filter(function (y) { return y.uid !== x.uid; }).concat([src]);
+        });
+        store.deleted = store.deleted.filter(function (t) { return t.uid !== x.uid; });
+      });
+    }
+
+    // 同步后服务改了编号：把页面里元素上的编号换成新的。
+    function remapDom(before) {
+      store.items.concat(store.global).forEach(function (r) {
+        var old = before.id[r.uid];
+        if (old && old !== r.id) swapToken("data-anno-user", old, r.id);
+      });
+      store.replies.forEach(function (r) {
+        var old = before.note[r.uid];
+        if (old && old !== r.noteId && r.noteId) swapToken("data-anno-id", old, r.noteId);
+      });
+    }
+
+    // 版面哈希一致时，按服务给的序号把别人新写的批注、恢复的批注挂到元素上。
+    function attachByAnchors(anchors, layout) {
+      if (!anchors || !baseLayout || layout !== baseLayout) return;
+      function byPos(p) { return document.querySelector('[data-anno-pos^="' + p + ':"]'); }
+      store.items.forEach(function (it) {
+        var p = anchors[it.id];
+        if (p === undefined || p === null || findEl(it.id)) return;
+        var el = byPos(p);
+        if (el) addToken(el, it.id);
+      });
+      store.replies.forEach(function (r) {
+        var p = r.noteId ? anchors[r.noteId] : null;
+        if (p === undefined || p === null) return;
+        var el = byPos(p);
+        if (el && !el.getAttribute("data-anno-id")) el.setAttribute("data-anno-id", r.noteId);
+      });
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") poll();
+    });
+
+    // 页面关闭前把没写完的批注交给服务；本地存储的"有未写回"标记不因此清除，下次打开再同步一次。
+    window.addEventListener("beforeunload", function () {
+      if (LOCAL || !pending || mode !== "writable" || !nameOk()) return;
+      try {
+        var blob = new Blob([JSON.stringify(syncBody())], { type: "application/json" });
+        navigator.sendBeacon("/__anno/sync?page=" + enc(), blob);
+      } catch (e) { /* 忽略 */ }
+    });
+
+    // 点"让 AI 调整"：先把没写完的批注同步进文件，再投递一次回调请求；服务端排队，等 AI 取走。
+    function askNow() {
+      if (!(askAi && mode === "writable")) return;
+      var ready = pending ? sync() : Promise.resolve(true);
+      ready.then(function (ok) {
+        if (!ok) { flash("批注还没写进文件，暂不通知 AI"); return; }
+        postJson("/__anno/ask?page=" + enc(), { client: clientId() }, 8000).then(function (r) {
+          if (r.ok && r.body && r.body.ok) {
+            askNote = r.body.alreadyQueued ? "已在排队，AI 会一并处理" : "已通知 AI，处理完会提示刷新";
+            flash(askNote);
+          } else {
+            flash("通知失败，请稍后再试");
+          }
+          paint();
+        }, function () { flash("通知失败，请稍后再试"); });
+      });
+    }
 
     /* ---------- 渲染批注气泡 ---------- */
 
-    function findEl(id) { return document.querySelector('[data-anno-user="' + id + '"]'); }
+    // data-anno-user 的值是以空格分隔的编号列表：一个元素可以挂多条用户批注。
+    function findEl(id) { return document.querySelector('[data-anno-user~="' + id + '"]'); }
     function hostOf(el) { return VOID.test(el.tagName) && el.parentElement ? el.parentElement : el; }
+
+    function tokensOf(el) { return (el.getAttribute("data-anno-user") || "").split(/\s+/).filter(Boolean); }
+
+    function addToken(el, id) {
+      var list = tokensOf(el);
+      if (list.indexOf(id) < 0) list.push(id);
+      el.setAttribute("data-anno-user", list.join(" "));
+    }
+
+    // 删批注只去掉自己的编号，别人挂在同一元素上的不动。
+    function dropToken(el, id) {
+      var list = tokensOf(el).filter(function (t) { return t !== id; });
+      if (list.length) el.setAttribute("data-anno-user", list.join(" "));
+      else el.removeAttribute("data-anno-user");
+    }
+
+    // 定位信息：服务发出的页面里每个元素带序号戳 data-anno-pos="序号:指纹"，取最近的带戳祖先；
+    // 没有戳（不是经服务打开的）时页面自己数序号并按同一算法算指纹。
+    function posOf(el) {
+      var all = [CANVAS].concat(Array.prototype.filter.call(CANVAS.querySelectorAll("*"), function (n) {
+        return !n.closest("[data-anno-rt]");
+      }));
+      return all.indexOf(el);
+    }
+
+    function anchorOf(el) {
+      var s = el.closest("[data-anno-pos]");
+      if (s) {
+        var m = s.getAttribute("data-anno-pos").split(":");
+        return { pos: parseInt(m[0], 10), fp: m[1] || "", layout: baseLayout };
+      }
+      return { pos: posOf(el), fp: fingerprint(el), layout: null };
+    }
 
     function mkPin(kind, label, title) {
       var pin = document.createElement("button");
@@ -475,9 +1155,11 @@
         try { pos = window.getComputedStyle(host).position || "static"; } catch (err) { pos = "static"; }
         host.setAttribute("data-anno-host", pos === "static" ? "rel" : "");
       }
-      var n = host.querySelectorAll(":scope > .anno-pin").length;
       // 贴内侧，理由同 .anno-pin 的 top：外侧偏移会被 overflow 祖先裁掉。
-      pin.style.right = (2 + n * 21) + "px";
+      // 图钉宽度随标记变宽，水平偏移按前面图钉的实际宽度累加。
+      var off = 2;
+      Array.prototype.forEach.call(host.querySelectorAll(":scope > .anno-pin"), function (p) { off += p.offsetWidth + 3; });
+      pin.style.right = off + "px";
       host.appendChild(pin);
     }
 
@@ -485,21 +1167,25 @@
       Array.prototype.forEach.call(document.querySelectorAll(".anno-pin"), function (n) { n.remove(); });
       Array.prototype.forEach.call(document.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
 
+      var states = noteStates(store.replies);
       Array.prototype.forEach.call(document.querySelectorAll("[data-anno]"), function (el) {
         var text = el.getAttribute("data-anno");
         if (!text) return;
-            var kind = el.getAttribute("data-anno-kind") === "question" ? "ask" : "note";
-            var pin = mkPin(kind, "", text);
-            pin.setAttribute("data-anno-text", text);
-            var nid = el.getAttribute("data-anno-id");
-            if (nid) pin.setAttribute("data-anno-note-id", nid);
-            attach(el, pin);
+        var kind = el.getAttribute("data-anno-kind") === "question" ? "ask" : "note";
+        var pin = mkPin(kind, "", text);
+        pin.setAttribute("data-anno-text", text);
+        var nid = el.getAttribute("data-anno-id");
+        if (nid) pin.setAttribute("data-anno-note-id", nid);
+        // 用户回复过、AI 又回复了的说明，与用户批注同一口径变成"已处理"
+        if (nid && states[nid] === true) pin.classList.add("anno-pin--answered");
+        attach(el, pin);
       });
 
       store.items.forEach(function (it, i) {
         var el = findEl(it.id);
         if (!el) return;
-        var pin = mkPin("user", String(i + 1), it.text);
+        // 标记（张1）；没有标记的旧批注显示序号
+        var pin = mkPin("user", it.mark || String(i + 1), it.text);
         if (!isPending(it)) pin.classList.add("anno-pin--answered");
         pin.setAttribute("data-anno-ref", it.id);
         pin.setAttribute("data-anno-text", it.text || "");
@@ -540,19 +1226,19 @@
       var pin = e.target.closest(".anno-pin");
       if (pin) {
         var ref = pin.getAttribute("data-anno-ref");
-            if (ref) { e.preventDefault(); e.stopPropagation(); openThread("items", ref, pin); }
-            else {
-              var host = pin.closest("[data-anno-host]");
-              var want = pin.getAttribute("data-anno-text") || "";
-              var noteEl = null;
-              if (host) {
-                var cands = Array.prototype.slice.call(host.querySelectorAll("[data-anno]"));
-                if (host.hasAttribute("data-anno")) cands.unshift(host);
-                noteEl = cands.filter(function (n) { return n.getAttribute("data-anno") === want; })[0] || null;
-              }
-              if (noteEl) { e.preventDefault(); e.stopPropagation(); openNote(noteEl, pin); }
-              else { tip.textContent = want; place(tip, pin); }
-            }
+        if (ref) { e.preventDefault(); e.stopPropagation(); openThread("items", ref, pin); }
+        else {
+          var host = pin.closest("[data-anno-host]");
+          var want = pin.getAttribute("data-anno-text") || "";
+          var noteEl = null;
+          if (host) {
+            var cands = Array.prototype.slice.call(host.querySelectorAll("[data-anno]"));
+            if (host.hasAttribute("data-anno")) cands.unshift(host);
+            noteEl = cands.filter(function (n) { return n.getAttribute("data-anno") === want; })[0] || null;
+          }
+          if (noteEl) { e.preventDefault(); e.stopPropagation(); openNote(noteEl, pin); }
+          else { tip.textContent = want; place(tip, pin); }
+        }
         return;
       }
       if (!e.target.closest(".anno-pop") && !e.target.closest(".anno-bar")) pop.hidden = true;
@@ -580,23 +1266,51 @@
     }
 
     function whoOf(m) {
-      return '<b class="anno-who">' + (m.by === "ai" ? "AI" : "我") + "</b>";
+      // 说话人：AI 的话标"AI"，其余一律是所属人的当前名字，没有署名的旧记录标"（未署名）"。
+      return '<b class="anno-who">' + (m.by === "ai" ? "AI" : esc(nameOf(m))) + "</b>";
+    }
+
+    function noteStates(replies) {
+      // 说明回复按 noteId 成串，每串最后一句是 AI 说的为 true（已处理）。按时间排序，不依赖数组顺序。
+      var last = {};
+      replies.slice().sort(function (a, b) { return String(a.at || "").localeCompare(String(b.at || "")); })
+        .forEach(function (r) { last[r.noteId] = r.by === "ai"; });
+      return last;
+    }
+
+    function tombstone(rec) {
+      store.deleted.push({ uid: rec.uid, id: rec.id, mark: rec.mark, at: new Date().toISOString() });
+    }
+
+    function removeItem(list, id) {
+      var it = store[list].filter(function (x) { return x.id === id; })[0];
+      if (!it) return;
+      var el = list === "items" && findEl(id);
+      if (el) dropToken(el, id);
+      tombstone(it);
+      store[list] = store[list].filter(function (x) { return x.id !== id; });
+    }
+
+    function rowButtons(m, editAttr, delAttr, delLabel) {
+      if (!canEdit(m)) return "";
+      return '<span class="row">' +
+        '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" ' + editAttr + '="' + esc(m.id) + '" aria-label="修改">' + ico("i-edit") + "</button>" +
+        '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" ' + delAttr + '="' + esc(m.id) + '" aria-label="' + delLabel + '">' + ico("i-x") + "</button></span>";
     }
 
     // 用户意见的对话浮层，元素批注（list = "items"）与全局反馈（list = "global"）共用：
-    // 第一行是原话，下面是 AI 与自己的往来，末尾追加。自己说的每一句可改可删；删原话 = 删整条批注。
-    // AI 的回复只由 preview.mjs reply 写入，页面上只读。
+    // 第一行是原话，下面是 AI 与别人、自己的往来，末尾追加。自己的话可改可删（本机预览可改删所有人的）；
+    // 删原话 = 删整条批注。AI 的回复只由 preview.mjs reply 写入，页面上只读。
     function openThread(list, id, anchor) {
       var it = store[list].filter(function (x) { return x.id === id; })[0];
       if (!it) return;
       var thread = it.thread || [];
-      var head = list === "items" ? esc(it.screen || "本页") + " · " + esc(it.label || it.tag || "元素") : "全局反馈";
-      var rows = [{ id: "", by: "user", text: it.text }].concat(thread).map(function (m) {
-        var mine = m.by !== "ai";
-        return '<li class="anno-msg--' + (mine ? "me" : "ai") + '" data-rid="' + esc(m.id) + '"><p>' + whoOf(m) + esc(m.text) + "</p>" +
-          (mine ? '<span class="row">' +
-            '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-medit="' + esc(m.id) + '" aria-label="修改">' + ico("i-edit") + "</button>" +
-            '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-mdel="' + esc(m.id) + '" aria-label="' + (m.id ? "删除" : "删除整条批注") + '">' + ico("i-x") + "</button></span>" : "") +
+      var head = (it.mark ? esc(it.mark) + " · " : "") + (list === "items" ? esc(it.screen || "本页") + " · " + esc(it.label || it.tag || "元素") : "全局反馈");
+      var root = { id: "", uid: it.uid, by: "user", text: it.text, from: it.from };
+      var rows = [root].concat(thread).map(function (m) {
+        var mineRow = m.by !== "ai";
+        return '<li class="anno-msg--' + (mineRow ? "me" : "ai") + '" data-rid="' + esc(m.id) + '"><p>' + whoOf(m) + esc(m.text) + "</p>" +
+          (mineRow ? rowButtons(m.id ? m : it, "data-medit", "data-mdel", m.id ? "删除" : "删除整条批注") : "") +
           "</li>";
       }).join("");
       pop.innerHTML =
@@ -607,9 +1321,10 @@
         '<textarea data-role="text" placeholder="追加评论"></textarea>' +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
         '<button type="button" class="anno-btn anno-btn--outline" data-role="cancel-edit" hidden>放弃修改</button>' +
-        '<button type="button" class="anno-btn" data-role="reply">' + ico("i-message") + "追加</button></div>";
+        '<button type="button" class="anno-btn" data-role="reply" data-submit>' + ico("i-message") + "追加</button></div>";
       var ta = pop.querySelector('[data-role="text"]');
-      // null = 追加新评论；"" = 改原话；其余 = 改自己追加的那一句。进出编辑态只走这一个函数，理由同 openNote。
+      submitState();
+      // null = 追加新评论；"" = 改原话；其余 = 改那一句。进出编辑态只走这一个函数，理由同 openNote。
       var editing = null;
       function setEditing(rid) {
         editing = rid;
@@ -624,12 +1339,18 @@
       }
       pop.querySelector('[data-role="reply"]').onclick = function () {
         var v = ta.value.trim();
+        if (!nameOk()) { askName(); return; }
         pop.hidden = true;
         if (!v) return;
         var at = new Date().toISOString();
-        if (editing === "") { it.text = v; it.at = at; }
-        else if (editing !== null) thread.forEach(function (m) { if (m.id === editing) { m.text = v; m.at = at; } });
-        else { thread.push({ id: nextId(thread, "me"), by: "user", text: v, at: at }); it.thread = thread; }
+        if (editing === "") { it.text = v; it.editedAt = at; }
+        else if (editing !== null) thread.forEach(function (m) { if (m.id === editing) { m.text = v; m.editedAt = at; } });
+        else {
+          var msg = { id: nextId(thread, "me"), uid: newUid(), by: "user", text: v, at: at, editedAt: at };
+          stampLocal(msg, "thread");
+          thread.push(msg);
+          it.thread = thread;
+        }
         persist();
       };
       pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
@@ -649,11 +1370,10 @@
           var mid = b.getAttribute("data-mdel");
           pop.hidden = true;
           if (mid) {
+            thread.filter(function (m) { return m.id === mid; }).forEach(tombstone);
             it.thread = thread.filter(function (m) { return m.id !== mid; });
           } else {
-            var el = list === "items" && findEl(id);
-            if (el) el.removeAttribute("data-anno-user");
-            store[list] = store[list].filter(function (x) { return x.id !== id; });
+            removeItem(list, id);
           }
           persist();
         };
@@ -679,13 +1399,11 @@
       var noteText = el.getAttribute("data-anno") || "";
       var isQuestion = el.getAttribute("data-anno-kind") === "question";
       var nid = el.getAttribute("data-anno-id");
-      var mine = nid ? store.replies.filter(function (r) { return r.noteId === nid; }) : [];
+      var thread = nid ? store.replies.filter(function (r) { return r.noteId === nid; }) : [];
       // AI 的回复（by: "ai"，由 preview.mjs reply 写入）只读，不给改删入口
-      var rows = mine.map(function (r) {
+      var rows = thread.map(function (r) {
         if (r.by === "ai") return '<li class="anno-msg--ai" data-rid="' + esc(r.id) + '"><p>' + whoOf(r) + esc(r.text) + "</p></li>";
-        return '<li class="anno-msg--me" data-rid="' + esc(r.id) + '"><p>' + whoOf(r) + esc(r.text) + '</p><span class="row">' +
-          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-redit="' + esc(r.id) + '" aria-label="修改">' + ico("i-edit") + '</button>' +
-          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-rdel="' + esc(r.id) + '" aria-label="删除">' + ico("i-x") + '</button></span></li>';
+        return '<li class="anno-msg--me" data-rid="' + esc(r.id) + '"><p>' + whoOf(r) + esc(r.text) + "</p>" + rowButtons(r, "data-redit", "data-rdel", "删除") + "</li>";
       }).join("");
       pop.innerHTML =
         '<div class="anno-pop__head">' + esc(screenOf(el) || "本页") + " · " + esc(labelOf(el) || el.tagName.toLowerCase()) + (isQuestion ? " · 待你拍板" : "") + "</div>" +
@@ -695,11 +1413,12 @@
         '<textarea data-role="text" placeholder="' + (isQuestion ? "写下你的答复" : "对这条说明的意见") + '"></textarea>' +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
         '<button type="button" class="anno-btn anno-btn--outline" data-role="cancel-edit" hidden>放弃修改</button>' +
-        '<button type="button" class="anno-btn" data-role="reply">' + ico("i-message") + "回复</button></div>";
+        '<button type="button" class="anno-btn" data-role="reply" data-submit>' + ico("i-message") + "回复</button></div>";
       var ta = pop.querySelector('[data-role="text"]');
+      submitState();
       var editing = null;
       // 进出编辑态 MUST 走这一个函数。此前编辑只改了提交按钮的文案，被编辑的那条仍原样
-      // 列在上面、也没有退出的出口，于是"改第几条"和"是不是在改"都看不出来，用户以为
+      // 列在上面、也没有退出的出口，于是"改第几条"和"是不是在改"都看不出，用户以为
       // 自己在新增第二条回复。
       function setEditing(rid) {
         editing = rid;
@@ -717,32 +1436,39 @@
       }
       pop.querySelector('[data-role="reply"]').onclick = function () {
         var v = ta.value.trim();
+        if (!nameOk()) { askName(); return; }
         pop.hidden = true;
         if (!v) return;
+        var at = new Date().toISOString();
         if (editing) {
           store.replies.forEach(function (r) {
-            if (r.id === editing) { r.text = v; r.at = new Date().toISOString(); }
+            if (r.id === editing) { r.text = v; r.editedAt = at; }
           });
           persist();
           return;
         }
+        var uid = newUid();
         if (!nid) {
-          nid = nextAnnoId();
+          // 经服务打开时先用临时编号，同步响应里换成服务发的 a<n>
+          nid = LOCAL ? nextAnnoId() : "t" + uid;
           el.setAttribute("data-anno-id", nid);
           pin.setAttribute("data-anno-note-id", nid);
         }
-        store.replies.push({
-          id: nextId(store.replies, "r"), noteId: nid, noteText: noteText,
+        var rec = {
+          id: newId("replies", "r", uid), uid: uid, noteId: nid, noteText: noteText,
           noteKind: isQuestion ? "question" : "note", screen: screenOf(el),
-          label: labelOf(el), tag: el.tagName.toLowerCase(), text: v,
-          at: new Date().toISOString()
-        });
+          label: labelOf(el), tag: el.tagName.toLowerCase(), by: "user", text: v,
+          at: at, editedAt: at, noteAnchor: anchorOf(el)
+        };
+        stampLocal(rec, "replies");
+        store.replies.push(rec);
         persist();
       };
       pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
       pop.querySelector('[data-role="cancel-edit"]').onclick = function () { setEditing(null); ta.focus(); };
       Array.prototype.forEach.call(pop.querySelectorAll("[data-rdel]"), function (b) {
         b.onclick = function () {
+          store.replies.filter(function (r) { return r.id === b.getAttribute("data-rdel"); }).forEach(tombstone);
           store.replies = store.replies.filter(function (r) { return r.id !== b.getAttribute("data-rdel"); });
           pop.hidden = true;
           persist();
@@ -764,15 +1490,18 @@
 
     function openGlobal() {
       var lost = store.items.filter(function (it) { return !findEl(it.id); });
-      // 每条带状态，点对话图标进 openThread；行尾删除保留（删原话的另一个入口）
+      // 每条带状态（与图钉同色的小圆点），点对话图标进 openThread；行尾删除保留（删原话的另一个入口）
       function row(list, it, tag, delAttr) {
-        return "<li><p><small>" + tag + (isPending(it) ? "待 AI 处理" : "AI 已回复") + "</small><br />" + esc(it.text) + '</p><span class="row">' +
+        var del = canEdit(it)
+          ? '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" ' + delAttr + '="' + esc(it.id) + '" aria-label="删除">' + ico("i-x") + "</button>"
+          : "";
+        return '<li><span class="anno-dot' + (isPending(it) ? "" : " anno-dot--answered") + '"></span><p><small>' + (it.mark ? esc(it.mark) + " · " : "") + tag + (isPending(it) ? "待 AI 处理" : "AI 已回复") + "</small><br />" + esc(it.text) + '</p><span class="row">' +
           '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" data-open="' + list + ":" + esc(it.id) + '" aria-label="查看对话">' + ico("i-message") + "</button>" +
-          '<button type="button" class="anno-btn anno-btn--ghost anno-btn--icon" ' + delAttr + '="' + esc(it.id) + '" aria-label="删除">' + ico("i-x") + "</button></span></li>";
+          del + "</span></li>";
       }
       var rows = store.global.map(function (g) { return row("global", g, "", "data-del"); }).join("");
       var lostRows = lost.map(function (it) {
-        var why = it.released ? (it.released === "void" ? "已作废" : "已落实") : "失联";
+        var why = it.released ? (it.released === "void" ? "已作废" : "已落实") : (it.unanchored ? "未挂上锚点" : "失联");
         return row("items", it, why + " · " + esc(it.screen || "") + " · " + esc(it.label || "") + " · ", "data-drop");
       }).join("");
       pop.innerHTML =
@@ -780,11 +1509,12 @@
         (rows ? '<ul class="anno-list">' + rows + "</ul>" : "") +
         '<textarea data-role="text" placeholder="写下对整份原型的意见"></textarea>' +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
-        '<button type="button" class="anno-btn" data-role="add">' + ico("i-plus") + "添加</button></div>" +
+        '<button type="button" class="anno-btn" data-role="add" data-submit>' + ico("i-plus") + "添加</button></div>" +
         (lostRows
           ? '<div class="anno-pop__head" style="margin-top:14px">界面已改掉的元素批注</div><ul class="anno-list">' + lostRows + "</ul>"
           : "");
       var ta = pop.querySelector('[data-role="text"]');
+      submitState();
       Array.prototype.forEach.call(pop.querySelectorAll("[data-open]"), function (b) {
         b.onclick = function () {
           var ref = b.getAttribute("data-open").split(":");
@@ -793,28 +1523,34 @@
       });
       pop.querySelector('[data-role="add"]').onclick = function () {
         var v = ta.value.trim();
+        if (!nameOk()) { askName(); return; }
         if (!v) return;
-        store.global.push({ id: nextId(store.global, "g"), text: v, at: new Date().toISOString() });
+        var uid = newUid();
+        var at = new Date().toISOString();
+        var rec = { id: newId("global", "g", uid), uid: uid, text: v, at: at, editedAt: at };
+        stampLocal(rec, "global");
+        store.global.push(rec);
         pop.hidden = true;
         persist();
       };
       pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
       Array.prototype.forEach.call(pop.querySelectorAll("[data-del]"), function (b) {
         b.onclick = function () {
-          store.global = store.global.filter(function (g) { return g.id !== b.getAttribute("data-del"); });
+          removeItem("global", b.getAttribute("data-del"));
           pop.hidden = true;
           persist();
         };
       });
       Array.prototype.forEach.call(pop.querySelectorAll("[data-drop]"), function (b) {
         b.onclick = function () {
-          store.items = store.items.filter(function (x) { return x.id !== b.getAttribute("data-drop"); });
+          removeItem("items", b.getAttribute("data-drop"));
           pop.hidden = true;
           persist();
         };
       });
       place(pop, bar.querySelector('[data-act="global"]'));
-      ta.focus();
+      if (!nameOk()) askName();
+      else ta.focus();
     }
 
     /* ---------- 拾取模式 ---------- */
@@ -868,7 +1604,7 @@
       var el = e.target;
       if (!el || el.nodeType !== 1 || el.closest(".anno-pin")) return;
       setPicking(false);
-      newNote(el);
+      openOrNewNote(el);
     }, true);
 
     function screenOf(el) {
@@ -906,33 +1642,52 @@
       return parts.join(" > ");
     }
 
+    // 元素上已有用户批注时打开最早那条，在它下面追加评论；没有才新建。
+    function openOrNewNote(el) {
+      var target = el.closest("[data-anno-pos]") || el;
+      var ids = tokensOf(target);
+      var first = store.items.filter(function (it) { return ids.indexOf(it.id) >= 0; })
+        .sort(function (a, b) {
+          // 缺 at 的条目视为最晚，不抢到最前
+          return String(a.at || "\uffff").localeCompare(String(b.at || "\uffff"));
+        })[0];
+      if (first) openThread("items", first.id, el);
+      else newNote(el);
+    }
+
     function newNote(el) {
-      var existing = el.getAttribute("data-anno-user");
-      if (existing) {
-        var oldPin = document.querySelector('[data-anno-ref="' + existing + '"]');
-        if (oldPin) { openThread("items", existing, oldPin); return; }
-      }
-      var id = nextId(store.items, "u");
+      // 没有序号戳的元素（运行时生成的）挂到最近的带戳祖先上，标签名与可见文字仍记被点中的那个。
+      var target = el.closest("[data-anno-pos]") || el;
+      var outer = target !== el;
       pop.innerHTML =
-        '<div class="anno-pop__head">' + esc(screenOf(el) || "本页") + " · " + esc(labelOf(el) || el.tagName.toLowerCase()) + "</div>" +
+        '<div class="anno-pop__head">' + esc(screenOf(el) || "本页") + " · " + esc(labelOf(el) || el.tagName.toLowerCase()) + (outer ? "（批注会挂在外层元素上）" : "") + "</div>" +
         '<textarea data-role="text" placeholder="对这个元素的意见"></textarea>' +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">取消</button>' +
-        '<button type="button" class="anno-btn" data-role="ok">保存</button></div>';
+        '<button type="button" class="anno-btn" data-role="ok" data-submit>保存</button></div>';
       var ta = pop.querySelector('[data-role="text"]');
+      submitState();
       pop.querySelector('[data-role="ok"]').onclick = function () {
         var v = ta.value.trim();
+        if (!nameOk()) { askName(); return; }
         pop.hidden = true;
         if (!v) return;
-        el.setAttribute("data-anno-user", id);
-        store.items.push({
-          id: id,
+        var uid = newUid();
+        var at = new Date().toISOString();
+        var rec = {
+          id: newId("items", "u", uid),
+          uid: uid,
           screen: screenOf(el),
           tag: el.tagName.toLowerCase(),
           label: labelOf(el),
           path: pathOf(el),
           text: v,
-          at: new Date().toISOString()
-        });
+          at: at,
+          editedAt: at,
+          anchor: anchorOf(target)
+        };
+        stampLocal(rec, "items");
+        addToken(target, rec.id);
+        store.items.push(rec);
         persist();
       };
       pop.querySelector('[data-role="close"]').onclick = function () { pop.hidden = true; };
@@ -942,21 +1697,25 @@
 
     /* ---------- 启动 ---------- */
 
+    var loaded = load();
+    store = loaded.data;
+    pending = loaded.pending;
+    storeName(readName());
     render();
-    if (SERVED) {
-      fetch("", { method: "HEAD" }).then(function (r) {
-        docVersion = r.headers.get("x-proto-version");
-      }).catch(function () { /* 忽略 */ });
-    }
-    if (CAN_FS) {
-      idb("get").then(function (h) {
-        if (!h) return;
-        handle = h;
-        return h.queryPermission({ mode: "readwrite" }).then(function (p) {
-          granted = p === "granted";
-          paint();
-        });
-      }).catch(function () { /* 忽略 */ });
+    if (LOCAL) {
+      if (CAN_FS) {
+        idb("get").then(function (h) {
+          if (!h) return;
+          handle = h;
+          return h.queryPermission({ mode: "readwrite" }).then(function (p) {
+            granted = p === "granted";
+            paint();
+          });
+        }).catch(function () { /* 忽略 */ });
+      }
+    } else {
+      probe();
+      window.setInterval(poll, POLL_MS);
     }
   })();
   
