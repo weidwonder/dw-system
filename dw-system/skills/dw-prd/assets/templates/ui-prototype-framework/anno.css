@@ -1,4 +1,12 @@
 
+    /* 批注框架的私有颜色：用户批注紫红、AI 说明蓝、待拍板琥珀，已处理一律绿色填充 */
+    :root {
+      --anno-user: oklch(0.6 0.22 350);
+      --anno-note: oklch(0.55 0.2 264);
+      --anno-ask: oklch(0.7 0.16 70);
+      --anno-done: var(--success);
+    }
+
     .anno-bar {
       position: sticky;
       top: 0;
@@ -19,6 +27,60 @@
     .anno-bar__title { display: flex; align-items: center; gap: 7px; margin-right: 2px; font-weight: 600; }
     .anno-bar__spacer { flex: 1 1 auto; }
     .anno-count { color: var(--muted-foreground); font-size: 12px; }
+
+    /* 署名输入框：常驻工具栏，写批注前必填 */
+    .anno-name {
+      box-sizing: border-box;
+      width: 130px;
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--input);
+      border-radius: var(--radius-md);
+      background: var(--background);
+      color: var(--foreground);
+      font: inherit;
+    }
+
+    .anno-name:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+
+    /* 让 AI 调整：按钮加旁边的提示文字 */
+    .anno-ask { display: flex; align-items: center; gap: 8px; }
+    .anno-ask-hint { color: var(--muted-foreground); font-size: 12px; }
+
+    /* 未保存横幅与"原型已更新"条：工具栏内单独占一行，不新增层级 */
+    .anno-banner {
+      display: flex;
+      flex: 0 0 100%;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      box-sizing: border-box;
+      padding: 8px 12px;
+      border: 1px solid var(--warning);
+      border-radius: var(--radius-md);
+      background: color-mix(in oklab, var(--warning) 18%, var(--background));
+      color: var(--foreground);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .anno-banner--info { border-color: var(--anno-note); background: color-mix(in oklab, var(--anno-note) 12%, var(--background)); }
+    .anno-banner__text { flex: 1 1 320px; }
+    .anno-banner__note { color: var(--destructive); }
+
+    /* 全局反馈列表里每条前的状态点：与图钉同色，AI 回复过的填绿 */
+    .anno-dot {
+      width: 8px;
+      height: 8px;
+      flex: none;
+      margin-top: 6px;
+      box-sizing: border-box;
+      border: 2px solid var(--anno-user);
+      border-radius: 50%;
+      background: var(--anno-user);
+    }
+
+    .anno-dot--answered { background: var(--anno-done); }
 
     /* 设计说明面板：挂在工具栏下方，默认收起 */
     .anno-notes-panel {
@@ -91,23 +153,25 @@
       top: 2px !important;
       bottom: auto !important;
       left: auto !important;
-      /* 高于原型自定义内容，低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
-         / .anno-pop(1000) / .anno-cursor(1100)，因此不会反过来遮住框架自己的 UI。 */
-      z-index: 880 !important;
+      /* 层级 1：压过没有层级的兄弟元素，又低于纪律要求浮层显式写的 2 及以上，所以弹窗、抽屉盖住
+         宿主时也盖住图钉。同时低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
+         / .anno-pop(1000) / .anno-cursor(1100)，不会遮住框架自己的 UI。 */
+      z-index: 1 !important;
       display: flex !important;
       align-items: center !important;
       justify-content: center !important;
       box-sizing: border-box !important;
-      width: 18px !important;
+      /* 宽度随标记（张1、张伟12）变宽，最小 18px */
+      width: auto !important;
       height: 18px !important;
-      min-width: 0 !important;
+      min-width: 18px !important;
       min-height: 0 !important;
       max-width: none !important;
       max-height: none !important;
       margin: 0 !important;
-      padding: 0 !important;
+      padding: 0 4px !important;
       border: 1.5px solid var(--background) !important;
-      border-radius: 50% 50% 50% 3px !important;
+      border-radius: 9px 9px 9px 3px !important;
       color: #fff !important;
       font-family: var(--font-sans) !important;
       font-size: 10px !important;
@@ -128,11 +192,14 @@
     .anno-pin .icon { width: 10px; height: 10px; stroke-width: 2.5; }
     /* 背景色同样要锁：三种图钉靠颜色区分（说明 / 待拍板 / 用户批注），被产出方的
        `button { background: … }` 刷成同一色就分不出来了，而页面照常打开。 */
-    .anno-pin--note { background: oklch(0.55 0.2 264) !important; }
-    .anno-pin--ask { background: oklch(0.7 0.16 70) !important; }
-    .anno-pin--user { background: oklch(0.6 0.22 350) !important; }
-    /* AI 已回复的用户批注换成中性灰，与待处理的品红一眼可分；同 .anno-pin--user 带 !important */
-    .anno-pin--answered { background: oklch(0.6 0.02 264) !important; }
+    .anno-pin--note { background: var(--anno-note) !important; }
+    .anno-pin--ask { background: var(--anno-ask) !important; }
+    .anno-pin--user { background: var(--anno-user) !important; }
+    /* 已处理：原色轮廓、绿色填充（用户批注原色是紫红，说明是蓝，待拍板是琥珀）；同样带 !important，
+       因为产出方的标签选择器会命中图钉。 */
+    .anno-pin--answered { background: var(--anno-done) !important; border: 2px solid var(--anno-user) !important; }
+    .anno-pin--note.anno-pin--answered { border-color: var(--anno-note) !important; }
+    .anno-pin--ask.anno-pin--answered { border-color: var(--anno-ask) !important; }
 
     /* MUST 带 !important：.anno-pin 的 display 为挡产出方的标签选择器带了 !important，
        框架自己的这条覆盖规则不带就压不过它——工具栏的"隐藏批注"会整个失效。凡是覆盖
@@ -223,7 +290,7 @@
 
     /* 拾取模式：光标跟随一枚气泡，命中元素描边 */
     [data-anno-picking] { cursor: crosshair; }
-    [data-anno-picking] [data-anno-hit] { outline: 2px solid oklch(0.6 0.22 350); outline-offset: 2px; border-radius: 3px; }
+    [data-anno-picking] [data-anno-hit] { outline: 2px solid var(--anno-user); outline-offset: 2px; border-radius: 3px; }
 
     .anno-cursor {
       position: fixed;
@@ -234,7 +301,7 @@
       width: 20px;
       height: 20px;
       border-radius: 50% 50% 50% 3px;
-      background: oklch(0.6 0.22 350);
+      background: var(--anno-user);
       color: #fff;
       box-shadow: var(--shadow-md);
       pointer-events: none;
