@@ -12,7 +12,7 @@ authority_refs:
 
 - **Issue / 链接**：N/A（拍板人在会话中提出）
 - **Owner**：weidwonder
-- **写作进度**：Ready
+- **写作进度**：Done
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
 
 ## 改什么（现状 → 期望）
@@ -48,12 +48,13 @@ authority_refs:
 
 ## 兼容取舍（用户拍板，定稿前必填）
 
-- 屏里嵌着 `<section>`、注释里写着 `</section>` 或有注释掉的旧屏的原型上：`check` 会查出以前漏查的状态层与状态按钮问题（退出码可能从 0 变 1），不再误报缺 `.screen-notes`，注释掉的旧屏不再算一屏；`annotations` 里嵌套之后的 AI 说明所属屏从「本页」变成具体屏名；AI 说明的所属屏名改为解实体、清洗后的文字。经 `serve` / `share` / `import` 写进原型文件的 AI 说明回复快照（`replies[].screen`）也按新口径写入，已有记录不改写 —— 谁在依赖：跑 `check` 判交付、读 `annotations` 输出的 agent 与脚本，以及读原型文件里 `replies[].screen` 的脚本 —— 用户决定：待拍板 —— 确认于【待拍板】 —— 拍板人 weidwonder
+- 屏里嵌着 `<section>`、注释里写着 `</section>` 或有注释掉的旧屏的原型上：`check` 会查出以前漏查的状态层与状态按钮问题（退出码可能从 0 变 1），不再误报缺 `.screen-notes`，注释掉的旧屏不再算一屏；`annotations` 里嵌套之后的 AI 说明所属屏从「本页」变成具体屏名；AI 说明的所属屏名改为解实体、清洗后的文字。经 `serve` / `share` / `import` 写进原型文件的 AI 说明回复快照（`replies[].screen`）也按新口径写入，已有记录不改写 —— 谁在依赖：跑 `check` 判交付、读 `annotations` 输出的 agent 与脚本，以及读原型文件里 `replies[].screen` 的脚本 —— 用户决定：接受 —— 确认于 2026-12-09 —— 拍板人 weidwonder
 
 ## 过稿记录
 
 - 2026-12-09｜已定稿｜拍板人 weidwonder｜会话中列出 `screens` 每行内容（序号、屏名、手机/桌面、状态、源文件行、批注数）与 `extract --screen <序号或屏名>`，拍板人回复「可以，快速处理一下」；FR-003 的"纯数字按序号"、FR-004 的出错处理与 `--json` 是 AI 补的细节，随合并汇报交拍板人过目。
 - 2026-12-09｜提了意见及落稿情况｜拍板人 weidwonder｜评审门发现切屏修正带来的既有行为变化（`check` 与 `annotations` 在屏内嵌 section 的原型上输出改变，见兼容取舍）与新增的读原型口径（FR-005：逐屏读完全部屏等同于跑过 `extract`），已落稿，待拍板人确认。
+- 2026-12-09｜已定稿｜拍板人 weidwonder｜拍板人对兼容取舍（嵌套区块与注释掉旧屏时 `check` / `annotations` 输出改变、回复快照屏名新口径）与 FR-005 新读原型口径回复「接受」。
 
 ## 替换清单（本次淘汰了什么）
 
@@ -72,7 +73,7 @@ authority_refs:
 ## 如何验证
 
 - [x] `node --test test/*.test.mjs`：除座位环境里已知必败的两条 `unreadable：` 用例外全绿。
-- [ ] **代码评审门**：按 `dw-review-gate` 推轴派子代理评审，P0/P1 修完才算过门。
+- [x] **代码评审门**：按 `dw-review-gate` 推轴派子代理评审，P0/P1 修完才算过门。
 
 ## 回滚方式
 
