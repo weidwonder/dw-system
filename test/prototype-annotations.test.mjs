@@ -923,11 +923,13 @@ test('自己批注的原话：点「修改」进入改原话、点「删除」�
   pops.get('[data-role="reply"]').onclick()
   assert.equal(store.items[0].text, '改过的原话')
   assert.equal(store.items[0].thread[0].text, '补一句', '改原话不动后面的评论')
+  assert.equal(persisted.length, 1, '改原话后保存一次')
 
   pops.clear(); store = mk()
   boot(store)('items', 'u1', {})
   made['data-mdel'].find((b) => b.getAttribute('data-mdel') === '').onclick()
   assert.equal(store.items.length, 0, '删原话 = 删整条批注')
+  assert.equal(persisted.length, 2, '删整条后再保存一次')
 })
 
 test('状态探测与轮询：4 秒超时、5 秒一轮、页面不可见暂停、关闭前 sendBeacon', () => {
