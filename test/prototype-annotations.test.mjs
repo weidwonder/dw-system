@@ -1202,10 +1202,11 @@ test('写数据块：每个 "<" 转成 \\u003c，含开注释加脚本标签的�
 // 屏目录：右上角按钮，点开列出每一屏，点一项滚过去
 // spec：docs/spec/2026-12-09-原型目录导航-lean-change-spec.md
 // 座位与 CI 里多半没有可运行的浏览器，所以把 anno.js 的屏目录一段原样放进 vm 真跑，只伪造它碰到的
-// DOM 边界：元素树、几何（getBoundingClientRect / offsetHeight / CSS top）、事件、滚动与计时器。
+// DOM 边界：元素树、几何（getBoundingClientRect / offsetHeight / CSS top）、事件（含捕获与冒泡）、滚动与计时器。
 // ---------------------------------------------------------------------------
 
 const navSrc = cut(pageSrc, '/* ---------- 屏目录', '/* ---------- 启动')
+const isCapture = (opt) => opt === true || !!(opt && opt.capture)
 
 class NavEl {
   constructor(tag) {
@@ -1225,7 +1226,7 @@ class NavEl {
   get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.text }
   set textContent(v) { this.children = []; this.text = String(v) }
   // 屏名只许用 textContent 写：目录一段碰 innerHTML 就当场抛错
-  set innerHTML(v) { throw new Error('屏目录 MUST NOT 用 innerHTML 写入：' + v) }
+  set innerHTML(v) { throw new Error('屏目录 MUST NOT 用 innerHTML 写入：' + String(v)) }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c }
   setAttribute(k, v) { this.attrs.set(k, String(v)) }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
@@ -1282,31 +1283,36 @@ function bootNav(names) {
     body,
     createElement: (t) => new NavEl(t),
     getElementById: (id) => (id === 'proto-notes-panel' ? panel : null),
-    addEventListener: (t, f) => { (docListeners[t] ||= []).push(f) },
+    // 记下第三个参数：目录"点外部收起"的监听必须在捕获阶段，见收起用例
+    addEventListener: (t, f, opt) => { (docListeners[t] ||= []).push({ f, capture: isCapture(opt) }) },
   }
   const ctx = { CANVAS: canvas, bar, document, window: win }
   vm.runInNewContext(navSrc + '\nthis.navCurrent = navCurrent;', ctx)
   const nav = body.children[0] || null
   const page = {
-    ctx, nav, wraps, panel, scrolls, timers, win,
+    ctx, nav, wraps, panel, scrolls, timers, win, docListeners,
     btn: nav && nav.querySelector('.anno-nav__btn'),
     list: nav && nav.querySelector('.anno-nav__list'),
     items: () => (nav ? nav.querySelectorAll('.anno-nav__item') : []),
-    // 点击：先走 document 的监听（目录用捕获阶段），再从目标冒泡到根
+    // 点击按 DOM 事件顺序派发：document 的捕获监听 → 目标与祖先上的监听（冒泡）→ document 的冒泡监听。
+    // 祖先上的监听调了 stopPropagation，冒泡到此为止，document 的冒泡监听收不到。
     click(el) {
-      const e = { target: el }
-      ;(docListeners.click || []).forEach((f) => f(e))
-      for (let n = el; n; n = n.parentNode) (n.listeners.click || []).forEach((f) => f(e))
+      let stopped = false
+      const e = { target: el, stopPropagation: () => { stopped = true }, preventDefault() {} }
+      ;(docListeners.click || []).filter((l) => l.capture).forEach((l) => l.f(e))
+      for (let n = el; n && !stopped; n = n.parentNode) (n.listeners.click || []).forEach((f) => f(e))
+      if (!stopped) (docListeners.click || []).filter((l) => !l.capture).forEach((l) => l.f(e))
     },
-    key(k) { (docListeners.keydown || []).forEach((f) => f({ key: k })) },
+    key(k) { (docListeners.keydown || []).forEach((l) => l.f({ key: k })) },
     scroll() { (winListeners.scroll || []).forEach((f) => f()) },
     runTimers() { const list = [...timers.values()]; timers.clear(); list.forEach((t) => t.f()); return list.map((t) => t.ms) },
-    // 设第 i 屏的几何（视口坐标）：屏名上沿 nameTop，整屏 top..bottom，left
-    place(i, { top, bottom, left = 0, nameTop = top }) {
-      wraps[i].rect = { top, bottom, left }
+    // 设第 i 屏的几何（视口坐标）：屏名上沿 nameTop，left
+    place(i, nameTop, left = 0) {
+      wraps[i].rect = { top: nameTop, bottom: nameTop + 600, left }
       const n = wraps[i].querySelector('.device-name')
       if (n) n.rect = { top: nameTop, bottom: nameTop + 20, left }
     },
+    current: () => page.items().map((b, i) => (b.hasAttribute('aria-current') ? i + 1 : 0)).filter(Boolean),
   }
   return page
 }
@@ -1326,14 +1332,17 @@ test('屏目录：两屏及以上才出现，按钮写「目录 · N 屏」，�
   assert.deepEqual(navNames(p), [['1', '登录'], ['2', '工作台首页'], ['3', '订单列表'], ['4', '订单详情'], ['5', '设置']])
 })
 
-test('屏目录：屏名按纯文本显示，HTML 特殊字符不注入标签，空名与缺屏名写「第 N 屏」', () => {
+test('屏目录：屏名按纯文本显示，HTML 特殊字符不注入标签，空名与缺屏名写「第 N 屏」；批注记的所在屏与目录同一读法', () => {
   // 假 DOM 的 innerHTML 一写就抛错，所以这条同时守"只用 textContent 写"
-  const p = bootNav(['<b>&amp;', '   ', null, ' 订单\n  详情 '])
-  assert.deepEqual(navNames(p), [['1', '<b>&amp;'], ['2', '第 2 屏'], ['3', '第 3 屏'], ['4', '订单 详情']])
+  const p = bootNav(['<b>&amp;', '   ', null, ' 订单详情 '])
+  assert.deepEqual(navNames(p), [['1', '<b>&amp;'], ['2', '第 2 屏'], ['3', '第 3 屏'], ['4', '订单详情']])
   assert.equal(p.nav.all().filter((e) => e.tagName === 'B').length, 0, '屏名里的标签 MUST NOT 变成元素')
+  // 批注的所在屏不带"第 N 屏"兜底：空名就记空，annotations 按空屏名处理
+  assert.match(cut(template, 'function screenOf(', '\n'), /return screenName\(el\.closest\("\.device-wrap"\)\)/, 'screenOf MUST 复用 screenName，不另写一份读法')
+  assert.doesNotMatch(cut(template, 'function screenName(', '\n    }'), /第/, '"第 N 屏"兜底只在目录侧')
 })
 
-test('屏目录：再点按钮、点列表外部、按 Esc 都能收起；aria-expanded 跟着变', () => {
+test('屏目录：再点按钮、点列表外部、按 Esc 都能收起；外部点击在捕获阶段收，祖先拦掉冒泡也收得起', () => {
   const p = bootNav(['A', 'B', 'C'])
   const outside = p.ctx.document.body.appendChild(new NavEl('div'))
   const open = () => { p.click(p.btn); assert.equal(p.list.hidden, false, '点按钮展开'); assert.equal(p.btn.getAttribute('aria-expanded'), 'true') }
@@ -1352,12 +1361,22 @@ test('屏目录：再点按钮、点列表外部、按 Esc 都能收起；aria-e
   assert.equal(p.list.hidden, false, '点列表自身空白处不收起')
   p.key('Enter')
   assert.equal(p.list.hidden, false, '只有 Esc 收起')
+
+  // 拾取模式在画布上以捕获阶段 stopPropagation：document 上的冒泡监听收不到这次点击。
+  assert.ok(p.docListeners.click.some((l) => l.capture), '目录"点外部收起"的监听 MUST 在 document 上以捕获阶段注册')
+  const canvasLike = p.ctx.document.body.appendChild(new NavEl('div'))
+  canvasLike.addEventListener('click', (e) => e.stopPropagation())
+  const inner = canvasLike.appendChild(new NavEl('button'))
+  p.key('Escape')
+  open()
+  p.click(inner)
+  assert.equal(p.list.hidden, true, '祖先拦掉冒泡（拾取模式点画布）时点外部也要收起')
 })
 
 test('屏目录：点第 4 项平滑滚到第 4 屏，屏名落在工具栏与展开的设计说明面板下方；高亮 1.5 秒后恢复；列表收起', () => {
   const p = bootNav(['A', 'B', 'C', 'D', 'E'])
   p.win.pageYOffset = 100
-  p.place(3, { top: 2000, bottom: 2600, nameTop: 2000 })
+  p.place(3, 2000)
   p.click(p.btn)
   p.click(p.items()[3])
   assert.equal(p.list.hidden, true, '点完列表收起')
@@ -1382,40 +1401,62 @@ test('屏目录：点第 4 项平滑滚到第 4 屏，屏名落在工具栏与�
   assert.equal(p.timers.size, 1)
 })
 
-test('屏目录：当前屏取视口可见区里屏名最靠上的那屏，同一行取最左；列表展开时随滚动更新', () => {
+test('屏目录：按钮贴在工具栏与展开的设计说明面板下方，面板很长时不掉出视口', () => {
+  const p = bootNav(['A', 'B'])
+  p.btn.offsetHeight = 32
+  p.scroll()
+  assert.equal(p.nav.style.top, '58px', '工具栏下沿 50 再往下 8px')
+  p.panel.hidden = false
+  p.panel.rect = { top: 46, bottom: 400, left: 0 }
+  p.scroll()
+  assert.equal(p.nav.style.top, '408px', '展开的设计说明面板下沿再往下 8px')
+  p.panel.rect = { top: 46, bottom: 2000, left: 0 }
+  p.scroll()
+  assert.equal(p.nav.style.top, 900 - 32 - 16 + 'px', '面板下沿在视口外时按钮压到视口底部上方 16px')
+})
+
+test('屏目录：当前屏按阅读线判——越过阅读线的屏里最后一行、同一行取最左；页面在最顶部时是第 1 屏', () => {
   const p = bootNav(['A', 'B', 'C', 'D', 'E'])
   const { navCurrent } = p.ctx
-  // 视口可见区 50（工具栏下沿）到 900
-  assert.equal(navCurrent([{ top: -900, bottom: -100, left: 0, nameTop: -900 }, { top: 40, bottom: 700, left: 0, nameTop: 40 }, { top: 720, bottom: 1400, left: 0, nameTop: 720 }], 50, 900), 1,
-    '被工具栏盖住的部分不算可见：上一屏只剩工具栏下面看不到的部分时不算')
-  assert.equal(navCurrent([{ top: -500, bottom: 60, left: 0, nameTop: -500 }, { top: 80, bottom: 700, left: 0, nameTop: 80 }], 50, 900), 0,
-    '上一屏还露在可见区里时它的屏名最靠上')
-  assert.equal(navCurrent([{ top: 100, bottom: 700, left: 480, nameTop: 100 }, { top: 101, bottom: 700, left: 20, nameTop: 101 }, { top: 100, bottom: 700, left: 940, nameTop: 100 }], 50, 900), 1,
-    '同一行并排（屏名上沿相差不超过 2px）取最左')
-  assert.equal(navCurrent([{ top: 1000, bottom: 1600, left: 0, nameTop: 1000 }], 50, 900), -1, '没有可见的屏时不标')
+  // 顶部遮挡下沿 60、视口高 900：阅读线 = 60 + 840 / 3 = 340
+  assert.equal(navCurrent([{ nameTop: 400, left: 0 }, { nameTop: 1200, left: 0 }], 60, 900), 0, '还没有屏越过阅读线时是第 1 屏')
+  assert.equal(navCurrent([{ nameTop: -800, left: 0 }, { nameTop: 340, left: 0 }, { nameTop: 1000, left: 0 }], 60, 900), 1, '屏名上沿正好在阅读线上算越过')
+  assert.equal(navCurrent([{ nameTop: -800, left: 0 }, { nameTop: 341, left: 0 }], 60, 900), 0, '差 1px 没越过')
+  assert.equal(navCurrent([{ nameTop: -300, left: 0 }, { nameTop: 120, left: 480 }, { nameTop: 121, left: 20 }, { nameTop: 120, left: 940 }, { nameTop: 900, left: 0 }], 60, 900), 2,
+    '越过阅读线的屏里取最靠下的那一行，同一行（上沿相差不超过 2px）取最左')
 
-  // 经页面真跑：滚到第 3 屏附近再打开列表
-  p.place(0, { top: -1500, bottom: -800 })
-  p.place(1, { top: -780, bottom: 40 })
-  p.place(2, { top: 62, bottom: 700 })
-  p.place(3, { top: 720, bottom: 1400 })
-  p.place(4, { top: 1420, bottom: 2000 })
+  // 经页面真跑：第 2 屏底部仍露在工具栏下面，第 3 屏屏名已越过阅读线（50 + 850 / 3 ≈ 333）时标第 3 屏
   p.click(p.btn)
-  assert.deepEqual(p.items().map((b) => b.hasAttribute('aria-current')), [false, false, true, false, false], '第 3 项为当前')
+  p.place(0, 70)
+  p.place(1, 700)
+  p.place(2, 1400)
+  p.place(3, 2100)
+  p.place(4, 2800)
+  p.scroll()
+  assert.deepEqual(p.current(), [1], '页面在最顶部时标第 1 项')
+  p.place(0, -1300)
+  p.place(1, -620)
+  p.wraps[1].rect = { top: -620, bottom: 120, left: 0 }
+  p.place(2, 300)
+  p.place(3, 1000)
+  p.place(4, 1700)
+  p.scroll()
+  assert.ok(p.wraps[1].rect.bottom > 50, '探针：第 2 屏底部仍露在工具栏下面')
+  assert.deepEqual(p.current(), [3], '第 3 屏屏名越过阅读线即为当前，即使第 2 屏底部仍露在顶部')
   // 第 3、4、5 屏同一行并排
-  p.place(2, { top: 62, bottom: 700, left: 24 })
-  p.place(3, { top: 62, bottom: 700, left: 464 })
-  p.place(4, { top: 62, bottom: 700, left: 904 })
-  p.place(1, { top: -900, bottom: -100 })
+  p.place(2, 200, 24)
+  p.place(3, 200, 464)
+  p.place(4, 200, 904)
   p.scroll()
-  assert.deepEqual(p.items().map((b) => b.hasAttribute('aria-current')), [false, false, true, false, false], '同一行标最左那屏')
-  p.place(2, { top: -700, bottom: -60, left: 24 })
-  p.place(3, { top: -700, bottom: -60, left: 464 })
-  p.place(4, { top: -700, bottom: -60, left: 904 })
-  p.place(0, { top: 5000, bottom: 5600 })
-  p.place(1, { top: -40, bottom: 600 })
-  p.scroll()
-  assert.deepEqual(p.items().map((b) => b.hasAttribute('aria-current')), [false, true, false, false, false], '列表展开时滚动，当前项跟着变')
+  assert.deepEqual(p.current(), [3], '同一行标最左那屏')
+  // 列表收起后再打开也按当前位置标
+  p.click(p.btn)
+  p.place(2, -500, 24)
+  p.place(3, -500, 464)
+  p.place(4, -500, 904)
+  p.place(1, 250)
+  p.click(p.btn)
+  assert.deepEqual(p.current(), [2], '打开列表时按当前位置重新标')
 })
 
 test('屏目录不进原型文件：保存与副本剥掉目录节点与落点高亮；选元素模式下点目录不生成批注', () => {
@@ -1423,7 +1464,7 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
   assert.match(ser, /querySelectorAll\("\[data-anno-rt\]"\)[^\n]*\.remove\(\)/, 'serialize() MUST 整个剥掉运行时节点（目录根节点带 data-anno-rt）')
   assert.match(ser, /querySelectorAll\("\[data-anno-flash\]"\)[^\n]*removeAttribute\("data-anno-flash"\)/, '落点高亮的属性 MUST 在保存与副本前去掉')
   assert.match(navSrc, /setAttribute\("data-anno-flash", ""\)/, '目录用的高亮属性名与 serialize() 剥掉的是同一个')
-  // 画布退回 body 时目录也在画布里：拾取模式的点击 MUST 先放行框架运行时界面，再拦截。
+  // 画布退回 body 时工具栏、弹窗、目录也在画布里：拾取模式的点击 MUST 放行全部框架运行时界面。
   const head = 'CANVAS.addEventListener("click", '
   const onPick = new Function('picking', 'setPicking', 'openOrNewNote', 'return ' + cut(template, head, '}, true);').slice(head.length) + '}')
   const runPick = (target) => {
@@ -1432,12 +1473,10 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
     onPick(true, () => seen.push('stopPicking'), () => seen.push('note'))(e)
     return seen
   }
-  const node = (rt, pin) => ({ nodeType: 1, closest: (s) => (s === '[data-anno-rt]' ? rt : s === '.anno-pin' ? pin : null) })
-  const navRoot = node(null, null)
-  assert.deepEqual(runPick(node(navRoot, null)), [], '拾取模式点目录：放行它自己的点击，不拦截、不新建批注')
-  assert.deepEqual(runPick(node(null, null)), ['prevent', 'stop', 'stopPicking', 'note'], '点产出方元素照旧新建批注（探针：用例本身没失效）')
-  const pin = node(null, null)
-  pin.closest = () => pin
-  assert.deepEqual(runPick(pin), ['prevent', 'stop'], '点图钉照旧只拦掉、不新建批注')
+  const node = (rt, pin = null) => ({ nodeType: 1, closest: (s) => (s === '[data-anno-rt]' ? rt : s === '.anno-pin' ? pin : null) })
+  assert.deepEqual(runPick(node({})), [], '拾取模式点目录或工具栏：放行它自己的点击，不拦截、不新建批注')
+  const pinEl = {}
+  assert.deepEqual(runPick(node(pinEl, pinEl)), [], '图钉同属框架运行时界面，一并放行')
+  assert.deepEqual(runPick(node(null)), ['prevent', 'stop', 'stopPicking', 'note'], '点产出方元素照旧新建批注（探针：用例本身没失效）')
   assert.match(cut(template, 'CANVAS.addEventListener("mouseover"', '});'), /!el\.closest\("\[data-anno-rt\]"\)/, '拾取模式悬停不描边框架运行时界面')
 })
