@@ -1602,8 +1602,9 @@
 
     CANVAS.addEventListener("click", function (e) {
       if (!picking) return;
-      // 框架自己的运行时界面（工具栏、弹窗、目录、图钉）一律放行自己的点击，不当批注对象：画布退回 body 时它们也在画布里。
-      if (e.target && e.target.nodeType === 1 && e.target.closest("[data-anno-rt]")) return;
+      // 图钉以外的框架运行时界面（工具栏、弹窗、目录）放行自己的点击，不当批注对象：画布退回 body 时它们也在画布里。
+      // 图钉走下面的拦截分支：拦掉事件、不冒泡到宿主、不新建批注。
+      if (e.target && e.target.nodeType === 1 && e.target.closest("[data-anno-rt]") && !e.target.closest(".anno-pin")) return;
       e.preventDefault();
       e.stopPropagation();
       var el = e.target;
