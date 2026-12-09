@@ -19,7 +19,7 @@
 | 11 | 文档结算落盘；【bug 类才做】追加 bug 修复历史 | 文档轴的结论当场落盘 | skill `dw-doc-governance` |
 | 12 | **完成与自动合并门** | 按 `merge-gate` 合并、合并后验证、按清理判据收尾 | `dw-worktree` 的 `worktree开发纪律.md` §收尾步骤 |
 
-输入里有 UI 原型时，第 4 步 MUST 连元素批注一起读：用 `node <skills 根>/dw-prd/scripts/preview.mjs extract <原型文件>` 取界面内容，用 `node <skills 根>/dw-prd/scripts/preview.mjs annotations <原型文件>` 取批注（用户逐元素批注、文件末尾 `ANNOTATIONS:BEGIN … ANNOTATIONS:END` 的全局反馈、AI 侧 `data-anno` 说明），两条都跑完才算读过原型。`data-anno-kind="question"` 的每一条在写这一页 spec 前交用户拍板，不替产品定。`<skills 根>` 的取法与降级见 `00-流程总纲.md` §完整流程步骤索引 末段。
+输入里有 UI 原型时，第 4 步 MUST 连元素批注一起读：用 `node <skills 根>/dw-prd/scripts/preview.mjs extract <原型文件>` 取界面内容，用 `node <skills 根>/dw-prd/scripts/preview.mjs annotations <原型文件>` 取批注（用户逐元素批注、文件末尾 `ANNOTATIONS:BEGIN … ANNOTATIONS:END` 的全局反馈、AI 侧 `data-anno` 说明），两条都跑完才算读过原型；屏多或判不准时先跑 `node <skills 根>/dw-prd/scripts/preview.mjs screens <原型文件>` 看目录，再逐屏跑 `node <skills 根>/dw-prd/scripts/preview.mjs extract <原型文件> --screen <序号>` 读完全部屏，不许只读一部分（用法见 `<skills 根>/dw-prd/references/UI原型纪律.md` §8.1）。`data-anno-kind="question"` 的每一条在写这一页 spec 前交用户拍板，不替产品定。`<skills 根>` 的取法与降级见 `00-流程总纲.md` §完整流程步骤索引 末段。
 
 ## 升级路径
 

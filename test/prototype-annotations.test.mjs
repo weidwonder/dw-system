@@ -315,6 +315,8 @@ test('dw-workflow 侧接线：每个真打开原型的执行点都给出了取�
       `${rel.join('/')}${step ? ' ' + step : ''} 必须给出取批注的命令——只说"要连批注一起读"而不说怎么取，agent 只能去通读整份 HTML`
     )
     assert.match(scope, /data-anno/, `${rel.join('/')}${step ? ' ' + step : ''} 必须点名 AI 侧 data-anno 说明也要读`)
+    assert.match(scope, /preview\.mjs screens/, `${rel.join('/')}${step ? ' ' + step : ''} 必须给出列屏目录的命令——屏多时只给 extract，agent 只能整份读`)
+    assert.match(scope, /extract <原型文件> --screen/, `${rel.join('/')}${step ? ' ' + step : ''} 必须给出按屏取的命令`)
   }
 })
 

@@ -1301,12 +1301,16 @@ function lineOfMark(html, mark) {
   return i < 0 ? null : html.slice(0, i).split('\n').length
 }
 
-async function cmdExtract(file, opts) {
+// 不是本体系原型时以 2 退出（参数取值非法，见 readTarget 上方的退出码约定）。
+async function readPrototype(file) {
   const html = await readTarget(file)
   if (!markRange(html, 'SCREENS')) {
     fail(`不是本体系的原型文件（缺 SCREENS 分区标记）：${file}`, 2)
   }
-  const marks = opts['with-css'] ? [...EXTRACT_BASE, ...EXTRACT_CSS] : [...EXTRACT_BASE]
+  return html
+}
+
+function regionSections(html, marks) {
   const out = []
   for (const mark of marks) {
     const range = markRange(html, mark)
@@ -1321,9 +1325,84 @@ async function cmdExtract(file, opts) {
     out.push(isBlankRegion(body) ? '（本区为空）' : body)
     out.push('')
   }
+  return out
+}
+
+async function cmdExtract(file, opts) {
+  const html = await readPrototype(file)
+  let out
+  if ('screen' in opts) {
+    const { span, n, name } = pickScreen(html, opts.screen)
+    out = [`===== SCREEN ${n}「${name}」（源文件第 ${lineOf(html, span.from)} 行起） =====`, html.slice(span.from, span.to), '']
+    if (opts['with-css']) out.push(...regionSections(html, EXTRACT_CSS))
+  } else {
+    out = regionSections(html, opts['with-css'] ? [...EXTRACT_BASE, ...EXTRACT_CSS] : EXTRACT_BASE)
+  }
   out.push('----- 本命令只给界面内容。用户批注、全局反馈、AI 侧 data-anno 说明与回复请跑：')
   out.push('      preview.mjs annotations <原型文件>')
   console.log(out.join('\n'))
+}
+
+/* ────────────────── screens ────────────────── */
+
+// 屏名按页面上显示的文字给（解实体），并与终端输出同一口径清洗（控制字符折成空格、截 120 字）：
+// screens 打印、--json 给出与 --screen 比对用的是同一个串，agent 原样回传就能取到。
+const screenName = (span) => cleanText(decodeEntities(span.name))
+
+// --screen 的取值：纯数字一律按 1 起的序号，否则按屏名精确匹配。认不出、重名都不猜，
+// 列出全部屏让调用方改用序号重试。
+function pickScreen(html, raw) {
+  const spans = screenSpans(html)
+  const v = String(raw ?? '').trim()
+  const list = () => (spans.length
+    ? '全部屏：\n' + spans.map((sp, i) => `  ${i + 1} ${screenName(sp) || '（无屏名）'}`).join('\n')
+    : '这份原型还没有屏。')
+  if (!v) fail(`--screen 需要一个序号或屏名\n${list()}`, 2)
+  if (/^\d+$/.test(v)) {
+    const n = Number(v)
+    if (n < 1 || n > spans.length) fail(`没有第 ${v} 屏（共 ${spans.length} 屏）\n${list()}`, 2)
+    return { span: spans[n - 1], n, name: screenName(spans[n - 1]) }
+  }
+  const hits = []
+  spans.forEach((sp, i) => { if (screenName(sp) === v) hits.push(i) })
+  if (!hits.length) fail(`没有叫「${v}」的屏\n${list()}`, 2)
+  if (hits.length > 1) fail(`有 ${hits.length} 屏都叫「${v}」，请改用序号\n${list()}`, 2)
+  return { span: spans[hits[0]], n: hits[0] + 1, name: v }
+}
+
+async function cmdScreens(file, opts) {
+  const html = await readPrototype(file)
+  const items = (readAnnoBlock(html) || {}).items || []
+  const screens = screenSpans(html).map((sp, i) => {
+    const wrap = html.slice(sp.from, sp.to)
+    const anchored = anchorLines(wrap)
+    const mine = items.filter((it) => Object.hasOwn(anchored, it.id))
+    return {
+      index: i + 1,
+      name: screenName(sp),
+      desktop: tokensOf((wrap.match(/^<section class="([^"]*)"/) || [])[1]).includes('is-desktop'),
+      states: statusLayers(wrap).filter((l) => l.top).flatMap((l) => tokensOf(l.cls).filter((t) => t !== 'status')),
+      line: lineOf(html, sp.from),
+      annotations: mine.length,
+      pending: mine.filter((it) => threadStatus(it.thread || []) === 'pending').length,
+      aiNotes: collectAiNotes(wrap).length,
+    }
+  })
+  if (opts.json) {
+    console.log(JSON.stringify(screens, null, 2))
+    return
+  }
+  if (!screens.length) {
+    console.log('这份原型没有屏。加屏：preview.mjs screen <文件> --name <屏名>')
+    return
+  }
+  console.log(`共 ${screens.length} 屏。按屏取：preview.mjs extract <文件> --screen <序号|屏名>`)
+  for (const s of screens) {
+    const states = s.states.map((k) => STATE_BTN[k] || k).join('/') || '无状态层'
+    console.log(`  ${s.index}. ${s.name || '（无屏名）'} · ${s.desktop ? '桌面' : '手机'} · 状态 ${states} · 第 ${s.line} 行起` +
+      ` · 用户批注 ${s.annotations}（待处理 ${s.pending}） · AI 说明 ${s.aiNotes}`)
+  }
+  console.log('失联的用户批注与全局反馈不归任何屏，取全部批注：preview.mjs annotations <文件>')
 }
 
 const AGREED_ACTIONS = ['done', 'void', 'move']
@@ -1456,18 +1535,39 @@ async function cmdReply(file, opts) {
 
 // 每一屏在全文里的区间与屏幕名——AI 侧说明要和用户批注一样说得清"这是哪一屏的哪个控件"，
 // 否则落盘确认门要"逐条摆出待拍板项"时只剩一个 `div ""`，用户无从判断。
+//
+// 屏的终点按 section 深度计数找与开标签配对的 `</section>`。MUST NOT 用非贪婪正则止于第一个
+// `</section>`：屏里嵌一个 `<section>`（桌面屏常见）时，屏会在内层收尾处被截断，其后的内容、
+// 状态层与说明在 extract / screens / check / annotations 里全部消失或归错屏，且零报错。一屏恒止于
+// 下一屏的开标签之前，配不上对时就止在那里（或区末）。找屏开头与数深度都在 blankComments 之后的文本上：
+// 注释里写着的 `</section>` 不是标签，算进去同样会截屏；注释掉的旧屏也不是屏。
+// HTML 注释换成等长空白：数标签深度时注释里的标签字样不算数，等长才不挪动下标。
+function blankComments(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, (c) => ' '.repeat(c.length))
+}
+
 function screenSpans(html) {
   const r = markRange(html, 'SCREENS')
   if (!r) return []
-  const region = html.slice(r.from, r.to)
-  const spans = []
-  const re = /<section class="device-wrap[^"]*">[\s\S]*?<\/section>/g
-  let m
-  while ((m = re.exec(region))) {
-    const name = (m[0].match(/<p class="device-name">([\s\S]*?)<\/p>/) || [])[1]
-    spans.push({ from: r.from + m.index, to: r.from + m.index + m[0].length, name: (name || '').trim() })
-  }
-  return spans
+  const scan = blankComments(html)
+  const starts = []
+  const open = /<section class="device-wrap[^"]*">/g
+  open.lastIndex = r.from
+  for (let m; (m = open.exec(scan)) && m.index < r.to;) starts.push(m.index)
+  return starts.map((from, i) => {
+    const limit = i + 1 < starts.length ? starts[i + 1] : r.to
+    const tag = /<(\/?)section\b[^>]*>/gi
+    tag.lastIndex = from
+    let to = limit
+    for (let m, depth = 0; (m = tag.exec(scan)) && m.index < limit;) {
+      depth += m[1] ? -1 : 1
+      if (depth === 0) { to = m.index + m[0].length; break }
+    }
+    // 屏名的位置在去掉注释的文本上找（注释掉的旧屏名不算），取值仍取原文
+    const m = /<p class="device-name">([\s\S]*?)<\/p>/.exec(scan.slice(from, to))
+    const at = m ? from + m.index + m[0].length - m[1].length - '</p>'.length : 0
+    return { from, to, name: m ? html.slice(at, at + m[1].length).trim() : '' }
+  })
 }
 
 function collectAiNotes(html) {
@@ -1489,7 +1589,7 @@ function collectAiNotes(html) {
     const id = (attrs.match(/data-anno-id="([^"]*)"/) || [])[1] || ''
     out.push({
       line: lineOf(html, m.index),
-      screen: span ? span.name : '',
+      screen: span ? screenName(span) : '',
       tag: m[1].toLowerCase(),
       kind,
       id,
@@ -1654,11 +1754,12 @@ function screensRegion(html) {
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
   'link', 'meta', 'param', 'source', 'track', 'wbr', 'use', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon'])
 
-function nestedStates(wrap) {
+// 屏里所有状态层（class 含 `status` token），top 标明它是不是 `.screen` 的直接子元素。
+function statusLayers(wrap) {
   const start = wrap.indexOf('<div class="screen">')
   if (start < 0) return []
-  const body = wrap.slice(start + '<div class="screen">'.length)
-  const bad = []
+  const body = blankComments(wrap.slice(start + '<div class="screen">'.length))
+  const layers = []
   let depth = 0
   for (const m of body.matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/gi)) {
     const [, slash, tag, attrs] = m
@@ -1666,10 +1767,14 @@ function nestedStates(wrap) {
     const cls = (attrs.match(/class="([^"]*)"/) || [])[1] || ''
     // 同 STRUCTURE 那处：`\b` 会让 `status-pill` 这类合法业务 class 命中，
     // 于是一枚普通标签被报成「状态层放错位置」，还把人指去改它的层级。
-    if (cls.split(/\s+/).includes('status') && depth !== 0) bad.push(cls.trim())
+    if (cls.split(/\s+/).includes('status')) layers.push({ cls: cls.trim(), top: depth === 0 })
     if (!VOID_TAGS.has(tag.toLowerCase()) && !/\/\s*$/.test(attrs)) depth += 1
   }
-  return bad
+  return layers
+}
+
+function nestedStates(wrap) {
+  return statusLayers(wrap).filter((l) => !l.top).map((l) => l.cls)
 }
 
 // 声明了却没填内容的状态层。判空 MUST 在剥标签**并**去 HTML 注释之后——骨架生成时每个
@@ -1738,7 +1843,7 @@ async function cmdCheck(file, opts) {
 
   // 6. 屏结构
   const screens = screensRegion(html)
-  const wraps = screens.match(/<section class="device-wrap[^"]*">[\s\S]*?<\/section>/g) || []
+  const wraps = screenSpans(html).map((sp) => html.slice(sp.from, sp.to))
   if (!wraps.length) add('P0', '一个屏都没有')
   wraps.forEach((w, i) => {
     const name = (w.match(/<p class="device-name">([\s\S]*?)<\/p>/) || [])[1]
@@ -2464,7 +2569,10 @@ const HELP = `原型工具（dw-prd）
          改稿走它：只换插槽内容，批注块与 data-anno-user 锚点原样保留
          动到带用户批注的元素时：先逐条约定，再带 --agreed --agreed-plan=<id>=<done|void|move> 放行
          done / void 的批注保留不删，放行前它 MUST 已有 AI 回复（用 reply）
-  extract <文件> [--with-css]                           取界面内容（结构+文案；批注用 annotations）
+  screens <文件> [--json]                               每屏一行：序号、屏名、手机/桌面、状态、起始行、批注与 AI 说明数
+  extract <文件> [--with-css] [--screen <序号|屏名>]
+         取界面内容（结构+文案；批注用 annotations）；--screen 只取一屏，纯数字按序号
+         屏多或判不准时先 screens 看目录，再逐屏 extract --screen 读完全部屏
   annotations <文件> [--json]                           取用户批注 + AI 侧说明（带行号、对话与待处理数）
   reply  <文件> --to <id> (--text <文本> | --from <文件>)
          在一条用户意见下追加 AI 回复：u<n> 元素批注 / g<n> 全局反馈 / a<n> AI 说明上的用户回复
@@ -2524,7 +2632,7 @@ async function main() {
     process.exitCode = opts.help ? 0 : 2
     return
   }
-  const known = ['init', 'screen', 'slot', 'extract', 'annotations', 'reply', 'check', 'serve', 'share', 'import', 'wait']
+  const known = ['init', 'screen', 'screens', 'slot', 'extract', 'annotations', 'reply', 'check', 'serve', 'share', 'import', 'wait']
   let cmd = 'serve'
   let file = opts._[0]
   if (known.includes(opts._[0])) {
@@ -2540,6 +2648,7 @@ async function main() {
   if (cmd === 'screen') return cmdScreen(target, opts)
   if (cmd === 'slot') return cmdSlot(target, opts)
   if (cmd === 'extract') return cmdExtract(target, opts)
+  if (cmd === 'screens') return cmdScreens(target, opts)
   if (cmd === 'annotations') return cmdAnnotations(target, opts)
   if (cmd === 'reply') return cmdReply(target, opts)
   if (cmd === 'check') return cmdCheck(target, opts)
