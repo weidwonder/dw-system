@@ -1333,7 +1333,7 @@ async function cmdExtract(file, opts) {
   let out
   if ('screen' in opts) {
     const { span, n, name } = pickScreen(html, opts.screen)
-    out = [`===== SCREEN ${n}「${cleanText(name)}」（源文件第 ${lineOf(html, span.from)} 行起） =====`, html.slice(span.from, span.to), '']
+    out = [`===== SCREEN ${n}「${name}」（源文件第 ${lineOf(html, span.from)} 行起） =====`, html.slice(span.from, span.to), '']
     if (opts['with-css']) out.push(...regionSections(html, EXTRACT_CSS))
   } else {
     out = regionSections(html, opts['with-css'] ? [...EXTRACT_BASE, ...EXTRACT_CSS] : EXTRACT_BASE)
@@ -1345,8 +1345,9 @@ async function cmdExtract(file, opts) {
 
 /* ────────────────── screens ────────────────── */
 
-// 屏名按页面上显示的文字给（解实体）：agent 拿 screens 打印的屏名原样回传给 --screen。
-const screenName = (span) => decodeEntities(span.name)
+// 屏名按页面上显示的文字给（解实体），并与终端输出同一口径清洗（控制字符折成空格、截 120 字）：
+// screens 打印、--json 给出与 --screen 比对用的是同一个串，agent 原样回传就能取到。
+const screenName = (span) => cleanText(decodeEntities(span.name))
 
 // --screen 的取值：纯数字一律按 1 起的序号，否则按屏名精确匹配。认不出、重名都不猜，
 // 列出全部屏让调用方改用序号重试。
@@ -1354,7 +1355,7 @@ function pickScreen(html, raw) {
   const spans = screenSpans(html)
   const v = String(raw ?? '').trim()
   const list = () => (spans.length
-    ? '全部屏：\n' + spans.map((sp, i) => `  ${i + 1} ${cleanText(screenName(sp))}`).join('\n')
+    ? '全部屏：\n' + spans.map((sp, i) => `  ${i + 1} ${screenName(sp)}`).join('\n')
     : '这份原型还没有屏。')
   if (!v) fail(`--screen 需要一个序号或屏名\n${list()}`, 2)
   if (/^\d+$/.test(v)) {
@@ -1362,7 +1363,8 @@ function pickScreen(html, raw) {
     if (n < 1 || n > spans.length) fail(`没有第 ${v} 屏（共 ${spans.length} 屏）\n${list()}`, 2)
     return { span: spans[n - 1], n, name: screenName(spans[n - 1]) }
   }
-  const hits = spans.map((sp, i) => i).filter((i) => screenName(spans[i]) === v)
+  const hits = []
+  spans.forEach((sp, i) => { if (screenName(sp) === v) hits.push(i) })
   if (!hits.length) fail(`没有叫「${v}」的屏\n${list()}`, 2)
   if (hits.length > 1) fail(`有 ${hits.length} 屏都叫「${v}」，请改用序号\n${list()}`, 2)
   return { span: spans[hits[0]], n: hits[0] + 1, name: v }
@@ -1394,12 +1396,13 @@ async function cmdScreens(file, opts) {
     console.log('这份原型没有屏。加屏：preview.mjs screen <文件> --name <屏名>')
     return
   }
-  console.log(`共 ${screens.length} 屏。只取一屏：preview.mjs extract <文件> --screen <序号|屏名>`)
+  console.log(`共 ${screens.length} 屏。按屏取：preview.mjs extract <文件> --screen <序号|屏名>`)
   for (const s of screens) {
     const states = s.states.map((k) => STATE_BTN[k] || k).join('/') || '无状态层'
-    console.log(`  ${s.index}. ${cleanText(s.name) || '（无屏名）'} · ${s.desktop ? '桌面' : '手机'} · 状态 ${states} · 第 ${s.line} 行起` +
+    console.log(`  ${s.index}. ${s.name || '（无屏名）'} · ${s.desktop ? '桌面' : '手机'} · 状态 ${states} · 第 ${s.line} 行起` +
       ` · 用户批注 ${s.annotations}（待处理 ${s.pending}） · AI 说明 ${s.aiNotes}`)
   }
+  console.log('失联的用户批注与全局反馈不归任何屏，取全部批注：preview.mjs annotations <文件>')
 }
 
 const AGREED_ACTIONS = ['done', 'void', 'move']
@@ -1532,18 +1535,31 @@ async function cmdReply(file, opts) {
 
 // 每一屏在全文里的区间与屏幕名——AI 侧说明要和用户批注一样说得清"这是哪一屏的哪个控件"，
 // 否则落盘确认门要"逐条摆出待拍板项"时只剩一个 `div ""`，用户无从判断。
+//
+// 屏的终点按 section 深度计数找与开标签配对的 `</section>`。MUST NOT 用非贪婪正则止于第一个
+// `</section>`：屏里嵌一个 `<section>`（桌面屏常见）时，屏会在内层收尾处被截断，其后的内容、
+// 状态层与说明在 extract / screens / check 里全部消失，且零报错。一屏恒止于下一屏的开标签之前，
+// 配不上对时就止在那里（或区末）。
 function screenSpans(html) {
   const r = markRange(html, 'SCREENS')
   if (!r) return []
-  const region = html.slice(r.from, r.to)
-  const spans = []
-  const re = /<section class="device-wrap[^"]*">[\s\S]*?<\/section>/g
-  let m
-  while ((m = re.exec(region))) {
-    const name = (m[0].match(/<p class="device-name">([\s\S]*?)<\/p>/) || [])[1]
-    spans.push({ from: r.from + m.index, to: r.from + m.index + m[0].length, name: (name || '').trim() })
-  }
-  return spans
+  const starts = []
+  const open = /<section class="device-wrap[^"]*">/g
+  open.lastIndex = r.from
+  for (let m; (m = open.exec(html)) && m.index < r.to;) starts.push(m.index)
+  return starts.map((from, i) => {
+    const limit = i + 1 < starts.length ? starts[i + 1] : r.to
+    const tag = /<(\/?)section\b[^>]*>/gi
+    tag.lastIndex = from
+    let to = limit
+    for (let m, depth = 0; (m = tag.exec(html)) && m.index < limit;) {
+      depth += m[1] ? -1 : 1
+      if (depth === 0) { to = m.index + m[0].length; break }
+    }
+    const body = html.slice(from, to)
+    const name = (body.match(/<p class="device-name">([\s\S]*?)<\/p>/) || [])[1]
+    return { from, to, name: (name || '').trim() }
+  })
 }
 
 function collectAiNotes(html) {
@@ -1819,7 +1835,7 @@ async function cmdCheck(file, opts) {
 
   // 6. 屏结构
   const screens = screensRegion(html)
-  const wraps = screens.match(/<section class="device-wrap[^"]*">[\s\S]*?<\/section>/g) || []
+  const wraps = screenSpans(html).map((sp) => html.slice(sp.from, sp.to))
   if (!wraps.length) add('P0', '一个屏都没有')
   wraps.forEach((w, i) => {
     const name = (w.match(/<p class="device-name">([\s\S]*?)<\/p>/) || [])[1]
@@ -2546,8 +2562,9 @@ const HELP = `原型工具（dw-prd）
          动到带用户批注的元素时：先逐条约定，再带 --agreed --agreed-plan=<id>=<done|void|move> 放行
          done / void 的批注保留不删，放行前它 MUST 已有 AI 回复（用 reply）
   screens <文件> [--json]                               每屏一行：序号、屏名、手机/桌面、状态、起始行、批注与 AI 说明数
-  extract <文件> [--with-css] [--screen <序号|屏名>]     取界面内容（结构+文案；批注用 annotations）
-         屏多时先 screens 看目录，再 extract --screen 只取要的那一屏；纯数字按序号
+  extract <文件> [--with-css] [--screen <序号|屏名>]
+         取界面内容（结构+文案；批注用 annotations）；--screen 只取一屏，纯数字按序号
+         屏多时先 screens 看目录，再逐屏 extract --screen
   annotations <文件> [--json]                           取用户批注 + AI 侧说明（带行号、对话与待处理数）
   reply  <文件> --to <id> (--text <文本> | --from <文件>)
          在一条用户意见下追加 AI 回复：u<n> 元素批注 / g<n> 全局反馈 / a<n> AI 说明上的用户回复
