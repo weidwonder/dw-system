@@ -43,11 +43,11 @@ authority_refs:
 - 影响：只影响浏览器里看到的原型页面。
 - **不做**：键盘快捷键跳屏、目录内搜索、按状态分组、改动屏的排列方式；原型文件里的屏结构与 `check` 判据不变。
 - 既有系统清单：批注工具栏 `anno.js`（`bar`，`document.body` 首个子元素，sticky 顶部，见 `anno.css` `.anno-bar`）；设计说明面板 `.anno-notes-panel`（sticky，`top: 46px`）；运行时节点剔除 `anno.js` 约第 345 行（保存/副本前删 `[data-anno-rt]`）；选元素模式排除 `[data-anno-rt]`（`anno.js` 约第 1120 行）；屏结构 `.device-wrap` > `.device-name`（`structure.css`）；`preview.mjs#renderServedPage` 只换 `ANNO-FRAMEWORK:CSS` / `ANNO-FRAMEWORK:JS` 两区。
-- 本次补的卡片：`engineering-context/cards/dw-system/原型工具.md` 加〈屏目录〉一行（实现位置的理由、运行时节点与高亮属性的剥离、两种顶部遮挡算法）与层级 895。
+- 本次补的卡片：`engineering-context/cards/dw-system/原型工具.md` 加〈屏目录〉一行（实现位置的理由、拾取模式放行范围、当前屏阅读线、两种顶部遮挡算法）与层级 895；`engineering-context/cards/dw-system/原型批注同步与共享.md`〈写回方式〉行的剥离清单补落点高亮属性 `data-anno-flash`。
 
 ## 兼容取舍（用户拍板，定稿前必填）
 
-- 用 `serve` / `share` 打开的既有原型页面会多出右上角目录；直接双击打开的旧 HTML 文件没有目录，重新用新版 `init` 生成后才有 —— 谁在依赖：看原型的人、按页面截图做对比的脚本 —— 用户决定：接受（不为旧文件补目录）—— 确认于 2026-12-09 —— 拍板人 weidwonder
+- 用 `serve` / `share` 打开的既有原型页面会多出右上角目录；直接双击打开的旧 HTML 文件没有目录，重新用新版 `init` 生成后才有（注：用 `serve` / `share` 打开即有；对带批注的旧原型重新 `init` 会丢批注锚点，不要这样做）—— 谁在依赖：看原型的人、按页面截图做对比的脚本 —— 用户决定：接受（不为旧文件补目录）—— 确认于 2026-12-09 —— 拍板人 weidwonder
 
 ## 过稿记录
 
