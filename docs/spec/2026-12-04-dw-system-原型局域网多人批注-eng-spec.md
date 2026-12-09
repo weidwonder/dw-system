@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-04'
+last_confirmed: '2026-12-09'
 authority_refs:
   - 'preview.mjs 的 serve / share / import / wait 子命令与参数'
   - 'preview.mjs HTTP 服务：/__anno/status、/__anno/sync、/__anno/ask、/__anno/wait 四个端点的请求与响应形状，POST /save 回 410'
@@ -268,7 +268,7 @@ authority_refs:
 
 ### 3.1 HTTP 端点（`serve` 与 `share` 相同）
 
-`page` 参数是页面的 URL 路径（页面里的 `location.pathname`），例如 `/`、`/b.html`。所有 JSON 响应的 `content-type` 为 `application/json; charset=utf-8`，错误响应形如 `{"ok": false, "error": "<错误码>", "message": "<中文说明>"}`。
+`page` 参数是相对预览根的页面路径，例如 `/`、`/b.html`（`serve` / `share` 下预览根为 `/`，即页面里的 `location.pathname`；挂在路径前缀下时怎么算见 `2026-12-09-原型批注接口前缀-lean-change-spec.md` FR-001、FR-002）。所有 JSON 响应的 `content-type` 为 `application/json; charset=utf-8`，错误响应形如 `{"ok": false, "error": "<错误码>", "message": "<中文说明>"}`。
 
 | 接口 | 入参 | 出参 | 调用方 |
 |---|---|---|---|
@@ -451,7 +451,7 @@ applyAnchors:
 
 状态图见 §10。要点：
 
-- 加载时：`file:` 协议进入"本地文件"状态，沿用现有的手动保存与下载（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#connect、dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#download），页面自己发号。http 协议先读本地存储（§2.4）：新键有 `pending: true` 的数据，或旧键里有文件中没有的记录（按 §2.1 推导的 `uid` 比较），则以本地数据为准并标"有未写回"；然后 `GET /__anno/status`（4 秒超时）。
+- 加载时：`file:` 协议进入"本地文件"状态，沿用现有的手动保存与下载（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#connect、dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#download），页面自己发号。http 协议先读本地存储（§2.4）：新键有 `pending: true` 的数据，或旧键里有文件中没有的记录（按 §2.1 推导的 `uid` 比较），则以本地数据为准并标"有未写回"；然后 `GET /__anno/status`（接口前缀见 §3.1，4 秒超时）。
 - 探测成功进入"可写"：有未写回就立即同步。探测失败进入"不能写回"：不发任何同步请求。
 - 同步：请求体是页面当前的完整批注数据。发出时记下本地修订号；响应回来时本地修订号没变，就整体换成响应里的 `data`、清除"有未写回"；变了（请求在途时用户又写了），只把 `ids` 映射应用到本地记录上，再发一次同步。
 - 重试：探测失败或同步失败都按 `RETRY = [2, 4, 8, 16, 32, 60, 60, 60]` 秒依次重试，用尽进入"已停止"。"不能写回"状态下重试的是探测，"可写"状态下重试的是同步。计数在成功、手动重试、重新加载时清零。重试间隔表 MUST 是页面里的一个常量，测试从容器源码切出来核对。
