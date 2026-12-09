@@ -207,8 +207,8 @@ sequenceDiagram
 
 | 子 spec | 覆盖 | 状态 |
 |---|---|---|
-| `docs/spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md` | 全部 R1–R11 | 待过稿 |
-| `docs/plan/2026-12-04-原型局域网多人批注-coding-plan.md` | 拆任务 | spec 过稿后写 |
+| `docs/spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md` | 全部 R1–R11 | 已过稿 |
+| `docs/plan/2026-12-04-原型局域网多人批注-coding-plan.md` | 拆任务 | 已写 |
 
 ## 14. 定稿核查小表
 
