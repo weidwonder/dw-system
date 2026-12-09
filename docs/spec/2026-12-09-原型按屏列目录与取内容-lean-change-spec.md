@@ -24,7 +24,7 @@ authority_refs:
 - FR-002 — `screens` 带 `--json` 时输出同样内容的 JSON 数组，供脚本读取。
 - FR-003 — `extract <文件> --screen <序号或屏名>`：只输出这一屏的完整结构，段头写明序号、屏名和源文件行号；不再输出其他屏、标题区和全局说明区；带 `--with-css` 时照旧附上项目主题与自定义样式两区。纯数字一律按序号理解。
 - FR-004 — `--screen` 指定的序号超出范围、屏名找不到、或屏名在原型里重名时，命令以参数错误退出（退出码 2），并列出全部屏的序号与屏名，让 agent 改用序号重试。
-- FR-005 — 不带 `--screen` 的 `extract` 输出与现在完全一致；`--help` 与 `dw-prd` 里教 agent 读原型的地方写明"屏多时先 `screens` 再 `extract --screen`"。
+- FR-005 — 不带 `--screen` 的 `extract` 输出与现在完全一致；`--help` 与 `dw-prd` 里教 agent 读原型的地方写明"屏多时先 `screens` 再 `extract --screen`"。逐屏读完全部屏等同于跑过 `extract`，只读其中几屏不算读过原型。
 
 ## 为什么
 
@@ -33,23 +33,25 @@ authority_refs:
 ## 具体改动点
 
 - `dw-system/skills/dw-prd/scripts/preview.mjs` —— 新增 `cmdScreens`，复用已有的 `screenSpans` 取屏区间；`cmdExtract` 认 `--screen`；`--help` 补两行。
+- `preview.mjs#screenSpans` —— 屏的终点改为按 section 深度找配对的结束标签（计数前跳过 HTML 注释），止于下一屏开头；`cmdCheck` 改用它切屏，`annotations` 取 AI 说明（`collectAiNotes`）本来就用它定屏，屏名改与 `screens` 同一口径（解 HTML 实体、控制字符折成空格、截 120 字）。
 - `test/prototype-preview.test.mjs` —— 补本页验收项的用例。
 - `dw-system/skills/dw-prd/SKILL.md`、`UI原型纪律.md`、`dw-workflow` 里让下游读原型的几处 —— 若写了"跑 extract 取界面"，补上按屏读的用法。
-- `engineering-context/cards/dw-system/原型工具.md`、`docs/REQUIREMENTS.md`、`CHANGELOG.md` —— 登记新命令。
+- `engineering-context/cards/dw-system/原型工具.md`、`docs/REQUIREMENTS.md`、`CHANGELOG.md` —— 登记新命令；原型工具卡超体积上限，按业务域拆出 `engineering-context/cards/dw-system/原型读回与回复.md`（地图卡与 `capability-registry.md` 同步）。
 
 ## 影响范围 / 不做什么
 
-- 影响：只新增命令与参数，不改原型文件格式，不改已有命令的输出。
+- 影响：新增命令与参数，不改原型文件格式。屏里嵌着 `<section>`（或注释里写着 `</section>`）的原型上，既有的 `check` 与 `annotations` 输出会变，见兼容取舍；其余原型上既有命令输出不变。
 - **不做**：按状态取一层、按屏取批注（批注仍用 `annotations`）、屏名模糊匹配。
 - 既有系统清单：`preview.mjs#screenSpans`（按 `<section class="device-wrap…">` 切屏、`.device-name` 取屏名）；`preview.mjs#cmdExtract`（按分区标记取 TITLE / NOTES / SCREENS）；`preview.mjs#collectAiNotes`（AI 侧 `data-anno` 说明）；`preview.mjs#readAnnoBlock` 与 `threadStatus`（用户批注与待处理状态）；`preview.mjs#screenSkeleton`（状态层 `.screen > .status`、桌面屏 `is-desktop`）。
 
 ## 兼容取舍（用户拍板，定稿前必填）
 
-- 无既有可观察行为改变：只新增 `screens` 子命令与 `extract --screen` 参数，不带新参数时一切照旧。
+- 屏里嵌着 `<section>` 或注释里写着 `</section>` 的原型上：`check` 会查出以前漏查的状态层与状态按钮问题（退出码可能从 0 变 1），不再误报缺 `.screen-notes`；`annotations` 里嵌套之后的 AI 说明所属屏从「本页」变成具体屏名；AI 说明的所属屏名改为解实体、清洗后的文字 —— 谁在依赖：跑 `check` 判交付、读 `annotations` 输出的 agent 与脚本 —— 用户决定：待拍板 —— 确认于【待拍板】 —— 拍板人 weidwonder
 
 ## 过稿记录
 
 - 2026-12-09｜已定稿｜拍板人 weidwonder｜会话中列出 `screens` 每行内容（序号、屏名、手机/桌面、状态、源文件行、批注数）与 `extract --screen <序号或屏名>`，拍板人回复「可以，快速处理一下」；FR-003 的"纯数字按序号"、FR-004 的出错处理与 `--json` 是 AI 补的细节，随合并汇报交拍板人过目。
+- 2026-12-09｜提了意见及落稿情况｜拍板人 weidwonder｜评审门发现切屏修正带来的既有行为变化（`check` 与 `annotations` 在屏内嵌 section 的原型上输出改变，见兼容取舍）与新增的读原型口径（FR-005：逐屏读完全部屏等同于跑过 `extract`），已落稿，待拍板人确认。
 
 ## 替换清单（本次淘汰了什么）
 

@@ -1355,7 +1355,7 @@ function pickScreen(html, raw) {
   const spans = screenSpans(html)
   const v = String(raw ?? '').trim()
   const list = () => (spans.length
-    ? '全部屏：\n' + spans.map((sp, i) => `  ${i + 1} ${screenName(sp)}`).join('\n')
+    ? '全部屏：\n' + spans.map((sp, i) => `  ${i + 1} ${screenName(sp) || '（无屏名）'}`).join('\n')
     : '这份原型还没有屏。')
   if (!v) fail(`--screen 需要一个序号或屏名\n${list()}`, 2)
   if (/^\d+$/.test(v)) {
@@ -1538,11 +1538,18 @@ async function cmdReply(file, opts) {
 //
 // 屏的终点按 section 深度计数找与开标签配对的 `</section>`。MUST NOT 用非贪婪正则止于第一个
 // `</section>`：屏里嵌一个 `<section>`（桌面屏常见）时，屏会在内层收尾处被截断，其后的内容、
-// 状态层与说明在 extract / screens / check 里全部消失，且零报错。一屏恒止于下一屏的开标签之前，
-// 配不上对时就止在那里（或区末）。
+// 状态层与说明在 extract / screens / check / annotations 里全部消失或归错屏，且零报错。一屏恒止于
+// 下一屏的开标签之前，配不上对时就止在那里（或区末）。计数前先 blankComments：注释里写着的
+// `</section>` 不是标签，算进去同样会截屏。
+// HTML 注释换成等长空白：数标签深度时注释里的标签字样不算数，等长才不挪动下标。
+function blankComments(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, (c) => ' '.repeat(c.length))
+}
+
 function screenSpans(html) {
   const r = markRange(html, 'SCREENS')
   if (!r) return []
+  const scan = blankComments(html)
   const starts = []
   const open = /<section class="device-wrap[^"]*">/g
   open.lastIndex = r.from
@@ -1552,7 +1559,7 @@ function screenSpans(html) {
     const tag = /<(\/?)section\b[^>]*>/gi
     tag.lastIndex = from
     let to = limit
-    for (let m, depth = 0; (m = tag.exec(html)) && m.index < limit;) {
+    for (let m, depth = 0; (m = tag.exec(scan)) && m.index < limit;) {
       depth += m[1] ? -1 : 1
       if (depth === 0) { to = m.index + m[0].length; break }
     }
@@ -1581,7 +1588,7 @@ function collectAiNotes(html) {
     const id = (attrs.match(/data-anno-id="([^"]*)"/) || [])[1] || ''
     out.push({
       line: lineOf(html, m.index),
-      screen: span ? span.name : '',
+      screen: span ? screenName(span) : '',
       tag: m[1].toLowerCase(),
       kind,
       id,
@@ -1750,7 +1757,7 @@ const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'i
 function statusLayers(wrap) {
   const start = wrap.indexOf('<div class="screen">')
   if (start < 0) return []
-  const body = wrap.slice(start + '<div class="screen">'.length)
+  const body = blankComments(wrap.slice(start + '<div class="screen">'.length))
   const layers = []
   let depth = 0
   for (const m of body.matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/gi)) {
@@ -2564,7 +2571,7 @@ const HELP = `原型工具（dw-prd）
   screens <文件> [--json]                               每屏一行：序号、屏名、手机/桌面、状态、起始行、批注与 AI 说明数
   extract <文件> [--with-css] [--screen <序号|屏名>]
          取界面内容（结构+文案；批注用 annotations）；--screen 只取一屏，纯数字按序号
-         屏多时先 screens 看目录，再逐屏 extract --screen
+         屏多或判不准时先 screens 看目录，再逐屏 extract --screen 读完全部屏
   annotations <文件> [--json]                           取用户批注 + AI 侧说明（带行号、对话与待处理数）
   reply  <文件> --to <id> (--text <文本> | --from <文件>)
          在一条用户意见下追加 AI 回复：u<n> 元素批注 / g<n> 全局反馈 / a<n> AI 说明上的用户回复
