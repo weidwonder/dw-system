@@ -1257,6 +1257,28 @@ test('注释里写着 </section> 不会截屏', () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('注释掉的旧屏不算一屏', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-oldcomment-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  const screens = '<!-- ' + wrapOf('旧屏ZQO', '<p>旧</p>') + ' -->\n' + wrapOf('新屏ZQO', '<p>新</p>')
+  assert.equal(run('slot', file, '--set', 'screens', '--text', screens).code, 0)
+  assert.deepEqual(JSON.parse(run('screens', file, '--json').out).map((x) => x.name), ['新屏ZQO'])
+  const r = run('extract', file, '--screen', '1')
+  assert.match(r.out, /SCREEN 1「新屏ZQO」/, r.out)
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('annotations 里 AI 说明的所属屏名与 screens 同一口径（解实体）', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-entity-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  assert.equal(run('slot', file, '--set', 'screens', '--text', wrapOf('A&amp;B', '<p data-anno="实体屏的说明">x</p>')).code, 0)
+  assert.deepEqual(JSON.parse(run('screens', file, '--json').out).map((x) => x.name), ['A&B'])
+  assert.deepEqual(JSON.parse(run('annotations', file, '--json').out).ai.map((a) => a.screen), ['A&B'])
+  rmSync(dir, { recursive: true, force: true })
+})
+
 test('screens 打印的屏名原样回传给 --screen 就能取到：超长屏名与含换行的屏名同一口径', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-name-'))
   const file = path.join(dir, 'p.html')
