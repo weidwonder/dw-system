@@ -334,16 +334,27 @@ const LEGACY_SINGLE = `# 单文件卡
 - \`src/export/columns.js#EXPORT_COLUMNS\`
 `
 
-test('unreadable：读不出的域卡记一条违规，不从体检里无声消失', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+// 读不出的卡用悬空软链接造：chmod 000 在带继承 ACL 的目录里、或以 root 身份运行时照样读得出，
+// 样本造不出来，断言就落空。悬空软链接让 readFileSync 恒抛错，与权限、编码读不出走同一个 catch，
+// 不看用户身份与 ACL。只有本机不许建符号链接（Windows 未开开发者模式）时如实跳过。
+function replaceWithDanglingLink(t, file) {
+  fs.rmSync(file)
+  try {
+    fs.symlinkSync(`${file}.missing`, file, 'file')
+  } catch (e) {
+    if (e.code !== 'EPERM') throw e
+    t.skip('本机不允许建符号链接（Windows 未开开发者模式且非管理员），造不出读不出的卡')
+    return false
+  }
+  return true
+}
+
+test('unreadable：读不出的域卡记一条违规，不从体检里无声消失', (t) => {
   withProject(({ ctxDir }) => {
-    const file = path.join(ctxDir, 'cards', 'order', '订单导出.md')
-    fs.chmodSync(file, 0o000)
-    try {
-      assert.ok(lintCards(ctxDir).violations.includes('unreadable|cards/order/订单导出.md|'))
-    } finally {
-      fs.chmodSync(file, 0o644)
-    }
     assert.ok(!lintCards(ctxDir).violations.some((v) => v.startsWith('unreadable')), '读得出时不判')
+    if (!replaceWithDanglingLink(t, path.join(ctxDir, 'cards', 'order', '订单导出.md'))) return
+    const v = lintCards(ctxDir).violations
+    assert.ok(v.includes('unreadable|cards/order/订单导出.md|'), v.join('\n'))
   })
 })
 
