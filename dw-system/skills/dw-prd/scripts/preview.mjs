@@ -1539,8 +1539,8 @@ async function cmdReply(file, opts) {
 // 屏的终点按 section 深度计数找与开标签配对的 `</section>`。MUST NOT 用非贪婪正则止于第一个
 // `</section>`：屏里嵌一个 `<section>`（桌面屏常见）时，屏会在内层收尾处被截断，其后的内容、
 // 状态层与说明在 extract / screens / check / annotations 里全部消失或归错屏，且零报错。一屏恒止于
-// 下一屏的开标签之前，配不上对时就止在那里（或区末）。计数前先 blankComments：注释里写着的
-// `</section>` 不是标签，算进去同样会截屏。
+// 下一屏的开标签之前，配不上对时就止在那里（或区末）。找屏开头与数深度都在 blankComments 之后的文本上：
+// 注释里写着的 `</section>` 不是标签，算进去同样会截屏；注释掉的旧屏也不是屏。
 // HTML 注释换成等长空白：数标签深度时注释里的标签字样不算数，等长才不挪动下标。
 function blankComments(html) {
   return html.replace(/<!--[\s\S]*?-->/g, (c) => ' '.repeat(c.length))
@@ -1553,7 +1553,7 @@ function screenSpans(html) {
   const starts = []
   const open = /<section class="device-wrap[^"]*">/g
   open.lastIndex = r.from
-  for (let m; (m = open.exec(html)) && m.index < r.to;) starts.push(m.index)
+  for (let m; (m = open.exec(scan)) && m.index < r.to;) starts.push(m.index)
   return starts.map((from, i) => {
     const limit = i + 1 < starts.length ? starts[i + 1] : r.to
     const tag = /<(\/?)section\b[^>]*>/gi
@@ -1563,9 +1563,10 @@ function screenSpans(html) {
       depth += m[1] ? -1 : 1
       if (depth === 0) { to = m.index + m[0].length; break }
     }
-    const body = html.slice(from, to)
-    const name = (body.match(/<p class="device-name">([\s\S]*?)<\/p>/) || [])[1]
-    return { from, to, name: (name || '').trim() }
+    // 屏名的位置在去掉注释的文本上找（注释掉的旧屏名不算），取值仍取原文
+    const m = /<p class="device-name">([\s\S]*?)<\/p>/.exec(scan.slice(from, to))
+    const at = m ? from + m.index + m[0].length - m[1].length - '</p>'.length : 0
+    return { from, to, name: m ? html.slice(at, at + m[1].length).trim() : '' }
   })
 }
 

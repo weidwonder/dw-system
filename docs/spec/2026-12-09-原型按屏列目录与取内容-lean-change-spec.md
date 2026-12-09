@@ -5,6 +5,7 @@ archived: ''
 last_confirmed: '2026-12-09'
 authority_refs:
   - 'dw-prd 原型工具 preview.mjs：screens 子命令与 extract 的 --screen 参数'
+  - 'preview.mjs 切屏 screenSpans（check / annotations 共用）'
 ---
 
 # Lean Change Spec（一页）— 原型按屏列目录、按屏取内容
@@ -33,20 +34,21 @@ authority_refs:
 ## 具体改动点
 
 - `dw-system/skills/dw-prd/scripts/preview.mjs` —— 新增 `cmdScreens`，复用已有的 `screenSpans` 取屏区间；`cmdExtract` 认 `--screen`；`--help` 补两行。
-- `preview.mjs#screenSpans` —— 屏的终点改为按 section 深度找配对的结束标签（计数前跳过 HTML 注释），止于下一屏开头；`cmdCheck` 改用它切屏，`annotations` 取 AI 说明（`collectAiNotes`）本来就用它定屏，屏名改与 `screens` 同一口径（解 HTML 实体、控制字符折成空格、截 120 字）。
+- `preview.mjs#screenSpans` —— 找屏开头与屏的终点都跳过 HTML 注释，终点按 section 深度找配对的结束标签、止于下一屏开头；`cmdCheck` 改用它切屏，`annotations` 取 AI 说明（`collectAiNotes`）本来就用它定屏，屏名改与 `screens` 同一口径（解 HTML 实体、控制字符折成空格、截 120 字）。
 - `test/prototype-preview.test.mjs` —— 补本页验收项的用例。
 - `dw-system/skills/dw-prd/SKILL.md`、`UI原型纪律.md`、`dw-workflow` 里让下游读原型的几处 —— 若写了"跑 extract 取界面"，补上按屏读的用法。
 - `engineering-context/cards/dw-system/原型工具.md`、`docs/REQUIREMENTS.md`、`CHANGELOG.md` —— 登记新命令；原型工具卡超体积上限，按业务域拆出 `engineering-context/cards/dw-system/原型读回与回复.md`（地图卡与 `capability-registry.md` 同步）。
 
 ## 影响范围 / 不做什么
 
-- 影响：新增命令与参数，不改原型文件格式。屏里嵌着 `<section>`（或注释里写着 `</section>`）的原型上，既有的 `check` 与 `annotations` 输出会变，见兼容取舍；其余原型上既有命令输出不变。
+- 影响：新增命令与参数，不改原型文件格式。屏里嵌着 `<section>`、注释里写着 `</section>` 或有注释掉的旧屏的原型上，既有的 `check` 与 `annotations` 输出会变，见兼容取舍；其余原型上既有命令输出不变。
+- 本次补的卡片：`engineering-context/cards/dw-system/原型读回与回复.md`（从 `原型工具.md` 拆出：下游读原型的入口、取界面与列屏、取批注、对话与回复四行与切屏陷阱项），地图卡 `engineering-context/cards/dw-system.md` 与 `engineering-context/capability-registry.md` 同步。
 - **不做**：按状态取一层、按屏取批注（批注仍用 `annotations`）、屏名模糊匹配。
 - 既有系统清单：`preview.mjs#screenSpans`（按 `<section class="device-wrap…">` 切屏、`.device-name` 取屏名）；`preview.mjs#cmdExtract`（按分区标记取 TITLE / NOTES / SCREENS）；`preview.mjs#collectAiNotes`（AI 侧 `data-anno` 说明）；`preview.mjs#readAnnoBlock` 与 `threadStatus`（用户批注与待处理状态）；`preview.mjs#screenSkeleton`（状态层 `.screen > .status`、桌面屏 `is-desktop`）。
 
 ## 兼容取舍（用户拍板，定稿前必填）
 
-- 屏里嵌着 `<section>` 或注释里写着 `</section>` 的原型上：`check` 会查出以前漏查的状态层与状态按钮问题（退出码可能从 0 变 1），不再误报缺 `.screen-notes`；`annotations` 里嵌套之后的 AI 说明所属屏从「本页」变成具体屏名；AI 说明的所属屏名改为解实体、清洗后的文字 —— 谁在依赖：跑 `check` 判交付、读 `annotations` 输出的 agent 与脚本 —— 用户决定：待拍板 —— 确认于【待拍板】 —— 拍板人 weidwonder
+- 屏里嵌着 `<section>`、注释里写着 `</section>` 或有注释掉的旧屏的原型上：`check` 会查出以前漏查的状态层与状态按钮问题（退出码可能从 0 变 1），不再误报缺 `.screen-notes`，注释掉的旧屏不再算一屏；`annotations` 里嵌套之后的 AI 说明所属屏从「本页」变成具体屏名；AI 说明的所属屏名改为解实体、清洗后的文字。经 `serve` / `share` / `import` 写进原型文件的 AI 说明回复快照（`replies[].screen`）也按新口径写入，已有记录不改写 —— 谁在依赖：跑 `check` 判交付、读 `annotations` 输出的 agent 与脚本，以及读原型文件里 `replies[].screen` 的脚本 —— 用户决定：待拍板 —— 确认于【待拍板】 —— 拍板人 weidwonder
 
 ## 过稿记录
 
@@ -64,6 +66,8 @@ authority_refs:
 - [x] AC-003 `extract --screen 2` 与 `extract --screen <第 2 屏屏名>` 都只输出第 2 屏的 section，不含其他屏的屏名；起始行号与源文件一致；加 `--with-css` 时多出两个样式区 —— 满足：FR-003
 - [x] AC-004 `--screen 0`、`--screen 9`、不存在的屏名、重名屏名都退出码 2，并列出全部屏 —— 满足：FR-004
 - [x] AC-005 不带 `--screen` 的 `extract` 既有用例全部照旧通过 —— 满足：FR-005
+- [x] AC-006 屏里嵌着 `<section>`、注释里写着 `</section>`、有注释掉的旧屏时，`extract --screen`、`screens`、`check`、`annotations` 都按真实整屏算（不截断、不多出旧屏、AI 说明归到所在屏） —— 满足：FR-003, FR-005
+- [x] AC-007 `dw-workflow` 每个读原型的执行点都写出 `preview.mjs screens` 与 `extract <原型文件> --screen` 的调用并要求逐屏读完全部屏，`test/prototype-annotations.test.mjs` 的接线测试守调用 —— 满足：FR-005
 
 ## 如何验证
 
