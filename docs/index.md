@@ -51,6 +51,7 @@
 - **[原型局域网多人批注 · 技术 spec](./spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md)** — FR-001–033 / AC-001–037：/__anno/ 四端点、prd-annotations@2、合并与定位、署名与改删权限、--ask-ai 开关、页面保存状态机、R11 修法、兼容取舍表。
 - **[原型批注接口前缀](./spec/2026-12-09-原型批注接口前缀-lean-change-spec.md)** — 页面按服务注入的 `anno-base` meta 找批注接口，`page` 相对预览根；`renderServedPage` 注入它，读不到退回根路径；供挂在路径前缀下的预览服务（agent-portal 公网预览）使用。
 - **[原型目录导航 · Lean Change Spec](./spec/2026-12-09-原型目录导航-lean-change-spec.md)** — 原型页右上角常驻屏目录：列出各屏、点一项跳过去并高亮、标出当前在看的屏。
+- **[原型屏目录旁的后退与前进 · Lean Change Spec](./spec/2026-12-09-原型屏目录旁的后退与前进-lean-change-spec.md)** — 目录按钮左边的后退、前进：点击后滚到别的屏记一步，后退回到原来停留的位置，前进回来，新跳转清空前进。
 - **[原型按屏列目录与取内容 · Lean Change Spec](./spec/2026-12-09-原型按屏列目录与取内容-lean-change-spec.md)** — `preview.mjs screens` 每屏一行列目录，`extract --screen <序号|屏名>` 只取一屏。
 
 ## 进行中的计划（`docs/plan/`）
