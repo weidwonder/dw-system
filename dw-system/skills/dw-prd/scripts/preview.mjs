@@ -2005,11 +2005,16 @@ export async function renderServedPage(html, onMissing = () => {}) {
   }
   const r = markRange(out, 'SCREENS')
   const tags = scanTags(out, r.from, r.to)
-  for (let i = tags.length - 1; i >= 0; i -= 1) {
+  // 按位置顺序拼接，避免每个标签都整串复制一次（标签多时是平方级耗时）
+  const parts = []
+  let last = 0
+  for (let i = 0; i < tags.length; i += 1) {
     const at = tags[i].nameEnd
-    out = out.slice(0, at) + ' data-anno-pos="' + i + ':' + fingerprint(tags[i]) + '"' + out.slice(at)
+    parts.push(out.slice(last, at), ' data-anno-pos="' + i + ':' + fingerprint(tags[i]) + '"')
+    last = at
   }
-  return out
+  parts.push(out.slice(last))
+  return parts.join('')
 }
 
 function checkPayload(data) {
