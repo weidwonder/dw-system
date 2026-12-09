@@ -94,7 +94,7 @@ P0 修完才交付，P1 逐条看过再定，P2 是提示。`check` 查不到的
 | 填 / 改插槽 | `… slot <文件> --set <插槽名> --from <片段文件>`（或 `--text <文本>`） |
 | 交付前自检 | `… check <文件>`（见 §6） |
 | 列屏目录 | `… screens <文件> [--json]`（每屏一行：序号、屏名、手机或桌面、状态、起始行、用户批注与 AI 说明条数） |
-| 取界面内容 | `… extract <文件> [--with-css] [--screen <序号\|屏名>]`（结构、文案、状态层；`--screen` 只取一屏：纯数字按序号，否则按 `screens` 打印的屏名精确匹配；批注另用 `annotations`） |
+| 取界面内容 | `… extract <文件> [--with-css] [--screen <序号\|屏名>]`（结构、文案、状态层；`--screen` 只取一屏：纯数字按序号，否则按 `screens` 打印的屏名精确匹配；屏多时先 `screens` 再 `extract --screen`，读到什么程度算读过见 `<skills 根>/dw-workflow/references/00-流程总纲.md` §完整流程步骤索引；批注另用 `annotations`） |
 | 取回批注 | `… annotations <文件> [--json]`（见 §7） |
 | 回复一条批注 | `… reply <文件> --to <id> (--text <文本> \| --from <文件>)`（见 §7） |
 | 起预览服务 | `… serve <文件> [--port <n>] [--ask-ai] [--no-open]`（见 §7；由你后台起、由你停） |

@@ -1213,22 +1213,47 @@ test('extract --screen 越界、屏名不存在、屏名重名一律退出码 2 
   rmSync(dup.dir, { recursive: true, force: true })
 })
 
-test('屏里嵌着 section 时不截断：extract --screen 给全屏，screens 的状态与 AI 说明数照算（B1）', () => {
+// 夹具带屏注解区与一个指向空态层的状态按钮，且空态层与注解区都在内层 section 之后：
+// 切屏止于第一个 `</section>` 时，check 会报缺注解区、看不到那个空态层，annotations 把说明归到「本页」。
+const NESTED_NOTES = '<div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p>' +
+  '<div class="screen-notes__body">注ZQN</div><div class="screen-notes__acts">' +
+  '<button type="button" class="anno-btn" data-state="state-empty" aria-pressed="false">空态</button></div></div>'
+const nestedScreen = (inner) =>
+  '<section class="device-wrap is-desktop">\n<p class="device-name">嵌套屏</p>\n<div class="device"><div class="screen">\n' +
+  '<div class="status is-default">' + inner + '</div>\n<div class="status empty"></div>\n</div></div>\n' + NESTED_NOTES + '\n</section>'
+
+test('屏里嵌着 section 时不截断：extract / screens / check / annotations 都按整屏算（B1）', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-nested-'))
   const file = path.join(dir, 'p.html')
   assert.equal(run('init', file, '--title', 'T').code, 0)
-  const nested = '<section class="panel"><p>内层ZQN</p></section><p data-anno="嵌套后的说明">后文ZQN</p>'
-  const screens = [wrapOf('嵌套屏', nested, { desktop: true, states: ['is-default', 'empty'] }), wrapOf('第二屏ZQ', '<p>二</p>')].join('\n')
-  assert.equal(run('slot', file, '--set', 'screens', '--text', screens).code, 0)
+  const inner = '<section class="panel"><p>内层ZQN</p></section><p data-anno="嵌套后的说明">后文ZQN</p>'
+  assert.equal(run('slot', file, '--set', 'screens', '--text', nestedScreen(inner) + '\n' + wrapOf('第二屏ZQ', '<p>二</p>')).code, 0)
   const r = run('extract', file, '--screen', '1')
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /后文ZQN/, '内层 section 之后的内容被截掉了')
-  assert.match(r.out, /class="status empty"/, '第二个状态层被截掉了')
+  assert.match(r.out, /注ZQN/, '屏注解区被截掉了')
   assert.doesNotMatch(r.out, /第二屏ZQ/, '不得越过本屏取到下一屏')
   const list = JSON.parse(run('screens', file, '--json').out)
   assert.deepEqual(list.map((x) => [x.name, x.states, x.aiNotes]), [['嵌套屏', ['is-default', 'empty'], 1], ['第二屏ZQ', ['is-default'], 0]])
-  const check = JSON.parse(run('check', file, '--json').out)
-  assert.ok(!check.problems.some((p) => /第 1 屏缺 \.screen /.test(p.msg + ' ')), JSON.stringify(check.problems))
+  const msgs = JSON.parse(run('check', file, '--json').out).problems.map((p) => p.msg)
+  assert.ok(msgs.some((m) => /第 1 屏的「empty」状态层是空的/.test(m)), '内层 section 之后的空态层 MUST 被 check 查到：' + JSON.stringify(msgs))
+  assert.ok(!msgs.some((m) => /第 1 屏缺 \.screen-notes/.test(m)), '屏注解区在内层 section 之后，MUST NOT 误报缺注解区：' + JSON.stringify(msgs))
+  const ai = JSON.parse(run('annotations', file, '--json').out).ai
+  assert.deepEqual(ai.map((a) => [a.text, a.screen]), [['嵌套后的说明', '嵌套屏']], '嵌套之后的 AI 说明 MUST 归到所在屏')
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('注释里写着 </section> 不会截屏', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-comment-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  const inner = '<!-- 旧稿：</section> --><p data-anno="注释后的说明">后文ZQC</p>'
+  assert.equal(run('slot', file, '--set', 'screens', '--text', nestedScreen(inner)).code, 0)
+  const r = run('extract', file, '--screen', '1')
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /后文ZQC/)
+  assert.match(r.out, /注ZQN/, '注释里的 </section> 截掉了后面的屏注解区')
+  assert.deepEqual(JSON.parse(run('screens', file, '--json').out).map((x) => [x.states, x.aiNotes]), [[['is-default', 'empty'], 1]])
   rmSync(dir, { recursive: true, force: true })
 })
 
