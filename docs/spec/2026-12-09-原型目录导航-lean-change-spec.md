@@ -43,7 +43,7 @@ authority_refs:
 - 影响：只影响浏览器里看到的原型页面。
 - **不做**：键盘快捷键跳屏、目录内搜索、按状态分组、改动屏的排列方式；原型文件里的屏结构与 `check` 判据不变。
 - 既有系统清单：批注工具栏 `anno.js`（`bar`，`document.body` 首个子元素，sticky 顶部，见 `anno.css` `.anno-bar`）；设计说明面板 `.anno-notes-panel`（sticky，`top: 46px`）；运行时节点剔除 `anno.js` 约第 345 行（保存/副本前删 `[data-anno-rt]`）；选元素模式排除 `[data-anno-rt]`（`anno.js` 约第 1120 行）；屏结构 `.device-wrap` > `.device-name`（`structure.css`）；`preview.mjs#renderServedPage` 只换 `ANNO-FRAMEWORK:CSS` / `ANNO-FRAMEWORK:JS` 两区。
-- 本次补的卡片：实现时如发现陷阱再补，届时在此登记。
+- 本次补的卡片：`engineering-context/cards/dw-system/原型工具.md` 加〈屏目录〉一行（实现位置的理由、运行时节点与高亮属性的剥离、两种顶部遮挡算法）与层级 895。
 
 ## 兼容取舍（用户拍板，定稿前必填）
 
