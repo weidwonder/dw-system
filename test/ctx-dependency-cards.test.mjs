@@ -441,25 +441,32 @@ test('声明缺〈业务域地图〉节而目录下有卡：不判——产品�
   }, { deps: { agent_fs: { decl: DEP_DECL.replace(/## 业务域地图[\s\S]*$/, ''), cards: { 向量库: DEP_CARD } } } })
 })
 
-test('unreadable：dependencies/ 下读不出的声明与事实卡各记一条，路径以 dependencies/ 开头',
-  { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
-    withProject(({ ctxDir }) => {
-      const decl = path.join(ctxDir, 'dependencies', 'agent_fs.md')
-      const card = path.join(ctxDir, 'dependencies', 'agent_fs', '向量库.md')
-      fs.chmodSync(decl, 0o000)
-      fs.chmodSync(card, 0o000)
-      try {
-        const v = lintCards(ctxDir).violations
-        assert.ok(v.includes('unreadable|dependencies/agent_fs.md|'), v.join('\n'))
-        assert.ok(v.includes('unreadable|dependencies/agent_fs/向量库.md|'))
-        assert.ok(unreadableCards(ctxDir).every((p) => p.startsWith('cards/') || p.startsWith('dependencies/')), '路径 MUST 以 engineering-context/ 为根')
-      } finally {
-        fs.chmodSync(decl, 0o644)
-        fs.chmodSync(card, 0o644)
-      }
-      assert.ok(!lintCards(ctxDir).violations.some((v) => v.startsWith('unreadable')), '读得出时不判')
-    }, { deps: AGENT_FS })
-  })
+// 读不出的卡用悬空软链接造：chmod 000 在带继承 ACL 的目录里、或以 root 身份运行时照样读得出，
+// 样本造不出来，断言就落空。悬空软链接让 readFileSync 恒抛错，与权限读不出走同一个 catch，
+// 不看用户身份与 ACL。只有本机不许建符号链接（如 Windows 未开开发者模式、文件系统不支持）时如实跳过。
+function replaceWithDanglingLink(t, file) {
+  fs.rmSync(file)
+  try {
+    fs.symlinkSync(`${file}.missing`, file, 'file')
+  } catch (e) {
+    if (e.code !== 'EPERM') throw e
+    t.skip('本机不允许建符号链接（如 Windows 未开开发者模式且非管理员，或文件系统不支持），造不出读不出的卡')
+    return false
+  }
+  return true
+}
+
+test('unreadable：dependencies/ 下读不出的声明与事实卡各记一条，路径以 dependencies/ 开头', (t) => {
+  withProject(({ ctxDir }) => {
+    assert.ok(!lintCards(ctxDir).violations.some((v) => v.startsWith('unreadable')), '读得出时不判')
+    if (!replaceWithDanglingLink(t, path.join(ctxDir, 'dependencies', 'agent_fs.md'))) return
+    if (!replaceWithDanglingLink(t, path.join(ctxDir, 'dependencies', 'agent_fs', '向量库.md'))) return
+    const v = lintCards(ctxDir).violations
+    assert.ok(v.includes('unreadable|dependencies/agent_fs.md|'), v.join('\n'))
+    assert.ok(v.includes('unreadable|dependencies/agent_fs/向量库.md|'), v.join('\n'))
+    assert.ok(unreadableCards(ctxDir).every((p) => p.startsWith('cards/') || p.startsWith('dependencies/')), '路径 MUST 以 engineering-context/ 为根')
+  }, { deps: AGENT_FS })
+})
 
 // ── CLI 端到端 ──────────────────────────────────────────────────────────────
 
