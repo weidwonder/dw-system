@@ -184,8 +184,8 @@ test('坏同步请求 400 不写盘，POST /save 回 410 不写盘，伪造 Host
 test('容器在 http 下走同步端点自动回写，在 file:// 下降级到手动', () => {
   const template = composedTemplate
   assert.match(template, /location\.protocol !== "http:" && location\.protocol !== "https:"/, '容器必须能识别自己是被预览服务提供的')
-  assert.match(template, /\/__anno\/status\?page=/, 'http 模式下必须先探测状态端点')
-  assert.match(template, /\/__anno\/sync\?page=/, 'http 模式下必须把批注数据 POST 到同步端点')
+  assert.match(template, /"__anno\/status\?page="/, 'http 模式下必须先探测状态端点')
+  assert.match(template, /"__anno\/sync\?page="/, 'http 模式下必须把批注数据 POST 到同步端点')
   assert.doesNotMatch(template, /fetch\("save"/, '整页写回的旧方式 MUST 删除')
   assert.doesNotMatch(template, /function explainOnce\(/, '首次弹窗已由未保存横幅取代')
   // file:// 的两条降级路径都还在
