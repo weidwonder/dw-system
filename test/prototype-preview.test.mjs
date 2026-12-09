@@ -1213,6 +1213,40 @@ test('extract --screen 越界、屏名不存在、屏名重名一律退出码 2 
   rmSync(dup.dir, { recursive: true, force: true })
 })
 
+test('屏里嵌着 section 时不截断：extract --screen 给全屏，screens 的状态与 AI 说明数照算（B1）', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-nested-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  const nested = '<section class="panel"><p>内层ZQN</p></section><p data-anno="嵌套后的说明">后文ZQN</p>'
+  const screens = [wrapOf('嵌套屏', nested, { desktop: true, states: ['is-default', 'empty'] }), wrapOf('第二屏ZQ', '<p>二</p>')].join('\n')
+  assert.equal(run('slot', file, '--set', 'screens', '--text', screens).code, 0)
+  const r = run('extract', file, '--screen', '1')
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /后文ZQN/, '内层 section 之后的内容被截掉了')
+  assert.match(r.out, /class="status empty"/, '第二个状态层被截掉了')
+  assert.doesNotMatch(r.out, /第二屏ZQ/, '不得越过本屏取到下一屏')
+  const list = JSON.parse(run('screens', file, '--json').out)
+  assert.deepEqual(list.map((x) => [x.name, x.states, x.aiNotes]), [['嵌套屏', ['is-default', 'empty'], 1], ['第二屏ZQ', ['is-default'], 0]])
+  const check = JSON.parse(run('check', file, '--json').out)
+  assert.ok(!check.problems.some((p) => /第 1 屏缺 \.screen /.test(p.msg + ' ')), JSON.stringify(check.problems))
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('screens 打印的屏名原样回传给 --screen 就能取到：超长屏名与含换行的屏名同一口径', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-name-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  const long = '长'.repeat(130)
+  assert.equal(run('slot', file, '--set', 'screens', '--text', [wrapOf(long, '<p>甲ZQL</p>'), wrapOf('行一\n行二', '<p>乙ZQL</p>')].join('\n')).code, 0)
+  const names = JSON.parse(run('screens', file, '--json').out).map((x) => x.name)
+  assert.deepEqual(names, ['长'.repeat(120), '行一 行二'])
+  const text = run('screens', file).out
+  names.forEach((n) => assert.ok(text.includes(`. ${n} · `), '文本输出与 --json 的屏名 MUST 一致：' + n))
+  assert.match(run('extract', file, '--screen', names[0]).out, /甲ZQL/)
+  assert.match(run('extract', file, '--screen', names[1]).out, /乙ZQL/)
+  rmSync(dir, { recursive: true, force: true })
+})
+
 test('import preview.mjs 不产生副作用（不跑 CLI）', () => {
   const r = spawnSync(process.execPath,
     ['--input-type=module', '-e', `import(${JSON.stringify(pathToFileURL(script).href)}).then(() => console.log('imported-ok'))`], // Windows 上裸绝对路径不是合法 ESM 说明符

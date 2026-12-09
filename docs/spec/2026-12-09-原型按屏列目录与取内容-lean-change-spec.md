@@ -11,7 +11,7 @@ authority_refs:
 
 - **Issue / 链接**：N/A（拍板人在会话中提出）
 - **Owner**：weidwonder
-- **写作进度**：In Progress
+- **写作进度**：Ready
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
 
 ## 改什么（现状 → 期望）
