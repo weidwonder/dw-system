@@ -28,7 +28,7 @@
 
 ### 内部
 
-- `test/` —— 测试在文件权限不生效的环境里（目录带继承 ACL，或以 root 运行）`chmod 000` 造不出读不出的卡片，`ctx-domain-cards` 与 `ctx-dependency-cards` 的 unreadable 两条用例因此恒红；改用悬空软链接造读不出的卡，任何用户身份下都真跑，只有本机不许建符号链接时跳过并写明原因。
+- `test/` —— 目录带继承 ACL 的环境里 `chmod 000` 造不出读不出的卡片，`ctx-domain-cards` 与 `ctx-dependency-cards` 的 unreadable 两条用例因此恒红（root 下则一直跳过）；改用悬空软链接造读不出的卡，任何用户身份下都真跑，只有本机不许建符号链接时跳过并写明原因。
 
 ## 4.1.0 — 2026-12-08
 
