@@ -50,6 +50,7 @@
 - **[原型局域网多人批注 · 顶层架构](./spec/2026-12-04-dw-system-原型局域网多人批注-overview.md)** — 页面只交批注、服务合并写回；serve 与 share 共用协议；锚点序号戳、跨进程写入锁、等待命令；既有系统清单与 A/B 核查。
 - **[原型局域网多人批注 · 技术 spec](./spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md)** — FR-001–033 / AC-001–037：/__anno/ 四端点、prd-annotations@2、合并与定位、署名与改删权限、--ask-ai 开关、页面保存状态机、R11 修法、兼容取舍表。
 - **[原型批注接口前缀](./spec/2026-12-09-原型批注接口前缀-lean-change-spec.md)** — 页面按服务注入的 `anno-base` meta 找批注接口，`page` 相对预览根；`renderServedPage` 注入它，读不到退回根路径；供挂在路径前缀下的预览服务（agent-portal 公网预览）使用。
+- **[原型目录导航 · Lean Change Spec](./spec/2026-12-09-原型目录导航-lean-change-spec.md)** — 原型页右上角常驻屏目录：列出各屏、点一项跳过去并高亮、标出当前在看的屏。
 
 ## 进行中的计划（`docs/plan/`）
 
