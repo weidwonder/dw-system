@@ -33,7 +33,7 @@ authority_refs:
 
 ## 具体改动点
 
-- `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js` —— 运行时生成目录按钮与列表，带 `data-anno-rt` 标记，与工具栏同属运行时界面。放在批注框架这一区，是因为 `serve` / `share` 只替换批注框架的 CSS 与 JS 两区（`preview.mjs#renderServedPage`），放在别处既有原型拿不到。
+- `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js` —— 运行时生成目录按钮与列表，带 `data-anno-rt` 标记，与工具栏同属运行时界面。选元素模式下点到任何带 `data-anno-rt` 的框架界面（工具栏、弹窗、图钉、目录）都放行，不当批注对象：页面没有画布、整页被当作画布时，工具栏也不会再被当成批注对象。放在批注框架这一区，是因为 `serve` / `share` 只替换批注框架的 CSS 与 JS 两区（`preview.mjs#renderServedPage`），放在别处既有原型拿不到。
 - `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.css` —— 目录的样式，只用私有 class 与主题 token。
 - `test/` 下原型框架相关测试 —— 补本页验收项对应的用例。
 - 相关现行文档与卡片（`dw-prd` 的 `原型批注框架.md` / `UI原型纪律.md`、`engineering-context/cards/dw-system/原型工具.md` 等）—— 若它们列举了容器提供的界面能力，补上目录一项。
