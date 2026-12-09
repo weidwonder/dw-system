@@ -13,7 +13,7 @@ authority_refs:
 
 ### [2026-12-09] 全量测试里两条 unreadable 用例恒红：chmod 000 后卡片照样读得出
 
-- 根因：`test/ctx-domain-cards.test.mjs` 与 `test/ctx-dependency-cards.test.mjs` 的 unreadable 用例用 `chmod 000` 造读不出的卡片，只在 Windows 与 root 下跳过。本座位的目录带继承 ACL（`ls -le` 显示 `inherited allow read`），`chmod 000` 后进程仍读得出，`cards.js#unreadableCards` 如实没报，断言落空。被测代码无误。
+- 根因：`test/ctx-domain-cards.test.mjs` 与 `test/ctx-dependency-cards.test.mjs` 的 unreadable 用例用 `chmod 000` 造读不出的卡片，只在 Windows 与 root 下跳过。`os.tmpdir()` 所在目录带继承 ACL（`ls -le` 显示 `inherited allow read`），`chmod 000` 后进程仍读得出，`cards.js#unreadableCards` 如实没报，断言落空。被测代码无误。
 - 处理方案：两条用例改用悬空软链接替换卡片文件：`readFileSync` 恒抛错，与权限读不出走同一个 `catch`，不受 ACL 与用户身份影响；建符号链接被拒（`EPERM`）时 `t.skip` 写明原因。造样本前先断言"读得出时不判"。`test/AGENTS.md` §写闸的约定 记一条造读不出文件的写法。
 - 修复版本：4.1.0 之后的未发布改动（仅测试）。
 - 回归测试：两条用例本身。反向自检：让 `unreadableCards` 读不出时不记录，两条均变红；撤掉转绿。
