@@ -79,7 +79,7 @@ agent-portal 的 prd 场景把原型经门户 `/pv/<预览密钥>/` 转发到公
 ## 如何验证
 
 - [x] `node --test test/*.test.mjs`：655 条，649 过；失败的 2 条（`ctx-dependency-cards`、`ctx-domain-cards` 的 unreadable 用例）在 main 上同样失败，与本次无关。
-- [x] 代码评审门：对象面 P + K，轴 A/B/C 一组、D 一组；首轮 D 轴 P1 三条（本页模板节与过稿记录、12-04 eng-spec 的 page 定义）已改，A/B/C 无 P0/P1、P2 已处置大半；复核轮两组均无 P0/P1（2026-12-09）。
+- [x] 代码评审门：对象面 P + K，轴 A/B/C 一组、D 一组；首轮 D 轴 P1 三条（本页模板节与过稿记录、12-04 eng-spec 的 page 定义）已改，A/B/C 无 P0/P1、P2 已处置大半；复核轮两组均无 P0/P1（2026-12-09）。第三轮（本页记拍板结论，范围 `8346bfe..HEAD`，只改 docs/，轴 {D}）无 P0/P1，提出的 3 条存量 P2（12-04 eng-spec 兼容取舍状态、索引行、overview 子文档路线状态）已改；原始报告在 `.tmp/review/round3/D-dw-system.md`。
 
 ## 回滚方式
 
