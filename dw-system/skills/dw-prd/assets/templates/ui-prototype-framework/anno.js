@@ -1766,13 +1766,18 @@
       return best < 0 ? 0 : best;
     }
 
-    function navMark() {
+    // 此刻的当前屏序号（从 0 起），按页面实际几何走 navCurrent。
+    function navNow() {
       var boxes = navWraps.map(function (w) {
         var r = w.getBoundingClientRect();
         var name = w.querySelector(".device-name");
         return { left: r.left, nameTop: name ? name.getBoundingClientRect().top : r.top };
       });
-      var cur = navCurrent(boxes, navInset(false), window.innerHeight);
+      return navCurrent(boxes, navInset(false), window.innerHeight);
+    }
+
+    function navMark() {
+      var cur = navNow();
       navItems.forEach(function (b, i) {
         if (i === cur) b.setAttribute("aria-current", "true");
         else b.removeAttribute("aria-current");
@@ -1804,6 +1809,9 @@
       var wrap = navWraps[i];
       var head = wrap.querySelector(".device-name") || wrap;
       var y = window.pageYOffset + head.getBoundingClientRect().top - navInset(true) - 12;
+      var from = histStep();
+      histDrop();
+      if (from.screen !== i) histRecord(from);
       navOpen(false);
       window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
       navWraps.forEach(function (w) { w.removeAttribute("data-anno-flash"); });
@@ -1812,11 +1820,98 @@
       navFlashTimer = window.setTimeout(function () { wrap.removeAttribute("data-anno-flash"); }, 1500);
     }
 
+    /* 后退 / 前进：目录按钮左边两个按钮，回到跳屏之前停留的滚动位置 */
+
+    // 一步 = 跳屏之前的 { x, y, screen }：滚动位置与当时的当前屏序号。记录只在本页内存里，刷新即清空。
+    // 记一步的两条路：点目录项跳到别的屏（navJump）；在原型页面上点击（框架自身界面 [data-anno-rt] 除外）之后
+    // 页面滚到了另一屏。点击时在捕获阶段记下点击前的位置，原型自己的点击处理还没动滚动条；
+    // 1.5 秒内要有滚动，滚动停 150ms 算停下（平滑滚动要等它滚完），到 1.5 秒还在滚就按那一刻判；
+    // 停下时当前屏变了才记。点击后用滚轮或触屏接手滚动，这次点击作废。没有点击的滚动一律不记。
+    // 后退 / 前进的按钮在 [data-anno-rt] 里，点它们不起检测，并作废在途的检测：它们引起的滚动不成新的一步。
+    var HIST_MAX = 50;
+    var HIST_WAIT = 1500;
+    var HIST_QUIET = 150;
+    var histBack = [];
+    var histFwd = [];
+    var histBackBtn = null;
+    var histFwdBtn = null;
+    var histClick = null;
+
+    function histStep() {
+      return { x: window.pageXOffset, y: window.pageYOffset, screen: navNow() };
+    }
+
+    function histPush(stack, step) {
+      stack.push(step);
+      if (stack.length > HIST_MAX) stack.shift();
+    }
+
+    // 新的一步进后退记录，前进记录清空。
+    function histRecord(step) {
+      histPush(histBack, step);
+      histFwd = [];
+      histPaint();
+    }
+
+    // 两个按钮的可用状态与提示；提示只写进 title，屏名按纯文本。
+    function histPaint() {
+      [[histBackBtn, histBack, "后退到："], [histFwdBtn, histFwd, "前进到："]].forEach(function (p) {
+        var top = p[1][p[1].length - 1];
+        p[0].disabled = !top;
+        p[0].title = top ? p[2] + navLabel(navWraps[top.screen], top.screen) : "";
+      });
+    }
+
+    // 作废在途的点击检测。
+    function histDrop() {
+      if (!histClick) return;
+      window.clearTimeout(histClick.wait);
+      window.clearTimeout(histClick.quiet);
+      histClick = null;
+    }
+
+    // 结算在途的点击检测：滚过且当前屏变了，记点击前的位置为一步。
+    function histSettle() {
+      var c = histClick;
+      histDrop();
+      if (c && c.moved && navNow() !== c.from.screen) histRecord(c.from);
+    }
+
+    function histWatch() {
+      histSettle();
+      histClick = { from: histStep(), moved: false, quiet: 0 };
+      histClick.wait = window.setTimeout(histSettle, HIST_WAIT);
+    }
+
+    // from 栈顶是要去的位置，此刻的位置进 to 栈。
+    function histGo(from, to) {
+      var step = from.pop();
+      if (!step) return;
+      histDrop();
+      histPush(to, histStep());
+      window.scrollTo({ left: step.x, top: step.y });
+      histPaint();
+    }
+
+    function histButton(label, text, onClick) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "anno-btn anno-btn--outline anno-btn--icon anno-nav__step";
+      b.setAttribute("aria-label", label);
+      b.textContent = text;
+      b.addEventListener("click", onClick);
+      return b;
+    }
+
     function buildNav() {
       if (navWraps.length < 2) return;
       nav = document.createElement("div");
       nav.className = "anno-nav";
       nav.setAttribute("data-anno-rt", "");
+      var row = document.createElement("div");
+      row.className = "anno-nav__row";
+      histBackBtn = histButton("后退", "‹", function () { histGo(histBack, histFwd); });
+      histFwdBtn = histButton("前进", "›", function () { histGo(histFwd, histBack); });
       navBtn = document.createElement("button");
       navBtn.type = "button";
       navBtn.className = "anno-btn anno-btn--outline anno-nav__btn";
@@ -1843,9 +1938,13 @@
         navList.appendChild(li);
         return item;
       });
-      nav.appendChild(navBtn);
+      row.appendChild(histBackBtn);
+      row.appendChild(histFwdBtn);
+      row.appendChild(navBtn);
+      nav.appendChild(row);
       nav.appendChild(navList);
       document.body.appendChild(nav);
+      histPaint();
 
       navBtn.addEventListener("click", function () { navOpen(navList.hidden); });
       // 捕获阶段：拾取模式在画布上拦掉了冒泡，点画布也要能收起列表。
@@ -1860,6 +1959,20 @@
         if (!navList.hidden) navMark();
       }, { passive: true });
       window.addEventListener("resize", navPlace);
+      // 捕获阶段：原型自己的点击处理在它之后才跑，拦掉冒泡的也照样收得到。
+      document.addEventListener("click", function (e) {
+        var t = e.target;
+        if (t && t.nodeType === 1 && t.closest("[data-anno-rt]")) return;
+        histWatch();
+      }, true);
+      window.addEventListener("scroll", function () {
+        if (!histClick) return;
+        histClick.moved = true;
+        window.clearTimeout(histClick.quiet);
+        histClick.quiet = window.setTimeout(histSettle, HIST_QUIET);
+      }, { passive: true });
+      window.addEventListener("wheel", histDrop, { passive: true });
+      window.addEventListener("touchmove", histDrop, { passive: true });
       navPlace();
     }
 
