@@ -1298,8 +1298,12 @@ class NavEl {
   }
   get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.text }
   set textContent(v) { this.children = []; this.text = String(v) }
-  // 屏名只许用 textContent 写：目录一段碰 innerHTML 就当场抛错
-  set innerHTML(v) { throw new Error('屏目录 MUST NOT 用 innerHTML 写入：' + String(v)) }
+  // 屏名只许用 textContent 写：目录一段用 innerHTML 写框架图标串（ico）以外的任何东西都当场抛错
+  set innerHTML(v) {
+    if (!/^<svg class="icon"><use href="#i-[\w-]+"\/><\/svg>$/.test(v)) throw new Error('屏目录 MUST NOT 用 innerHTML 写入：' + String(v))
+    this.children = []
+    this.html = v
+  }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c }
   setAttribute(k, v) { this.attrs.set(k, String(v)) }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
@@ -1331,6 +1335,8 @@ function bootNav(names) {
   const timers = new Map()
   let nextTimer = 1
   const scrolls = []
+  const rafs = new Map()
+  let clock = 0
   const canvas = new NavEl('div')
   const wraps = names.map((n) => {
     const w = canvas.appendChild(new NavEl('section'))
@@ -1354,7 +1360,10 @@ function bootNav(names) {
     innerHeight: 900,
     pageXOffset: 0,
     pageYOffset: 0,
-    scrollTo: (o) => { scrolls.push({ ...o }) },
+    // 两种调用都收：scrollTo({ left, top }) 与 scrollTo(x, y)。onScrollTo 由用例按需挂上，让位置与几何随之变
+    scrollTo: (a, b) => { const o = typeof a === 'object' ? { ...a } : { left: a, top: b }; scrolls.push(o); if (win.onScrollTo) win.onScrollTo(o) },
+    requestAnimationFrame: (f) => { const id = nextTimer++; rafs.set(id, f); return id },
+    cancelAnimationFrame: (id) => { rafs.delete(id) },
     getComputedStyle: (el) => ({ top: el.cssTop }),
     setTimeout: (f, ms) => { const id = nextTimer++; timers.set(id, { f, ms }); return id },
     clearTimeout: (id) => { timers.delete(id) },
@@ -1363,16 +1372,17 @@ function bootNav(names) {
   const document = {
     body,
     createElement: (t) => new NavEl(t),
+    documentElement: { clientWidth: 1200, clientHeight: 900 },
     getElementById: (id) => (id === 'proto-notes-panel' ? panel : null),
     // 记下第三个参数：目录"点外部收起"的监听必须在捕获阶段，见收起用例
     addEventListener: (t, f, opt) => { (docListeners[t] ||= []).push({ f, capture: isCapture(opt) }) },
   }
   const ctx = { CANVAS: canvas, bar, document, window: win }
   // screenOf（批注记录的所在屏）在目录一段之外，一起加载，与目录共用同一个 screenName
-  vm.runInNewContext(navSrc + '\n' + cut(pageSrc, 'function screenOf(', '\n') + '\nthis.navCurrent = navCurrent; this.screenOf = screenOf;', ctx)
+  vm.runInNewContext(navSrc + '\n' + cut(pageSrc, 'function screenOf(', '\n') + '\n' + cut(pageSrc, 'function ico(', '\n\n') + '\nthis.navCurrent = navCurrent; this.screenOf = screenOf;', ctx)
   const nav = body.children[0] || null
   const page = {
-    ctx, nav, wraps, panel, scrolls, timers, win, docListeners,
+    ctx, nav, wraps, panel, scrolls, timers, rafs, win, docListeners,
     btn: nav && nav.querySelector('.anno-nav__btn'),
     list: nav && nav.querySelector('.anno-nav__list'),
     items: () => (nav ? nav.querySelectorAll('.anno-nav__item') : []),
@@ -1388,6 +1398,13 @@ function bootNav(names) {
     key(k) { (docListeners.keydown || []).forEach((l) => l.f({ key: k })) },
     scroll() { (winListeners.scroll || []).forEach((f) => f()) },
     wheel() { (winListeners.wheel || []).forEach((f) => f()) },
+    touch() { (winListeners.touchmove || []).forEach((f) => f()) },
+    keydown(key, target = body) { (docListeners.keydown || []).forEach((l) => l.f({ key, target })) },
+    mousedown(clientX, clientY) { (docListeners.mousedown || []).forEach((l) => l.f({ clientX, clientY, target: body })) },
+    // 跑一帧动画（时钟前进 dt 毫秒），随后发滚动事件：浏览器在帧里改了滚动位置后才异步派发 scroll
+    frame(dt = 16) { clock += dt; const list = [...rafs]; rafs.clear(); list.forEach(([, f]) => f(clock)); page.scroll() },
+    // 跑到动画结束，返回帧数
+    frames() { let n = 0; while (rafs.size) { page.frame(); assert.ok(++n < 200, '动画停不下来') } return n },
     // 只跑等待时长为 ms 的计时器（各跑一次）
     runTimer(ms) { [...timers].filter(([, t]) => t.ms === ms).forEach(([id, t]) => { if (timers.delete(id)) t.f() }) },
     runTimers() { const list = [...timers.values()]; timers.clear(); list.forEach((t) => t.f()); return list.map((t) => t.ms) },
@@ -1469,7 +1486,8 @@ test('屏目录：点第 4 项平滑滚到第 4 屏，屏名落在工具栏与�
   p.click(p.items()[3])
   assert.equal(p.list.hidden, true, '点完列表收起')
   // 工具栏 sticky 在 0、高 50：屏名停在它下沿再往下 12px
-  assert.deepEqual(p.scrolls.at(-1), { top: 100 + 2000 - 50 - 12, behavior: 'smooth' })
+  p.frames()
+  assert.deepEqual(p.scrolls.at(-1), { left: 0, top: 100 + 2000 - 50 - 12 }, '动画到位后落点准确')
   assert.ok(p.wraps[3].hasAttribute('data-anno-flash'), '落点屏高亮')
   assert.deepEqual(p.wraps.filter((w) => w.hasAttribute('data-anno-flash')).length, 1)
   assert.deepEqual(p.runTimers(), [1500], '高亮约 1.5 秒')
@@ -1480,7 +1498,8 @@ test('屏目录：点第 4 项平滑滚到第 4 屏，屏名落在工具栏与�
   p.panel.offsetHeight = 300
   p.click(p.btn)
   p.click(p.items()[3])
-  assert.deepEqual(p.scrolls.at(-1), { top: 100 + 2000 - 346 - 12, behavior: 'smooth' }, '屏名不被展开的设计说明面板遮住')
+  p.frames()
+  assert.deepEqual(p.scrolls.at(-1), { left: 0, top: 100 + 2000 - 346 - 12 }, '屏名不被展开的设计说明面板遮住')
 
   // 高亮期间跳另一屏：上一屏的高亮立刻去掉，只留一个计时器
   p.click(p.btn)
@@ -1594,10 +1613,10 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
 })
 
 // ---------------------------------------------------------------------------
-// 屏目录旁的后退 / 前进
+// 屏目录旁的后退 / 前进，以及框架自己的平滑滚动
 // spec：docs/spec/2026-12-09-原型屏目录旁的后退与前进-lean-change-spec.md
-// 页面几何：第 i 屏（从 0 起）的屏名在页面纵坐标 i*1000+60；工具栏下沿 50、视口高 900，阅读线约 333，
-// 所以滚动位置 y 在 [i*1000-273, (i+1)*1000-273) 时当前屏是第 i 屏。
+// 默认几何（竖排）：第 i 屏（从 0 起）的屏名在页面纵坐标 i*1000+60；工具栏下沿 50、视口高 900，阅读线约 333，
+// 所以滚动位置 y 在 [i*1000-273, (i+1)*1000-273) 时当前屏是第 i 屏。scrollTo 让位置与几何随之变。
 // ---------------------------------------------------------------------------
 
 function bootHist(names) {
@@ -1606,21 +1625,25 @@ function bootHist(names) {
   p.back = steps.find((b) => b.getAttribute('aria-label') === '后退') || null
   p.fwd = steps.find((b) => b.getAttribute('aria-label') === '前进') || null
   p.at = (y, x = 0) => { p.win.pageYOffset = y; p.win.pageXOffset = x; p.wraps.forEach((_, i) => p.place(i, i * 1000 + 60 - y)) }
+  p.win.onScrollTo = (o) => p.at(o.top, o.left)
   p.at(0)
-  // 原型里的一个按钮（不在框架界面里）
-  p.proto = p.wraps.length ? p.wraps[0].appendChild(new NavEl('button')) : null
-  // 点原型按钮，页面随之滚到 y，滚动停 150ms 算停下
-  p.jump = (y, x = 0) => { p.click(p.proto); p.at(y, x); p.scroll(); p.runTimer(150) }
-  // 让最近一次 scrollTo 生效：位置落到那里，触发滚动事件，滚动停下
-  p.follow = () => { const s = p.scrolls.at(-1); p.at(s.top, s.left || 0); p.scroll(); p.runTimers() }
+  // 第 i 屏里的一个原型按钮（不在框架界面里）
+  const btns = new Map()
+  p.btnIn = (i) => { if (!btns.has(i)) btns.set(i, p.wraps[i].appendChild(new NavEl('button'))); return btns.get(i) }
+  p.proto = p.wraps.length ? p.btnIn(0) : null
+  // 点当前屏里的原型按钮，页面随之滚到 y，滚动停 150ms 算停下
+  p.jump = (y, x = 0) => { p.click(p.btnIn(p.ctx.navNow())); p.at(y, x); p.scroll(); p.runTimer(150) }
+  // 让框架动画跑完（每帧后发滚动事件），再跑掉剩下的计时器
+  p.follow = () => { p.frames(); p.runTimers() }
   p.state = () => [p.back.disabled ? '灰' : p.back.title, p.fwd.disabled ? '灰' : p.fwd.title]
   p.depth = () => [p.ctx.histBack.length, p.ctx.histFwd.length]
+  p.pos = () => [p.win.pageXOffset, p.win.pageYOffset]
   return p
 }
 
 const SHOP = ['登录', '工作台首页', '订单列表', '订单详情', '设置']
 
-test('后退 / 前进：两屏及以上时在目录按钮左边并排出现，初始都变灰；零屏、一屏不出现；都在目录的运行时容器里', () => {
+test('后退 / 前进：两屏及以上时在目录按钮左边并排出现，初始都变灰；零屏、一屏不出现；都在目录的运行时容器里；图标用 sprite', () => {
   for (const names of [[], ['只有一屏']]) assert.equal(bootHist(names).nav, null, names.length + ' 屏的原型 MUST NOT 出现后退 / 前进')
   const p = bootHist(SHOP)
   assert.ok(p.back && p.fwd, '5 屏的原型要出现后退、前进两个按钮')
@@ -1628,22 +1651,33 @@ test('后退 / 前进：两屏及以上时在目录按钮左边并排出现，�
   assert.equal(p.back.closest('[data-anno-rt]'), p.nav, '两个按钮在目录的运行时容器里：保存与副本整个剥掉，拾取模式放行')
   assert.deepEqual(p.state(), ['灰', '灰'], '没有记录时两个按钮都不可点')
   assert.equal(p.back.title, '', '不可点时不提示要去的屏')
+  assert.equal(p.back.html, p.ctx.ico('i-chevron-left'), '与工具栏同一套 sprite（ico）')
+  assert.equal(p.fwd.html, p.ctx.ico('i-chevron-right'))
 })
 
-test('后退 / 前进：点原型按钮跳到别的屏记一步；后退回到原来停留的滚动位置（不只是那屏顶部），前进再回来', () => {
+test('后退 / 前进：点原型按钮跳到别的屏记一步；后退多帧平滑滚回原来停留的位置（x 与 y），至多约 0.3 秒；前进再回来', () => {
   const p = bootHist(SHOP)
   p.at(500, 30)
   // 原型自己的点击处理拦掉冒泡：检测在捕获阶段，照样收得到
-  p.proto.addEventListener('click', (e) => e.stopPropagation())
+  p.btnIn(0).addEventListener('click', (e) => e.stopPropagation())
   p.jump(3000)
   assert.deepEqual(p.state(), ['后退到：登录', '灰'])
+  const before = p.scrolls.length
   p.click(p.back)
-  assert.deepEqual(p.scrolls.at(-1), { left: 30, top: 500 }, '回到第 1 屏中部原来的位置')
-  p.follow()
   assert.deepEqual(p.state(), ['灰', '前进到：订单详情'])
+  const n = p.frames()
+  const ys = p.scrolls.slice(before).map((s) => s.top)
+  assert.ok(n > 3, '多帧逐步滚动，不是一下跳到位（' + n + ' 帧）')
+  assert.ok(n * 16 <= 300 + 32, '约 0.3 秒内到位（' + n + ' 帧）')
+  assert.ok(ys.every((y, k) => k === 0 || y <= ys[k - 1]), '一路往回滚，不来回')
+  assert.ok(ys.some((y) => y > 500 && y < 3000), '中途经过中间位置')
+  assert.deepEqual(p.pos(), [30, 500], '到位后 x、y 都回到第 1 屏中部原来的位置')
+  // ease-out：前一半时间走完四分之三以上的距离（匀速只走一半）
+  assert.ok(3000 - ys[Math.floor((ys.length - 1) / 2)] > 2500 * 0.75, '先快后慢')
+  p.runTimers()
   p.click(p.fwd)
-  assert.deepEqual(p.scrolls.at(-1), { left: 0, top: 3000 })
   p.follow()
+  assert.deepEqual(p.pos(), [0, 3000])
   assert.deepEqual(p.state(), ['后退到：登录', '灰'])
 })
 
@@ -1652,7 +1686,7 @@ test('后退 / 前进：连跳 1→4→2 后连续后退依次回到 4、1，再
   p.at(500)
   p.jump(3000)
   p.jump(1500)
-  const go = (btn) => { p.click(btn); const s = p.scrolls.at(-1); p.follow(); return s.top }
+  const go = (btn) => { p.click(btn); p.follow(); return p.pos()[1] }
   assert.deepEqual([go(p.back), go(p.back)], [3000, 500])
   assert.deepEqual(p.state(), ['灰', '前进到：订单详情'])
   assert.deepEqual([go(p.fwd), go(p.fwd)], [3000, 1500])
@@ -1664,14 +1698,77 @@ test('后退 / 前进：连跳 1→4→2 后连续后退依次回到 4、1，再
   p.click(p.items()[4])
   assert.deepEqual(p.state(), ['后退到：订单详情', '灰'], '目录跳屏记一步，前进记录清空')
   p.follow()
-  assert.deepEqual(p.depth(), [2, 0], '目录跳屏只记一步：点目录项不再起点击检测')
+  assert.deepEqual(p.depth(), [2, 0], '目录跳屏只记一步：点目录项不再起点击检测，动画的滚动也不算')
   p.click(p.btn)
   p.click(p.items()[4])
   p.follow()
   assert.deepEqual(p.depth(), [2, 0], '目录跳到当前屏本身不记')
 })
 
-test('后退 / 前进：只滚不点不记；点了没滚动（含只是版面变了）、滚了没出这一屏、点完改用滚轮接手、1.5 秒内没开始滚，都不记', () => {
+test('后退 / 前进：动画进行中再点后退，此刻位置按动画目标记，新动画从半路接着滚；记录照常', () => {
+  const p = bootHist(SHOP)
+  p.at(500)
+  p.jump(3000)
+  p.jump(1500)
+  p.click(p.back)
+  p.frame()
+  p.frame()
+  const mid = p.pos()[1]
+  assert.ok(mid > 1500 && mid < 3000, '动画在半路')
+  const before = p.scrolls.length
+  p.click(p.back)
+  assert.deepEqual(p.state(), ['灰', '前进到：订单详情'], '前进记录里是上一段动画的目标（第 4 屏），不是半路位置')
+  p.frames()
+  assert.ok(p.scrolls[before].top <= mid && p.scrolls[before].top > 500, '新动画从半路起滚，不先跳回或跳到上一段的目标')
+  assert.deepEqual(p.pos(), [0, 500])
+  p.runTimers()
+  assert.deepEqual([p.depth(), Array.from(p.ctx.histFwd, (s) => s.y)], [[0, 2], [1500, 3000]])
+})
+
+test('框架平滑滚动：用户滚轮、触屏、滚动类按键、按住页面滚动条时立即停下；偏好减少动效时一步到位', () => {
+  const p = bootHist(SHOP)
+  const interrupts = {
+    滚轮: () => p.wheel(),
+    触屏: () => p.touch(),
+    PageDown: () => p.keydown('PageDown'),
+    空格: () => p.keydown(' '),
+    滚动条: () => p.mousedown(1200, 300),
+  }
+  for (const [name, act] of Object.entries(interrupts)) {
+    p.at(500)
+    p.click(p.btn)
+    p.click(p.items()[3])
+    p.frame()
+    p.frame()
+    const mid = p.pos()[1]
+    act()
+    assert.equal(p.rafs.size, 0, name + '：动画停下，不再排下一帧')
+    p.frame()
+    assert.equal(p.pos()[1], mid, name + '：停在用户接手时的位置，不和用户抢')
+  }
+  // 不算用户滚动：输入框里的按键、页面内的按下
+  p.at(500)
+  p.click(p.btn)
+  p.click(p.items()[3])
+  p.frame()
+  const input = p.wraps[0].appendChild(new NavEl('input'))
+  p.keydown('ArrowDown', input)
+  p.keydown('Enter')
+  p.mousedown(600, 300)
+  assert.ok(p.rafs.size > 0, '在输入框里按方向键、按回车、在页面内按下鼠标，动画照常')
+  p.frames()
+
+  // 偏好减少动效
+  const q = bootHist(SHOP)
+  q.win.matchMedia = (m) => ({ matches: m === '(prefers-reduced-motion: reduce)' })
+  q.at(500)
+  q.jump(3000)
+  q.click(q.back)
+  assert.equal(q.rafs.size, 0, '不排动画帧')
+  assert.deepEqual(q.pos(), [0, 500], '直接跳到位')
+})
+
+test('后退 / 前进：只滚不点不记；点了没滚动（含只是版面变了）、滚了没出这一屏、点完用户自己接手滚动、1.5 秒内没开始滚，都不记', () => {
   const p = bootHist(SHOP)
   p.at(2000)
   p.scroll()
@@ -1694,21 +1791,44 @@ test('后退 / 前进：只滚不点不记；点了没滚动（含只是版面�
   p.runTimer(150)
   assert.deepEqual(p.state(), ['灰', '灰'], '滚了但还在同一屏不记')
 
+  const takeovers = {
+    滚轮: () => p.wheel(),
+    触屏: () => p.touch(),
+    End: () => p.keydown('End'),
+    上方向键: () => p.keydown('ArrowUp'),
+    按住页面滚动条: () => p.mousedown(600, 900),
+  }
+  for (const [name, act] of Object.entries(takeovers)) {
+    p.at(500)
+    p.click(p.proto)
+    act()
+    p.at(4000)
+    p.scroll()
+    p.runTimers()
+    assert.deepEqual(p.state(), ['灰', '灰'], '点完用' + name + '接手滚动，这次点击作废')
+  }
+  // 探针：在输入框里按方向键、在页面内按下鼠标不算接手
+  p.at(500)
   p.click(p.proto)
-  p.wheel()
-  p.at(4000)
+  p.keydown('ArrowDown', p.wraps[0].appendChild(new NavEl('textarea')))
+  p.mousedown(600, 300)
+  p.at(3000)
   p.scroll()
-  p.runTimers()
-  assert.deepEqual(p.state(), ['灰', '灰'], '点完用滚轮接手滚动，这次点击作废')
+  p.runTimer(150)
+  assert.deepEqual(p.depth(), [1, 0])
+  p.ctx.histBack.length = 0
+  p.ctx.histPaint()
 
+  p.at(500)
   p.click(p.proto)
   p.runTimer(1500)
-  p.at(500)
+  p.at(3000)
   p.scroll()
   p.runTimers()
   assert.deepEqual(p.state(), ['灰', '灰'], '1.5 秒内没有滚动，之后的滚动不算这次点击的')
 
   // 探针：滚到 1.5 秒还没停，按那一刻的屏判
+  p.at(500)
   p.click(p.proto)
   p.at(3000)
   p.scroll()
@@ -1716,7 +1836,30 @@ test('后退 / 前进：只滚不点不记；点了没滚动（含只是版面�
   assert.deepEqual(p.state(), ['后退到：登录', '灰'])
 })
 
-test('后退 / 前进：它们自己引起的滚动不记成新的一步，也作废在途的点击检测；点框架自身界面不起检测', () => {
+test('后退 / 前进：新的点击先结算上一次；点原型跳屏后马上点目录项，两步都在', () => {
+  const p = bootHist(SHOP)
+  p.at(500)
+  p.click(p.btnIn(0))
+  p.at(3000)
+  p.scroll()
+  // 滚动还没停 150ms，又点了一下（不跳屏）
+  p.click(p.btnIn(3))
+  p.runTimers()
+  assert.deepEqual(Array.from(p.ctx.histBack, (s) => [s.y, s.screen]), [[500, 0]], '上一次点击跳了屏，照样记一步')
+
+  const q = bootHist(SHOP)
+  q.at(500)
+  q.click(q.btnIn(0))
+  q.at(3000)
+  q.scroll()
+  q.click(q.btn)
+  q.click(q.items()[1])
+  q.follow()
+  assert.deepEqual(Array.from(q.ctx.histBack, (s) => [s.y, s.screen]), [[500, 0], [3000, 3]], '先结算在途的点击，再记目录这一步')
+  assert.deepEqual(q.state(), ['后退到：订单详情', '灰'])
+})
+
+test('后退 / 前进：它们与目录引起的动画滚动不记成新的一步；动画中点原型先让动画到位，点击前位置取动画目标', () => {
   const p = bootHist(SHOP)
   p.at(500)
   p.jump(3000)
@@ -1728,19 +1871,57 @@ test('后退 / 前进：它们自己引起的滚动不记成新的一步，也�
   assert.deepEqual(p.depth(), [1, 0], '前进的滚动不进后退记录，也不清空什么')
 
   // 点了原型按钮、滚动还没停时点后退：那次点击作废，后退的滚动也不算它的
-  p.click(p.proto)
+  p.click(p.btnIn(3))
   p.click(p.back)
   p.follow()
   assert.deepEqual(p.depth(), [0, 1])
+
+  // 前进动画进行中点了原型按钮：动画直接到位，点击前位置是动画目标（第 4 屏），不是半路
+  p.click(p.fwd)
+  p.frame()
+  p.click(p.btnIn(3))
+  assert.equal(p.rafs.size, 0, '动画停下')
+  assert.deepEqual(p.pos(), [0, 3000], '直接到动画目标')
+  p.at(1500)
+  p.scroll()
+  p.runTimer(150)
+  assert.deepEqual(Array.from(p.ctx.histBack, (s) => [s.y, s.screen]), [[500, 0], [3000, 3]])
 
   // 点工具栏等框架界面后页面滚了（如展开设计说明面板）：不记
   const ui = p.ctx.document.body.appendChild(new NavEl('div'))
   ui.setAttribute('data-anno-rt', '')
   p.click(ui.appendChild(new NavEl('button')))
-  p.at(2000)
+  p.at(4000)
   p.scroll()
   p.runTimers()
-  assert.deepEqual(p.depth(), [0, 1])
+  assert.deepEqual(p.depth(), [2, 0])
+})
+
+test('后退 / 前进：一行排多屏时，提示的来源屏是点击所在的那屏，点在屏外取当前屏；同一行内跳不记', () => {
+  const names = ['A1', 'A2', 'A3', 'B1', 'B2', 'B3']
+  const p = bootHist(names)
+  // 每行 3 屏：第 i 屏在第 floor(i/3) 行、第 i%3 列
+  p.at = (y, x = 0) => { p.win.pageYOffset = y; p.win.pageXOffset = x; p.wraps.forEach((_, i) => p.place(i, Math.floor(i / 3) * 1000 + 60 - y, (i % 3) * 400)) }
+  p.at(100)
+  assert.equal(p.ctx.navNow(), 0, '一行里当前屏是最左那屏')
+  p.click(p.btnIn(2))
+  p.at(1000)
+  p.scroll()
+  p.runTimer(150)
+  assert.deepEqual(p.state(), ['后退到：A3', '灰'], '来源屏是点的第 3 屏，不是该行最左的第 1 屏')
+
+  const outside = p.ctx.CANVAS.appendChild(new NavEl('div'))
+  p.click(outside)
+  p.at(100)
+  p.scroll()
+  p.runTimer(150)
+  assert.deepEqual(p.state(), ['后退到：B1', '灰'], '点在屏外时来源屏取当前屏')
+
+  p.click(p.btnIn(0))
+  p.at(150, 300)
+  p.scroll()
+  p.runTimer(150)
+  assert.deepEqual(p.depth(), [2, 0], '同一行内滚动，当前屏没变，不记')
 })
 
 test('后退 / 前进：后退记录至多 50 步，超出丢最旧的', () => {
@@ -1759,5 +1940,4 @@ test('后退 / 前进：提示里的屏名按纯文本，HTML 特殊字符不注
   p.jump(2000)
   assert.deepEqual(p.state(), ['后退到：第 2 屏', '灰'])
   assert.equal(p.nav.all().filter((e) => e.tagName === 'B').length, 0, '屏名里的标签 MUST NOT 变成元素')
-  assert.deepEqual([p.back.textContent, p.fwd.textContent], ['‹', '›'])
 })
