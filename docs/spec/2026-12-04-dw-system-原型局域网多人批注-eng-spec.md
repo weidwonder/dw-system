@@ -324,7 +324,7 @@ authority_refs:
 4. 对 `SCREENS` 区用 §4.3 的扫描器逐个开始标签，在标签名之后插入 ` data-anno-pos="<序号>:<指纹>"`。从后往前插，前面的偏移不受影响。
 5. 版面哈希不放响应头：页面从状态端点的 `layout` 取（§3.1），以它作为同步请求的 `layout`。
 
-与其它命令不冲突：替换只发生在响应里，磁盘不变；`check`、`slot`、`extract`、`annotations` 读的都是磁盘。页面在 `file:` 协议下保存整份文档（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#serialize）时不经过本服务，页面里也就没有序号戳与新框架；页面经本服务打开后点"下载副本"，副本里是新框架，序号戳由 `serialize` 剥掉。
+与其它命令不冲突：替换只发生在响应里，磁盘不变；`check`、`slot`、`extract`、`annotations` 读的都是磁盘。页面在 `file:` 协议下保存整份文档（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#serialize）时不经过本服务，页面里也就没有序号戳与新框架；页面经本服务打开后点"下载副本"，副本里是新框架，序号戳与 `anno-base` meta 由 `serialize` 剥掉。
 
 ### 4.3 标签扫描器与指纹
 
