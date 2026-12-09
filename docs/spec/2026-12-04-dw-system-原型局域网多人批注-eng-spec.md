@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-04'
+last_confirmed: '2026-12-09'
 authority_refs:
   - 'preview.mjs 的 serve / share / import / wait 子命令与参数'
   - 'preview.mjs HTTP 服务：/__anno/status、/__anno/sync、/__anno/ask、/__anno/wait 四个端点的请求与响应形状，POST /save 回 410'

@@ -346,6 +346,7 @@
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-hit]"), function (n) { n.removeAttribute("data-anno-hit"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-pos]"), function (n) { n.removeAttribute("data-anno-pos"); });
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-flash]"), function (n) { n.removeAttribute("data-anno-flash"); });
       // 运行时点过的状态不能烘进文件：否则这份原型以后每次打开都停在错误态。
       Array.prototype.forEach.call(clone.querySelectorAll(".screen"), function (el) {
         Array.prototype.slice.call(el.classList).forEach(function (c) {
@@ -646,6 +647,7 @@
       if (showAsk) {
         bar.querySelector(".anno-ask-hint").textContent = askNote;
       }
+      navPlace();
     }
 
     function flash(msg) {
@@ -673,6 +675,7 @@
         if (!panel) return;
         panel.hidden = !panel.hidden;
         btn.setAttribute("aria-pressed", String(!panel.hidden));
+        navPlace();
       }
       else if (act === "copy" || act === "b-copy") copyJson();
       else if (act === "b-download") download();
@@ -1594,11 +1597,14 @@
       if (!picking) return;
       clearHit();
       var el = e.target;
-      if (el && el.nodeType === 1 && !el.closest(".anno-pin")) el.setAttribute("data-anno-hit", "");
+      if (el && el.nodeType === 1 && !el.closest("[data-anno-rt]")) el.setAttribute("data-anno-hit", "");
     });
 
     CANVAS.addEventListener("click", function (e) {
       if (!picking) return;
+      // 图钉以外的框架运行时界面（工具栏、弹窗、目录）放行自己的点击，不当批注对象：画布退回 body 时它们也在画布里。
+      // 图钉走下面的拦截分支：拦掉事件、不冒泡到宿主、不新建批注。
+      if (e.target && e.target.nodeType === 1 && e.target.closest("[data-anno-rt]") && !e.target.closest(".anno-pin")) return;
       e.preventDefault();
       e.stopPropagation();
       var el = e.target;
@@ -1607,11 +1613,7 @@
       openOrNewNote(el);
     }, true);
 
-    function screenOf(el) {
-      var wrap = el.closest(".device-wrap");
-      var name = wrap && wrap.querySelector(".device-name");
-      return name ? name.textContent.trim() : "";
-    }
+    function screenOf(el) { return screenName(el.closest(".device-wrap")); }
 
     function labelOf(el) {
       var t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
@@ -1694,6 +1696,156 @@
       place(pop, el);
       ta.focus();
     }
+
+    /* ---------- 屏目录：右上角常驻按钮，点开列出每一屏，点一项滚过去 ---------- */
+
+    // 目录是查看用的运行时界面：节点带 data-anno-rt，保存与副本时整个剥掉；落点高亮的属性由 serialize() 去掉。
+    // 屏少于两个时不建。
+    var navWraps = Array.prototype.slice.call(CANVAS.querySelectorAll(".device-wrap"));
+    var nav = null;
+    var navBtn = null;
+    var navList = null;
+    var navItems = [];
+    var navFlashTimer = 0;
+
+    // 一屏的屏名：该屏左上角 .device-name 的文字，去首尾空白；没有屏或没有屏名给空串。批注记的所在屏与目录共用它。
+    function screenName(wrap) {
+      var el = wrap && wrap.querySelector(".device-name");
+      return el ? el.textContent.trim() : "";
+    }
+
+    // 列表项的屏名，空名写"第 N 屏"。返回纯文本，调用方只用 textContent 写。
+    function navLabel(wrap, i) {
+      return screenName(wrap) || "第 " + (i + 1) + " 屏";
+    }
+
+    // 顶部被框架界面占住到哪儿（视口坐标）：工具栏，加上展开时的设计说明面板。两者都是 sticky：
+    // stuck 为真时按滚动后停住的位置（CSS 的 top 加自身高度）算，滚动落点用它；否则按当前位置算。
+    function navInset(stuck) {
+      var y = 0;
+      [bar, document.getElementById("proto-notes-panel")].forEach(function (el) {
+        if (!el || el.hidden) return;
+        var b = stuck
+          ? (parseFloat(window.getComputedStyle(el).top) || 0) + el.offsetHeight
+          : el.getBoundingClientRect().bottom;
+        if (b > y) y = b;
+      });
+      return y;
+    }
+
+    // 当前屏按阅读线判：阅读线 = 顶部遮挡下沿 inset + (视口高 viewH − inset) / 3。屏名上沿不低于阅读线的屏里
+    // 取上沿最大（最靠下）的那一行，同一行（上沿相差不超过 2px）取最左；没有屏越过阅读线时取第 1 屏。
+    // boxes[i] 是第 i 屏的 { nameTop, left }（视口坐标）。上一屏底部还露在顶部时，越过阅读线的下一屏已算当前。
+    function navCurrent(boxes, inset, viewH) {
+      var line = inset + (viewH - inset) / 3;
+      var best = -1;
+      boxes.forEach(function (b, i) {
+        if (b.nameTop > line) return;
+        if (best < 0) { best = i; return; }
+        var dy = b.nameTop - boxes[best].nameTop;
+        if (dy > 2 || (dy >= -2 && b.left < boxes[best].left)) best = i;
+      });
+      return best < 0 ? 0 : best;
+    }
+
+    function navMark() {
+      var boxes = navWraps.map(function (w) {
+        var r = w.getBoundingClientRect();
+        var name = w.querySelector(".device-name");
+        return { left: r.left, nameTop: name ? name.getBoundingClientRect().top : r.top };
+      });
+      var cur = navCurrent(boxes, navInset(false), window.innerHeight);
+      navItems.forEach(function (b, i) {
+        if (i === cur) b.setAttribute("aria-current", "true");
+        else b.removeAttribute("aria-current");
+      });
+    }
+
+    // 按钮贴在工具栏与展开的设计说明面板下方；两者高度会变（横幅、换行、面板开合），每次重算。
+    // 面板很长时下沿可能在视口外，按钮至多压到视口底部上方 16px，不掉出视口。
+    // 列表默认在按钮下方展开；下方放不下 120px、上方更宽时改在按钮上方展开，高度取按钮上沿到工具栏下沿
+    // 再各让出 6px 与 8px 的空间。设计说明面板层级低于目录，向上展开时列表盖在面板上。
+    function navPlace() {
+      if (!nav) return;
+      var top = Math.min(navInset(false) + 8, window.innerHeight - navBtn.offsetHeight - 16);
+      var below = window.innerHeight - top - 56;
+      var above = top - 6 - ((bar && !bar.hidden ? bar.getBoundingClientRect().bottom : 0) + 8);
+      var up = below < 120 && above > below;
+      nav.style.top = top + "px";
+      navList.className = up ? "anno-nav__list anno-nav__list--up" : "anno-nav__list";
+      navList.style.maxHeight = Math.max(120, up ? above : below) + "px";
+    }
+
+    function navOpen(on) {
+      navList.hidden = !on;
+      navBtn.setAttribute("aria-expanded", String(on));
+      if (on) navMark();
+    }
+
+    function navJump(i) {
+      var wrap = navWraps[i];
+      var head = wrap.querySelector(".device-name") || wrap;
+      var y = window.pageYOffset + head.getBoundingClientRect().top - navInset(true) - 12;
+      navOpen(false);
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+      navWraps.forEach(function (w) { w.removeAttribute("data-anno-flash"); });
+      wrap.setAttribute("data-anno-flash", "");
+      window.clearTimeout(navFlashTimer);
+      navFlashTimer = window.setTimeout(function () { wrap.removeAttribute("data-anno-flash"); }, 1500);
+    }
+
+    function buildNav() {
+      if (navWraps.length < 2) return;
+      nav = document.createElement("div");
+      nav.className = "anno-nav";
+      nav.setAttribute("data-anno-rt", "");
+      navBtn = document.createElement("button");
+      navBtn.type = "button";
+      navBtn.className = "anno-btn anno-btn--outline anno-nav__btn";
+      navBtn.setAttribute("aria-expanded", "false");
+      navBtn.textContent = "目录 · " + navWraps.length + " 屏";
+      navList = document.createElement("ol");
+      navList.className = "anno-nav__list";
+      navList.hidden = true;
+      navItems = navWraps.map(function (wrap, i) {
+        var item = document.createElement("button");
+        item.type = "button";
+        item.className = "anno-nav__item";
+        var no = document.createElement("span");
+        no.className = "anno-nav__no";
+        no.textContent = String(i + 1);
+        var name = document.createElement("span");
+        name.className = "anno-nav__name";
+        name.textContent = navLabel(wrap, i);
+        item.appendChild(no);
+        item.appendChild(name);
+        item.addEventListener("click", function () { navJump(i); });
+        var li = document.createElement("li");
+        li.appendChild(item);
+        navList.appendChild(li);
+        return item;
+      });
+      nav.appendChild(navBtn);
+      nav.appendChild(navList);
+      document.body.appendChild(nav);
+
+      navBtn.addEventListener("click", function () { navOpen(navList.hidden); });
+      // 捕获阶段：拾取模式在画布上拦掉了冒泡，点画布也要能收起列表。
+      document.addEventListener("click", function (e) {
+        if (!navList.hidden && !nav.contains(e.target)) navOpen(false);
+      }, true);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !navList.hidden) navOpen(false);
+      });
+      window.addEventListener("scroll", function () {
+        navPlace();
+        if (!navList.hidden) navMark();
+      }, { passive: true });
+      window.addEventListener("resize", navPlace);
+      navPlace();
+    }
+
+    buildNav();
 
     /* ---------- 启动 ---------- */
 

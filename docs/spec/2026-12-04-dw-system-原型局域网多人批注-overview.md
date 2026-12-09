@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-08'
+last_confirmed: '2026-12-09'
 authority_refs:
   - '原型预览服务与局域网共享的职责分界：页面只提交批注数据，原型文件只由服务端与命令行改写'
   - '批注写入协议 /__anno/ 前缀下四个端点的集成契约与批注数据 prd-annotations@2'
