@@ -154,8 +154,8 @@
       bottom: auto !important;
       left: auto !important;
       /* 层级 1：压过没有层级的兄弟元素，又低于纪律要求浮层显式写的 2 及以上，所以弹窗、抽屉盖住
-         宿主时也盖住图钉。同时低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
-         / .anno-pop(1000) / .anno-cursor(1100)，不会遮住框架自己的 UI。 */
+         宿主时也盖住图钉；也低于批注框架自身的每一层，不会遮住框架自己的 UI。浮层层级的区间与
+         框架自留层见 UI原型纪律.md §8.4。 */
       z-index: 1 !important;
       display: flex !important;
       align-items: center !important;
@@ -315,7 +315,70 @@
 
     .anno-note__text { margin: 0 0 10px; padding: 8px 10px; border-left: 2px solid var(--primary); background: var(--muted); border-radius: var(--radius-sm); word-break: break-word; }
 
-    @media print { .anno-bar, .anno-pop, .anno-cursor { display: none !important; } }
+    /* 屏目录：右上角常驻，top 由 anno.js 按工具栏与展开的设计说明面板的下沿算。层级高于设计说明面板
+       与产出方浮层的上限、低于工具栏与弹窗；图钉（1）盖不住它。 */
+    .anno-nav {
+      position: fixed;
+      top: 56px;
+      right: 16px;
+      z-index: 895;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 13px;
+    }
+
+    .anno-nav__btn { box-shadow: var(--shadow-sm); }
+
+    .anno-nav__list {
+      box-sizing: border-box;
+      width: 260px;
+      max-width: calc(100vw - 32px);
+      margin: 0;
+      padding: 6px;
+      overflow: auto;
+      list-style: none;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: var(--shadow-lg);
+    }
+
+    /* 按钮下方放不下时由 anno.js 加上：列表改在按钮上方展开 */
+    .anno-nav__list--up { position: absolute; right: 0; bottom: calc(100% + 6px); }
+
+    .anno-nav__item {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      box-sizing: border-box;
+      width: 100%;
+      margin: 0;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      line-height: 1.4;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .anno-nav__item:hover { background: var(--accent); color: var(--accent-foreground); }
+    .anno-nav__item:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+    .anno-nav__item[aria-current] { background: color-mix(in oklab, var(--primary) 12%, transparent); color: var(--primary); font-weight: 600; }
+    .anno-nav__no { flex: none; min-width: 1.6em; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+    .anno-nav__name { flex: 1 1 auto; word-break: break-word; }
+
+    /* 目录跳转的落点屏：短暂描边，约 1.5 秒后由 anno.js 去掉属性 */
+    [data-anno-flash] { outline: 3px solid var(--ring); outline-offset: 6px; border-radius: var(--radius-lg); }
+
+    @media print { .anno-bar, .anno-pop, .anno-cursor, .anno-nav { display: none !important; } }
   
     /* ────────── 批注框架自用控件（私有，不属于产出方可用的样式面） ──────────
        工具栏与弹窗此前借用 DESIGN-SYSTEM 的 .btn / .card-content。2.12.0 起外观层
