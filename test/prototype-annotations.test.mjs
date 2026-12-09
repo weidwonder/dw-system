@@ -1283,6 +1283,7 @@ const isCapture = (opt) => opt === true || !!(opt && opt.capture)
 class NavEl {
   constructor(tag) {
     this.tagName = tag.toUpperCase()
+    this.nodeType = 1
     this.children = []
     this.parentNode = null
     this.attrs = new Map()
@@ -1306,10 +1307,11 @@ class NavEl {
   removeAttribute(k) { this.attrs.delete(k) }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f) }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false }
-  // 同 querySelectorAll，只认单个 .class：screenOf 用它找所在屏
+  // 只认单个 .class 或单个 [属性]：screenOf 用前者找所在屏，后退 / 前进用后者认框架自身界面
   closest(sel) {
-    assert.match(sel, /^\.[\w-]+$/, '假 DOM 只支持单个 class 选择器：' + sel)
-    for (let n = this; n; n = n.parentNode) if (n.className.split(/\s+/).includes(sel.slice(1))) return n
+    assert.match(sel, /^(\.[\w-]+|\[[\w-]+\])$/, '假 DOM 只支持单个 class 或属性选择器：' + sel)
+    const hit = sel[0] === '.' ? (n) => n.className.split(/\s+/).includes(sel.slice(1)) : (n) => n.hasAttribute(sel.slice(1, -1))
+    for (let n = this; n; n = n.parentNode) if (hit(n)) return n
     return null
   }
   all() { return this.children.flatMap((c) => [c, ...c.all()]) }
@@ -1350,6 +1352,7 @@ function bootNav(names) {
   const body = new NavEl('body')
   const win = {
     innerHeight: 900,
+    pageXOffset: 0,
     pageYOffset: 0,
     scrollTo: (o) => { scrolls.push({ ...o }) },
     getComputedStyle: (el) => ({ top: el.cssTop }),
@@ -1384,6 +1387,9 @@ function bootNav(names) {
     },
     key(k) { (docListeners.keydown || []).forEach((l) => l.f({ key: k })) },
     scroll() { (winListeners.scroll || []).forEach((f) => f()) },
+    wheel() { (winListeners.wheel || []).forEach((f) => f()) },
+    // 只跑等待时长为 ms 的计时器（各跑一次）
+    runTimer(ms) { [...timers].filter(([, t]) => t.ms === ms).forEach(([id, t]) => { if (timers.delete(id)) t.f() }) },
     runTimers() { const list = [...timers.values()]; timers.clear(); list.forEach((t) => t.f()); return list.map((t) => t.ms) },
     // 设第 i 屏的几何（视口坐标）：屏名上沿 nameTop，left
     place(i, nameTop, left = 0) {
@@ -1585,4 +1591,173 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
   assert.deepEqual(runPick(node(pinEl, pinEl)), ['prevent', 'stop'], '拾取模式点图钉：拦掉事件（不冒泡到宿主元素）、不退出拾取、不新建批注')
   assert.deepEqual(runPick(node(null)), ['prevent', 'stop', 'stopPicking', 'note'], '点产出方元素照旧新建批注（探针：用例本身没失效）')
   assert.match(cut(template, 'CANVAS.addEventListener("mouseover"', '});'), /!el\.closest\("\[data-anno-rt\]"\)/, '拾取模式悬停不描边框架运行时界面')
+})
+
+// ---------------------------------------------------------------------------
+// 屏目录旁的后退 / 前进
+// spec：docs/spec/2026-12-09-原型屏目录旁的后退与前进-lean-change-spec.md
+// 页面几何：第 i 屏（从 0 起）的屏名在页面纵坐标 i*1000+60；工具栏下沿 50、视口高 900，阅读线约 333，
+// 所以滚动位置 y 在 [i*1000-273, (i+1)*1000-273) 时当前屏是第 i 屏。
+// ---------------------------------------------------------------------------
+
+function bootHist(names) {
+  const p = bootNav(names)
+  const steps = p.nav ? p.nav.querySelectorAll('.anno-nav__step') : []
+  p.back = steps.find((b) => b.getAttribute('aria-label') === '后退') || null
+  p.fwd = steps.find((b) => b.getAttribute('aria-label') === '前进') || null
+  p.at = (y, x = 0) => { p.win.pageYOffset = y; p.win.pageXOffset = x; p.wraps.forEach((_, i) => p.place(i, i * 1000 + 60 - y)) }
+  p.at(0)
+  // 原型里的一个按钮（不在框架界面里）
+  p.proto = p.wraps.length ? p.wraps[0].appendChild(new NavEl('button')) : null
+  // 点原型按钮，页面随之滚到 y，滚动停 150ms 算停下
+  p.jump = (y, x = 0) => { p.click(p.proto); p.at(y, x); p.scroll(); p.runTimer(150) }
+  // 让最近一次 scrollTo 生效：位置落到那里，触发滚动事件，滚动停下
+  p.follow = () => { const s = p.scrolls.at(-1); p.at(s.top, s.left || 0); p.scroll(); p.runTimers() }
+  p.state = () => [p.back.disabled ? '灰' : p.back.title, p.fwd.disabled ? '灰' : p.fwd.title]
+  p.depth = () => [p.ctx.histBack.length, p.ctx.histFwd.length]
+  return p
+}
+
+const SHOP = ['登录', '工作台首页', '订单列表', '订单详情', '设置']
+
+test('后退 / 前进：两屏及以上时在目录按钮左边并排出现，初始都变灰；零屏、一屏不出现；都在目录的运行时容器里', () => {
+  for (const names of [[], ['只有一屏']]) assert.equal(bootHist(names).nav, null, names.length + ' 屏的原型 MUST NOT 出现后退 / 前进')
+  const p = bootHist(SHOP)
+  assert.ok(p.back && p.fwd, '5 屏的原型要出现后退、前进两个按钮')
+  assert.deepEqual(p.back.parentNode.children, [p.back, p.fwd, p.btn], '左起依次是后退、前进、目录按钮，同一行')
+  assert.equal(p.back.closest('[data-anno-rt]'), p.nav, '两个按钮在目录的运行时容器里：保存与副本整个剥掉，拾取模式放行')
+  assert.deepEqual(p.state(), ['灰', '灰'], '没有记录时两个按钮都不可点')
+  assert.equal(p.back.title, '', '不可点时不提示要去的屏')
+})
+
+test('后退 / 前进：点原型按钮跳到别的屏记一步；后退回到原来停留的滚动位置（不只是那屏顶部），前进再回来', () => {
+  const p = bootHist(SHOP)
+  p.at(500, 30)
+  // 原型自己的点击处理拦掉冒泡：检测在捕获阶段，照样收得到
+  p.proto.addEventListener('click', (e) => e.stopPropagation())
+  p.jump(3000)
+  assert.deepEqual(p.state(), ['后退到：登录', '灰'])
+  p.click(p.back)
+  assert.deepEqual(p.scrolls.at(-1), { left: 30, top: 500 }, '回到第 1 屏中部原来的位置')
+  p.follow()
+  assert.deepEqual(p.state(), ['灰', '前进到：订单详情'])
+  p.click(p.fwd)
+  assert.deepEqual(p.scrolls.at(-1), { left: 0, top: 3000 })
+  p.follow()
+  assert.deepEqual(p.state(), ['后退到：登录', '灰'])
+})
+
+test('后退 / 前进：连跳 1→4→2 后连续后退依次回到 4、1，再连续前进到 4、2；后退后点目录跳屏清空前进', () => {
+  const p = bootHist(SHOP)
+  p.at(500)
+  p.jump(3000)
+  p.jump(1500)
+  const go = (btn) => { p.click(btn); const s = p.scrolls.at(-1); p.follow(); return s.top }
+  assert.deepEqual([go(p.back), go(p.back)], [3000, 500])
+  assert.deepEqual(p.state(), ['灰', '前进到：订单详情'])
+  assert.deepEqual([go(p.fwd), go(p.fwd)], [3000, 1500])
+  assert.deepEqual(p.state(), ['后退到：订单详情', '灰'])
+
+  go(p.back)
+  assert.deepEqual(p.state(), ['后退到：登录', '前进到：工作台首页'])
+  p.click(p.btn)
+  p.click(p.items()[4])
+  assert.deepEqual(p.state(), ['后退到：订单详情', '灰'], '目录跳屏记一步，前进记录清空')
+  p.follow()
+  assert.deepEqual(p.depth(), [2, 0], '目录跳屏只记一步：点目录项不再起点击检测')
+  p.click(p.btn)
+  p.click(p.items()[4])
+  p.follow()
+  assert.deepEqual(p.depth(), [2, 0], '目录跳到当前屏本身不记')
+})
+
+test('后退 / 前进：只滚不点不记；点了没滚动（含只是版面变了）、滚了没出这一屏、点完改用滚轮接手、1.5 秒内没开始滚，都不记', () => {
+  const p = bootHist(SHOP)
+  p.at(2000)
+  p.scroll()
+  p.runTimers()
+  assert.deepEqual(p.state(), ['灰', '灰'], '只靠滚动到别的屏不记')
+
+  p.click(p.proto)
+  p.runTimer(1500)
+  assert.deepEqual(p.state(), ['灰', '灰'], '点了不跳屏的按钮不记')
+
+  p.click(p.proto)
+  p.at(4000)
+  p.runTimer(1500)
+  assert.deepEqual(p.state(), ['灰', '灰'], '点了以后没有滚动、只是版面变了让当前屏变了，不记')
+  p.at(2000)
+
+  p.click(p.proto)
+  p.at(2300)
+  p.scroll()
+  p.runTimer(150)
+  assert.deepEqual(p.state(), ['灰', '灰'], '滚了但还在同一屏不记')
+
+  p.click(p.proto)
+  p.wheel()
+  p.at(4000)
+  p.scroll()
+  p.runTimers()
+  assert.deepEqual(p.state(), ['灰', '灰'], '点完用滚轮接手滚动，这次点击作废')
+
+  p.click(p.proto)
+  p.runTimer(1500)
+  p.at(500)
+  p.scroll()
+  p.runTimers()
+  assert.deepEqual(p.state(), ['灰', '灰'], '1.5 秒内没有滚动，之后的滚动不算这次点击的')
+
+  // 探针：滚到 1.5 秒还没停，按那一刻的屏判
+  p.click(p.proto)
+  p.at(3000)
+  p.scroll()
+  p.runTimer(1500)
+  assert.deepEqual(p.state(), ['后退到：登录', '灰'])
+})
+
+test('后退 / 前进：它们自己引起的滚动不记成新的一步，也作废在途的点击检测；点框架自身界面不起检测', () => {
+  const p = bootHist(SHOP)
+  p.at(500)
+  p.jump(3000)
+  p.click(p.back)
+  p.follow()
+  assert.deepEqual(p.depth(), [0, 1], '后退的滚动不进后退记录')
+  p.click(p.fwd)
+  p.follow()
+  assert.deepEqual(p.depth(), [1, 0], '前进的滚动不进后退记录，也不清空什么')
+
+  // 点了原型按钮、滚动还没停时点后退：那次点击作废，后退的滚动也不算它的
+  p.click(p.proto)
+  p.click(p.back)
+  p.follow()
+  assert.deepEqual(p.depth(), [0, 1])
+
+  // 点工具栏等框架界面后页面滚了（如展开设计说明面板）：不记
+  const ui = p.ctx.document.body.appendChild(new NavEl('div'))
+  ui.setAttribute('data-anno-rt', '')
+  p.click(ui.appendChild(new NavEl('button')))
+  p.at(2000)
+  p.scroll()
+  p.runTimers()
+  assert.deepEqual(p.depth(), [0, 1])
+})
+
+test('后退 / 前进：后退记录至多 50 步，超出丢最旧的', () => {
+  const p = bootHist(SHOP)
+  for (let k = 0; k < 60; k++) p.jump(k % 2 ? 500 + k : 3000 + k)
+  assert.equal(p.ctx.histBack.length, 50)
+  assert.equal(p.ctx.histBack[0].y, 500 + 9, '最旧的 10 步已丢掉：第 11 次跳转记的是第 10 次跳完停留的位置')
+})
+
+test('后退 / 前进：提示里的屏名按纯文本，HTML 特殊字符不注入标签；空名写「第 N 屏」', () => {
+  const p = bootHist(['<b>&amp;', '   ', 'C'])
+  p.at(0)
+  p.jump(2000)
+  assert.deepEqual(p.state(), ['后退到：<b>&amp;', '灰'])
+  p.at(1000)
+  p.jump(2000)
+  assert.deepEqual(p.state(), ['后退到：第 2 屏', '灰'])
+  assert.equal(p.nav.all().filter((e) => e.tagName === 'B').length, 0, '屏名里的标签 MUST NOT 变成元素')
+  assert.deepEqual([p.back.textContent, p.fwd.textContent], ['‹', '›'])
 })

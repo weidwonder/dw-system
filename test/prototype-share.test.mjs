@@ -550,7 +550,7 @@ test('旧框架原型：GET 返回当前框架且磁盘不变；同步写入后�
   }
 })
 
-test('旧框架多屏原型经 serve 打开：发出的页面带屏目录，磁盘不变', async () => {
+test('旧框架多屏原型经 serve 打开：发出的页面带屏目录与后退 / 前进，磁盘不变', async () => {
   // 屏目录住在批注框架两区（anno.js / anno.css）；serve / share 只换这两区，旧原型不重新生成也有目录。
   const dir = mkDir()
   const file = path.join(dir, 'legacy.html')
@@ -565,6 +565,8 @@ test('旧框架多屏原型经 serve 打开：发出的页面带屏目录，磁�
     assert.equal(page.status, 200)
     assert.ok(page.text.includes('function buildNav('), '发出的页面带屏目录脚本')
     assert.ok(page.text.includes('.anno-nav {'), '发出的页面带屏目录样式')
+    assert.ok(page.text.includes('function histGo('), '发出的页面带后退 / 前进脚本')
+    assert.ok(page.text.includes('.anno-nav__step'), '发出的页面带后退 / 前进样式')
     assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
   } finally {
     await stop(svc)
