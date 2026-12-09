@@ -1182,6 +1182,13 @@ test('说明文本在新片段里不唯一时不猜，照走丢弃路径并出�
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('原子写的临时文件不可预测、独占新建：预先放好的符号链接不会被跟随写穿', () => {
+  const src = readFileSync(script, 'utf8')
+  const body = src.slice(src.indexOf('async function writeAtomic('), src.indexOf('\n}\n', src.indexOf('async function writeAtomic(')))
+  assert.match(body, /randomBytes\(6\)\.toString\('hex'\)/, '名字带随机段')
+  assert.match(body, /writeFile\(tmp, text, \{ encoding: 'utf8', flag: 'wx' \}\)/, '独占新建：同名已存在（含符号链接）即失败')
+})
+
 test('并发改同一份原型不再撞 ENOENT：临时文件名唯一', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'proto-race-'))
   const file = path.join(dir, 'p.html')

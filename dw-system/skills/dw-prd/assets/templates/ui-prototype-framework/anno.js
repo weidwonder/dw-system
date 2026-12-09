@@ -17,9 +17,10 @@
         if (dir === "/") return "/";
         dir = dir.slice(0, dir.slice(0, -1).lastIndexOf("/") + 1);
       }
-      return dir;
+      // 以 // 开头会被当成协议相对地址、发往别的主机：接口只许同源
+      return dir.indexOf("//") === 0 ? "/" : dir;
     })();
-    var PAGE_REL = PAGE.indexOf(BASE) === 0 ? "/" + PAGE.slice(BASE.length) : PAGE;
+    var PAGE_REL = "/" + PAGE.slice(BASE.length);   // BASE 恒为 PAGE 的前缀
     var FILE = decodeURIComponent((PAGE.split("/").pop() || "prototype.html"));
     var KEY = "prd-anno@2:" + PAGE;
     var OLD_KEY = "prd-anno:" + PAGE;
@@ -360,6 +361,8 @@
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-hit]"), function (n) { n.removeAttribute("data-anno-hit"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-pos]"), function (n) { n.removeAttribute("data-anno-pos"); });
+      // 批注接口前缀由服务按发出时的路径注入，不属于原型
+      Array.prototype.forEach.call(clone.querySelectorAll('meta[name="anno-base"]'), function (n) { n.remove(); });
       // 运行时点过的状态不能烘进文件：否则这份原型以后每次打开都停在错误态。
       Array.prototype.forEach.call(clone.querySelectorAll(".screen"), function (el) {
         Array.prototype.slice.call(el.classList).forEach(function (c) {

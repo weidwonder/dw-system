@@ -226,6 +226,7 @@ test('批注接口前缀：withAnnoBase 插在 <head> 开始标签后、已有�
   assert.equal(once, '<head><meta name="anno-base" content="../../"></head>', '已有的替换，不叠加')
   assert.equal(withAnnoBase(once, '../../'), once, '幂等')
   assert.equal(withAnnoBase('<header></header><p>x</p>'), '<meta name="anno-base" content="./"><header></header><p>x</p>', '<header> 不当 <head>')
+  assert.equal(withAnnoBase('<!doctype html>\n<p>x</p>'), '<!doctype html><meta name="anno-base" content="./">\n<p>x</p>', '没有 <head> 时插在 doctype 之后')
   const body = '<head></head><body><meta name="anno-base" content="../"></body>'
   assert.equal(withAnnoBase(body), '<head><meta name="anno-base" content="./"></head><body><meta name="anno-base" content="../"></body>', '只看 </head> 之前')
   for (const bad of ['', '/', 'https://evil.example/', '../x/', '.././']) assert.throws(() => withAnnoBase('<head></head>', bad), /anno-base/, bad)

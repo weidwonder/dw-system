@@ -758,6 +758,7 @@ test('一个元素可挂多条批注：编号按空格列表匹配，删除只�
   assert.deepEqual([...tokensOf(mkEl(null))], [])
   assert.match(cut(template, 'function findEl(', '\n    function '), /data-anno-user~=/, 'findEl MUST 按多值匹配')
   assert.match(cut(template, 'function serialize(', '\n    function '), /"\[data-anno-pos\]"[\s\S]*removeAttribute\("data-anno-pos"\)/, 'serialize MUST 剥掉序号戳')
+  assert.match(cut(template, 'function serialize(', '\n    function '), /meta\[name="anno-base"\]'\), function \(n\) \{ n\.remove\(\); \}/, 'serialize MUST 剥掉服务注入的批注接口前缀')
 })
 
 test('让 AI 调整：仅 askAi 且可写时渲染，恒可点，没有等待状态；点击先同步再投递回调请求', () => {
@@ -770,6 +771,9 @@ test('让 AI 调整：仅 askAi 且可写时渲染，恒可点，没有等待状
   const ask = cut(template, 'function askNow(', '\n    function ')
   assert.match(ask, /pending \? sync\(\)/, '点击先同步没写完的批注')
   assert.match(ask, /postJson\(askUrl\(\)/)
+  // 三个接口地址都由同一个前缀加相对页面名拼成
+  const urls = new Function('BASE', 'enc', 'clientId', ['statusUrl', 'syncUrl', 'askUrl'].map((n) => cut(template, 'function ' + n + '(', '\n')).join('\n') + '\nreturn { s: statusUrl(), y: syncUrl(), a: askUrl() }')('/pv/K/', () => '%2Fsub%2Fb.html', () => 'cccccccc')
+  assert.deepEqual(urls, { s: '/pv/K/__anno/status?page=%2Fsub%2Fb.html&client=cccccccc', y: '/pv/K/__anno/sync?page=%2Fsub%2Fb.html', a: '/pv/K/__anno/ask?page=%2Fsub%2Fb.html' })
   assert.doesNotMatch(ask, /409|429/, '没有 409 与 429 分支')
 })
 
@@ -1043,6 +1047,8 @@ test('接口前缀：服务注入 anno-base 时接口与页面名都相对预览
     ['/sub/b.html', '', '/', '%2Fsub%2Fb.html'],
     ['/sub/b.html', 'https://evil.example/', '/', '%2Fsub%2Fb.html'],      // 只认 ./ 与若干个 ../
     ['/sub/b.html', '../../../', '/', '%2Fsub%2Fb.html'],                 // 越过根时停在根
+    ['/pv/K/%E5%AD%90/b.html', '../', '/pv/K/', '%2F%25E5%25AD%2590%2Fb.html'], // 编码过的路径按原样参与计算
+    ['//evil.example/b.html', './', '/', '%2F%2Fevil.example%2Fb.html'],   // 前缀不能变成协议相对地址
   ]
   for (const [pathname, annoBase, base, page] of cases) {
     const p = await bootPage({ pathname, annoBase, storage: pendingAt(pathname), routes })
