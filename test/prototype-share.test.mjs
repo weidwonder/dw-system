@@ -529,6 +529,28 @@ test('旧框架原型：GET 返回当前框架且磁盘不变；同步写入后�
   }
 })
 
+test('旧框架多屏原型经 serve 打开：发出的页面带屏目录，磁盘不变', async () => {
+  // 屏目录住在批注框架两区（anno.js / anno.css）；serve / share 只换这两区，旧原型不重新生成也有目录。
+  const dir = mkDir()
+  const file = path.join(dir, 'legacy.html')
+  copyFileSync(LEGACY, file)
+  const original = readFileSync(file, 'utf8')
+  const screens = (original.match(/<section class="device-wrap/g) || []).length
+  assert.ok(screens >= 2, '夹具要有两屏及以上，目录才会出现（实际 ' + screens + ' 屏）')
+  assert.ok(!original.includes('anno-nav'), '夹具确是没有目录的旧框架')
+  const svc = await startService(file, [], 'serve')
+  try {
+    const page = await get(svc, '/')
+    assert.equal(page.status, 200)
+    assert.ok(page.text.includes('function buildNav('), '发出的页面带屏目录脚本')
+    assert.ok(page.text.includes('.anno-nav {'), '发出的页面带屏目录样式')
+    assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
+  } finally {
+    await stop(svc)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('缺批注框架分区标记的原型原样发出该区，终端只提示一次', async () => {
   const dir = mkDir()
   const file = path.join(dir, 'old.html')
