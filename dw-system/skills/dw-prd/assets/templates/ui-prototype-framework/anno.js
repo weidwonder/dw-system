@@ -1725,6 +1725,10 @@
     var navList = null;
     var navItems = [];
     var navFlashTimer = 0;
+    var navAnim = null;
+    var NAV_ANIM = 300;
+    // 原生的整页滚动；navTakeOver 包装 window.scrollTo 之后，框架自己滚页面只走它。
+    var navNativeScrollTo = window.scrollTo;
 
     // 一屏的屏名：该屏左上角 .device-name 的文字，去首尾空白；没有屏或没有屏名给空串。批注记的所在屏与目录共用它。
     function screenName(wrap) {
@@ -1766,13 +1770,18 @@
       return best < 0 ? 0 : best;
     }
 
-    function navMark() {
+    // 当前屏序号（从 0 起），按页面实际几何走 navCurrent；dy 给出时按再往下滚 dy 之后的位置算（纵向）。
+    function navNow(dy) {
       var boxes = navWraps.map(function (w) {
         var r = w.getBoundingClientRect();
         var name = w.querySelector(".device-name");
-        return { left: r.left, nameTop: name ? name.getBoundingClientRect().top : r.top };
+        return { left: r.left, nameTop: (name ? name.getBoundingClientRect().top : r.top) - (dy || 0) };
       });
-      var cur = navCurrent(boxes, navInset(false), window.innerHeight);
+      return navCurrent(boxes, navInset(false), window.innerHeight);
+    }
+
+    function navMark() {
+      var cur = navNow();
       navItems.forEach(function (b, i) {
         if (i === cur) b.setAttribute("aria-current", "true");
         else b.removeAttribute("aria-current");
@@ -1800,16 +1809,256 @@
       if (on) navMark();
     }
 
+    // 整页平滑滚动（目录跳屏、后退、前进，以及 navTakeOver 接管的原型脚本滚动）：requestAnimationFrame 逐帧滚 x 与 y，
+    // ease-out，时长随距离、至多 300ms；浏览器原生的平滑滚动速度不可控，不用。从此刻位置起滚到 (x, y)（先按页面可滚范围
+    // 收住），在途的动画被取代。screen 是记录里这个位置算哪一屏，缺省按目标位置的阅读线算。
+    // 用户偏好减少动效时直接跳到位。用户自己滚动（见 buildNav 里的监听）时 navStop 立即停下。
+    function navScroll(x, y, screen) {
+      navStop();
+      x = navClamp(x, "Width");
+      y = navClamp(y, "Height");
+      var x0 = window.pageXOffset;
+      var y0 = window.pageYOffset;
+      if (screen === undefined) screen = navNow(y - y0);
+      var dist = Math.max(Math.abs(x - x0), Math.abs(y - y0));
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduce || dist < 2) { navJumpTo(x, y); return; }
+      var dur = Math.min(NAV_ANIM, 120 + dist / 8);
+      var t0 = -1;
+      var a = navAnim = { x: x, y: y, screen: screen, raf: 0 };
+      function frame(now) {
+        if (navAnim !== a) return;
+        if (t0 < 0) t0 = now;
+        var p = Math.min(1, (now - t0) / dur);
+        var k = 1 - Math.pow(1 - p, 3);
+        navJumpTo(x0 + (x - x0) * k, y0 + (y - y0) * k);
+        if (p < 1) a.raf = window.requestAnimationFrame(frame);
+        else navAnim = null;
+      }
+      a.raf = window.requestAnimationFrame(frame);
+    }
+
+    // 原生整页滚动一步到位。写明 instant：页面 CSS 设了 scroll-behavior: smooth 时，不写会被拉成速度不可控的原生平滑；
+    // 不认 instant 的旧浏览器会抛 TypeError，退回数字参数。
+    function navJumpTo(x, y) {
+      try { navNativeScrollTo.call(window, { left: x, top: y, behavior: "instant" }); }
+      catch (e) { navNativeScrollTo.call(window, x, y); }
+    }
+
+    function navStop() {
+      if (!navAnim) return;
+      window.cancelAnimationFrame(navAnim.raf);
+      navAnim = null;
+    }
+
+    // 把整页滚动位置收在可滚范围 [0, 内容尺寸 − 可视尺寸] 内；dim 是 "Width"（横向）或 "Height"（纵向）。
+    function navClamp(v, dim) {
+      var root = document.scrollingElement || document.documentElement;
+      return Math.max(0, Math.min(v, root["scroll" + dim] - root["client" + dim]));
+    }
+
+    // 逻辑上的此刻位置：框架动画进行中取动画目标。
+    function navPos() {
+      return navAnim ? { x: navAnim.x, y: navAnim.y } : { x: window.pageXOffset, y: window.pageYOffset };
+    }
+
+    // n 是内容溢出的滚动容器（不是整页）。
+    function navScroller(n) {
+      var s = window.getComputedStyle(n);
+      return /(auto|scroll|hidden|overlay)/.test(s.overflowX + " " + s.overflowY) &&
+        (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth);
+    }
+
+    // el 或它的祖先是内容溢出的滚动容器：焦点在这里时滚动类按键滚的是它，不是整页。
+    function navInScroller(el) {
+      for (var n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        if (navScroller(n)) return true;
+      }
+      return false;
+    }
+
+    // 元素随整页滚动：它与祖先都不是 fixed，且祖先里没有内容溢出的滚动容器（最近的可滚动祖先是整页）。
+    function navOnPage(el) {
+      for (var n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        if (window.getComputedStyle(n).position === "fixed") return false;
+        if (n !== el && navScroller(n)) return false;
+      }
+      return true;
+    }
+
+    // scrollIntoView 一条轴上要滚多少：元素在视口里占 [a, b]，视口长 size，mode 是 start / center / end / nearest。
+    // nearest：已整个看得见或两头都超出视口时不动；否则放得下就对齐露在外面的那头，放不下就对齐另一头。
+    // 起始一侧计入目标的 scroll-margin（margin）与根元素的 scroll-padding（pad）：元素上沿外扩 margin，
+    // 可视区从 pad 处开始；另一侧的两项不计。
+    function navAlign(a, b, size, mode, margin, pad) {
+      a -= margin + pad;
+      b -= pad;
+      size -= pad;
+      if (mode === "start") return a;
+      if (mode === "end") return b - size;
+      if (mode === "center") return (a + b - size) / 2;
+      if ((a >= 0 && b <= size) || (a < 0 && b > size)) return 0;
+      return (a < 0) === (b - a <= size) ? a : b - size;
+    }
+
+    // 接管原型脚本里要求平滑滚动的整页滚动：window.scrollTo / scroll / scrollBy 与 Element.prototype.scrollIntoView 带
+    // behavior: "smooth" 时改走 navScroll，与框架自己的滚动同一时长、曲线、打断与减少动效规则；原型点按钮跳屏也就照常
+    // 被点击检测记成一步。其余调用（behavior 缺省、auto、instant，数字参数，目标没有布局盒、在内部滚动容器里或 fixed）
+    // 原样交给原生；根元素自身的 scrollTo（document.documentElement / scrollingElement）不接管。
+    // 接管的动画逐帧一步到位地滚，浏览器的 scrollend 可能在途中多次触发。
+    function navTakeOver() {
+      var nativeBy = window.scrollBy;
+      var nativeScroll = window.scroll;
+      var nativeIntoView = Element.prototype.scrollIntoView;
+      function smooth(o) { return !!o && typeof o === "object" && o.behavior === "smooth"; }
+      // scrollTo 与它的别名 scroll 同一处理，各自回落到自己的原生函数。
+      function to(native) {
+        return function (o) {
+          if (!smooth(o)) return native.apply(window, arguments);
+          var at = navPos();
+          navScroll(o.left === undefined ? at.x : Number(o.left), o.top === undefined ? at.y : Number(o.top));
+        };
+      }
+      window.scrollTo = to(navNativeScrollTo);
+      window.scroll = to(nativeScroll);
+      window.scrollBy = function (o) {
+        if (!smooth(o)) return nativeBy.apply(window, arguments);
+        var at = navPos();
+        navScroll(at.x + (Number(o.left) || 0), at.y + (Number(o.top) || 0));
+      };
+      // 没有布局盒（display: none 之类，矩形宽高都是 0）的元素交给原生：算不出落点。
+      Element.prototype.scrollIntoView = function (o) {
+        var r = this.getBoundingClientRect();
+        if (!smooth(o) || (!r.width && !r.height) || !navOnPage(this)) return nativeIntoView.apply(this, arguments);
+        var root = document.scrollingElement || document.documentElement;
+        var es = window.getComputedStyle(this);
+        var rs = window.getComputedStyle(root);
+        var px = function (v) { return parseFloat(v) || 0; };
+        navScroll(window.pageXOffset + navAlign(r.left, r.right, root.clientWidth, o.inline || "nearest", px(es.scrollMarginLeft), px(rs.scrollPaddingLeft)),
+          window.pageYOffset + navAlign(r.top, r.bottom, root.clientHeight, o.block || "start", px(es.scrollMarginTop), px(rs.scrollPaddingTop)));
+      };
+    }
+
     function navJump(i) {
       var wrap = navWraps[i];
       var head = wrap.querySelector(".device-name") || wrap;
       var y = window.pageYOffset + head.getBoundingClientRect().top - navInset(true) - 12;
+      var to = navClamp(y, "Height");
+      histSettle();
+      var from = histStep();
+      // 与点原型同一判据：滚到目标后阅读线所在的屏变了才记；位置基本不动也不记。
+      // from 在动画进行中是动画目标，按它与目标各自的位置算。
+      if (Math.abs(to - from.y) >= 2 && navNow(to - window.pageYOffset) !== navNow(from.y - window.pageYOffset)) histRecord(from);
       navOpen(false);
-      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+      navScroll(from.x, to, i);
       navWraps.forEach(function (w) { w.removeAttribute("data-anno-flash"); });
       wrap.setAttribute("data-anno-flash", "");
       window.clearTimeout(navFlashTimer);
       navFlashTimer = window.setTimeout(function () { wrap.removeAttribute("data-anno-flash"); }, 1500);
+    }
+
+    /* 后退 / 前进：目录按钮左边两个按钮，回到跳屏之前停留的滚动位置 */
+
+    // 一步 = 跳屏之前的 { x, y, screen }：滚动位置与来源屏序号（提示「后退到：…」用它）。记录只在本页内存里，刷新即清空。
+    // 记一步的两条路：点目录项且按目标位置算当前屏会变（navJump，先结算在途的点击检测）；在原型页面上点击（框架自身界面
+    // [data-anno-rt] 除外）之后页面滚到了另一屏。点击时在捕获阶段记下点击前的位置，原型自己的点击处理还没动滚动条；
+    // 来源屏取点击目标所在的屏，点在屏外时取当前屏——一行排多屏时当前屏是该行最左那屏，不一定是点的那屏。
+    // 1.5 秒内要有滚动，滚动停 150ms 算停下（平滑滚动要等它滚完），到 1.5 秒还在滚就按那一刻判；
+    // 停下时当前屏（navNow）与点击时不同才记。新的点击先结算上一次。点击后用户自己接手滚动（滚轮、触屏、
+    // 滚动类按键、按住页面滚动条），这次点击作废。没有点击的滚动一律不记。
+    // 后退 / 前进的按钮与目录项在 [data-anno-rt] 里，点它们不起检测，并先结算在途的检测：它们的动画开始时没有
+    // 在途的检测，动画的滚动不会被记成一步。原型脚本被接管的平滑滚动（navTakeOver）发生在点击检测里，照常按跳屏判。
+    // 动画中点原型：先让动画直接到位，点击前位置就是动画的目标，不记半路。
+    // 动画中再点后退 / 前进 / 目录项：此刻的位置按动画目标记（histStep），新动画从半路接着滚。
+    var HIST_MAX = 50;
+    var HIST_WAIT = 1500;
+    var HIST_QUIET = 150;
+    var histBack = [];
+    var histFwd = [];
+    var histBackBtn = null;
+    var histFwdBtn = null;
+    var histClick = null;
+    var SCROLL_KEYS = ["PageUp", "PageDown", "End", "Home", " ", "ArrowUp", "ArrowDown"];
+
+    // 此刻的位置；框架动画进行中取动画的目标。
+    function histStep() {
+      if (navAnim) return { x: navAnim.x, y: navAnim.y, screen: navAnim.screen };
+      return { x: window.pageXOffset, y: window.pageYOffset, screen: navNow() };
+    }
+
+    function histPush(stack, step) {
+      stack.push(step);
+      if (stack.length > HIST_MAX) stack.shift();
+    }
+
+    // 新的一步进后退记录，前进记录清空。
+    function histRecord(step) {
+      histPush(histBack, step);
+      histFwd.length = 0;
+      histPaint();
+    }
+
+    // 两个按钮的可用状态与提示；提示只写进 title，屏名按纯文本。
+    function histPaint() {
+      [[histBackBtn, histBack, "后退到："], [histFwdBtn, histFwd, "前进到："]].forEach(function (p) {
+        var top = p[1][p[1].length - 1];
+        p[0].disabled = !top;
+        p[0].title = top ? p[2] + navLabel(navWraps[top.screen], top.screen) : "";
+      });
+    }
+
+    // 作废在途的点击检测。
+    function histDrop() {
+      if (!histClick) return;
+      window.clearTimeout(histClick.wait);
+      window.clearTimeout(histClick.quiet);
+      histClick = null;
+    }
+
+    // 结算在途的点击检测：滚过且当前屏变了，记点击前的位置为一步。
+    function histSettle() {
+      var c = histClick;
+      histDrop();
+      if (c && c.moved && navNow(navPos().y - window.pageYOffset) !== c.now) histRecord(c.from);
+    }
+
+    // target：点击目标（元素）。
+    function histWatch(target) {
+      if (navAnim) {
+        var to = navAnim;
+        navStop();
+        navJumpTo(to.x, to.y);
+      }
+      histSettle();
+      var from = histStep();
+      var now = from.screen;
+      var wrap = target && target.closest(".device-wrap");
+      var i = wrap ? navWraps.indexOf(wrap) : -1;
+      if (i >= 0) from.screen = i;
+      histClick = { from: from, now: now, moved: false, quiet: 0 };
+      histClick.wait = window.setTimeout(histSettle, HIST_WAIT);
+    }
+
+    // from 栈顶是要去的位置，此刻的位置进 to 栈。
+    // 先结算在途的点击检测（与目录项同口径）：刚跳完、滚动还没停够 150ms 就点后退，那一步也在。
+    function histGo(from, to) {
+      histSettle();
+      var step = from.pop();
+      if (!step) return;
+      histPush(to, histStep());
+      navScroll(step.x, step.y, step.screen);
+      histPaint();
+    }
+
+    // 图标与工具栏同一套 sprite（ico）；innerHTML 只写这段固定的图标串，屏名一律走 textContent / title。
+    function histButton(label, icon, onClick) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "anno-btn anno-btn--outline anno-btn--icon anno-nav__step";
+      b.setAttribute("aria-label", label);
+      b.innerHTML = ico(icon);
+      b.addEventListener("click", onClick);
+      return b;
     }
 
     function buildNav() {
@@ -1817,6 +2066,10 @@
       nav = document.createElement("div");
       nav.className = "anno-nav";
       nav.setAttribute("data-anno-rt", "");
+      var row = document.createElement("div");
+      row.className = "anno-nav__row";
+      histBackBtn = histButton("后退", "i-chevron-left", function () { histGo(histBack, histFwd); });
+      histFwdBtn = histButton("前进", "i-chevron-right", function () { histGo(histFwd, histBack); });
       navBtn = document.createElement("button");
       navBtn.type = "button";
       navBtn.className = "anno-btn anno-btn--outline anno-nav__btn";
@@ -1843,9 +2096,13 @@
         navList.appendChild(li);
         return item;
       });
-      nav.appendChild(navBtn);
+      row.appendChild(histBackBtn);
+      row.appendChild(histFwdBtn);
+      row.appendChild(navBtn);
+      nav.appendChild(row);
       nav.appendChild(navList);
       document.body.appendChild(nav);
+      histPaint();
 
       navBtn.addEventListener("click", function () { navOpen(navList.hidden); });
       // 捕获阶段：拾取模式在画布上拦掉了冒泡，点画布也要能收起列表。
@@ -1860,6 +2117,40 @@
         if (!navList.hidden) navMark();
       }, { passive: true });
       window.addEventListener("resize", navPlace);
+      // 捕获阶段：原型自己的点击处理在它之后才跑，拦掉冒泡的也照样收得到。
+      document.addEventListener("click", function (e) {
+        var t = e.target;
+        if (t && t.nodeType === 1 && t.closest("[data-anno-rt]")) return;
+        histWatch(t && t.nodeType === 1 ? t : null);
+      }, true);
+      window.addEventListener("scroll", function () {
+        if (!histClick) return;
+        histClick.moved = true;
+        window.clearTimeout(histClick.quiet);
+        histClick.quiet = window.setTimeout(histSettle, HIST_QUIET);
+      }, { passive: true });
+      // 用户自己滚动：停下框架动画，作废在途的点击检测。
+      function userScroll() { navStop(); histDrop(); }
+      window.addEventListener("wheel", userScroll, { passive: true });
+      window.addEventListener("touchmove", userScroll, { passive: true });
+      document.addEventListener("keydown", function (e) {
+        // 脚本拦下了默认动作（如 role=button 的元素把空格当按下）：浏览器不滚页面。
+        if (SCROLL_KEYS.indexOf(e.key) < 0 || e.defaultPrevented) return;
+        var t = e.target;
+        if (t && t.nodeType === 1) {
+          // 输入控件里的按键是在打字；焦点在内容溢出的滚动区里（设计说明面板、目录列表、原型里的滚动区）滚的是那一块；
+          // 按钮上的空格是按下它。焦点在框架的按钮上（后退、前进、目录）按翻页、方向、Home / End 照样滚页面。
+          if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || navInScroller(t)) return;
+          if (e.key === " " && t.tagName === "BUTTON") return;
+        }
+        userScroll();
+      });
+      // 按在页面根滚动条上：落点在根元素可视区（不含滚动条）之外。
+      document.addEventListener("mousedown", function (e) {
+        var root = document.documentElement;
+        if (e.clientX >= root.clientWidth || e.clientY >= root.clientHeight) userScroll();
+      });
+      navTakeOver();
       navPlace();
     }
 
