@@ -20,7 +20,7 @@ description: "AI 协助产出 PRD。当用户要写/生成 PRD、把需求或想
 | 组稿第 3 步 | `references/prd质量清单.md` |
 | 组稿第 5 步复核门 | `references/prd复核纪律.md` |
 
-模板在 `assets/templates/`：change-prd（主）/ lite-issue-prd / product-prd / requirements-module / todo / ui-prototype.html；`ui-prototype-framework/` 是容器固定实现区的源文件。`scripts/preview.mjs` 是原型工具（init / screen / slot / extract / check / annotations / reply / serve / share / import / wait），跑法 `node <skills 根>/dw-prd/scripts/preview.mjs <子命令>`；`ctx` 随 `dw-code-facts` 分发。
+模板在 `assets/templates/`：change-prd（主）/ lite-issue-prd / product-prd / requirements-module / todo / ui-prototype.html；`ui-prototype-framework/` 是容器固定实现区的源文件。`scripts/preview.mjs` 是原型工具（init / screen / screens / slot / extract / check / annotations / reply / serve / share / import / wait），跑法 `node <skills 根>/dw-prd/scripts/preview.mjs <子命令>`；`ctx` 随 `dw-code-facts` 分发。
 
 ## 路由逻辑（每次调用先做这个）
 
