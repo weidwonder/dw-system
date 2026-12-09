@@ -348,6 +348,9 @@
       box-shadow: var(--shadow-lg);
     }
 
+    /* 按钮下方放不下时由 anno.js 加上：列表改在按钮上方展开 */
+    .anno-nav__list--up { position: absolute; right: 0; bottom: calc(100% + 6px); }
+
     .anno-nav__item {
       display: flex;
       align-items: baseline;
