@@ -1331,7 +1331,7 @@
       var rows = [root].concat(thread).map(function (m) {
         var mineRow = m.by !== "ai";
         return '<li class="anno-msg--' + (mineRow ? "me" : "ai") + '" data-rid="' + esc(m.id) + '"><p>' + whoOf(m) + esc(m.text) + "</p>" +
-          (mineRow ? rowButtons(m.id ? m : it, "data-medit", "data-mdel", m.id ? "删除" : "删除整条批注") : "") +
+          (mineRow ? rowButtons(m, "data-medit", "data-mdel", m.id ? "删除" : "删除整条批注") : "") +
           "</li>";
       }).join("");
       pop.innerHTML =

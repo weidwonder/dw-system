@@ -892,6 +892,46 @@ test('在别人的批注下追加评论：评论署当前名字（本机带 from
   assert.equal(store.items[0].from.person, 'p-wang', '原批注的作者不变')
 })
 
+test('自己批注的原话：点「修改」进入改原话、点「删除」删整条（按钮的编号与点击处理同一口径）', () => {
+  const pops = new Map()
+  const node = () => ({ onclick: null, value: '', hidden: false, innerHTML: '', placeholder: '', classList: { toggle() {} }, focus() {}, querySelector: () => node(), querySelectorAll: () => [] })
+  const btns = (attr) => [...pop.innerHTML.matchAll(new RegExp(attr + '="([^"]*)"', 'g'))].map((m) => {
+    const b = { onclick: null, getAttribute: (k) => (k === attr ? m[1] : null) }
+    return b
+  })
+  const made = {}
+  const pop = { ...node(), querySelector(sel) { if (!pops.has(sel)) pops.set(sel, node()); return pops.get(sel) },
+    querySelectorAll(sel) { const a = sel.match(/^\[(data-m(?:edit|del))\]$/); if (!a) return []; made[a[1]] = btns(a[1]); return made[a[1]] } }
+  const persisted = []
+  const mk = () => ({ items: [{ id: 'u1', uid: 'cccccccc-1', text: '原话', at: '2026-12-04T05:00:00.000Z', thread: [{ id: 'me1', uid: 'cccccccc-2', by: 'user', text: '补一句', at: '2026-12-04T05:01:00.000Z' }] }], global: [], deleted: [], people: [] })
+  const fns = ['nextId', 'stampLocal', 'rowButtons', 'openThread']
+  const body = fns.map((n) => cut(template, 'function ' + n + '(', n === 'stampLocal' ? '\n    nameInput.addEventListener' : '\n    function ')).join('\n')
+  const boot = (store) => new Function('store', 'pop', 'LOCAL', 'persist', 'localPerson', 'clientId', 'nextMark', 'nameOk', 'askName', 'newUid', 'esc', 'whoOf', 'canEdit', 'isPending', 'ico', 'submitState', 'place', 'tombstone', 'removeItem',
+    body + '\nreturn openThread')(
+    store, pop, true, () => persisted.push(1), () => null, () => 'cccccccc', () => '', () => true, () => {}, () => 'cccccccc-9',
+    (x) => String(x), () => '', () => true, () => true, () => '', () => {}, () => {}, () => {},
+    (list, id) => { store[list] = store[list].filter((x) => x.id !== id) })
+
+  let store = mk()
+  boot(store)('items', 'u1', {})
+  const root = made['data-medit'].find((b) => b.getAttribute('data-medit') === '')
+  assert.ok(root, '原话那一行的修改按钮 MUST 带空编号，与点击处理里"空编号 = 改原话"一致')
+  root.onclick()
+  const ta = pops.get('[data-role="text"]')
+  assert.equal(ta.value, '原话', '点修改后输入框里是原话')
+  ta.value = '改过的原话'
+  pops.get('[data-role="reply"]').onclick()
+  assert.equal(store.items[0].text, '改过的原话')
+  assert.equal(store.items[0].thread[0].text, '补一句', '改原话不动后面的评论')
+  assert.equal(persisted.length, 1, '改原话后保存一次')
+
+  pops.clear(); store = mk()
+  boot(store)('items', 'u1', {})
+  made['data-mdel'].find((b) => b.getAttribute('data-mdel') === '').onclick()
+  assert.equal(store.items.length, 0, '删原话 = 删整条批注')
+  assert.equal(persisted.length, 2, '删整条后再保存一次')
+})
+
 test('状态探测与轮询：4 秒超时、5 秒一轮、页面不可见暂停、关闭前 sendBeacon', () => {
   assert.match(cut(template, 'function probe(', '\n    function '), /statusUrl\(\), \{\}, 4000/)
   assert.match(template, /var POLL_MS = 5000/)
