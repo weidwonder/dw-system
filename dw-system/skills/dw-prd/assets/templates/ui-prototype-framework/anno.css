@@ -333,7 +333,6 @@
 
     .anno-nav__row { display: flex; gap: 4px; }
     .anno-nav__btn, .anno-nav__step { box-shadow: var(--shadow-sm); }
-    .anno-nav__step { font-size: 18px; }
 
     .anno-nav__list {
       box-sizing: border-box;
