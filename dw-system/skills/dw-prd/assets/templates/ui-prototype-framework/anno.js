@@ -1763,11 +1763,17 @@
 
     // 按钮贴在工具栏与展开的设计说明面板下方；两者高度会变（横幅、换行、面板开合），每次重算。
     // 面板很长时下沿可能在视口外，按钮至多压到视口底部上方 16px，不掉出视口。
+    // 列表默认在按钮下方展开；下方放不下 120px、上方更宽时改在按钮上方展开，高度取按钮上沿到工具栏下沿
+    // 再各让出 6px 与 8px 的空间。设计说明面板层级低于目录，向上展开时列表盖在面板上。
     function navPlace() {
       if (!nav) return;
       var top = Math.min(navInset(false) + 8, window.innerHeight - navBtn.offsetHeight - 16);
+      var below = window.innerHeight - top - 56;
+      var above = top - 6 - ((bar && !bar.hidden ? bar.getBoundingClientRect().bottom : 0) + 8);
+      var up = below < 120 && above > below;
       nav.style.top = top + "px";
-      navList.style.maxHeight = Math.max(120, window.innerHeight - top - 56) + "px";
+      navList.className = up ? "anno-nav__list anno-nav__list--up" : "anno-nav__list";
+      navList.style.maxHeight = Math.max(120, up ? above : below) + "px";
     }
 
     function navOpen(on) {

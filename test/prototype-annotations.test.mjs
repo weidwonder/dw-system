@@ -1234,6 +1234,12 @@ class NavEl {
   removeAttribute(k) { this.attrs.delete(k) }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f) }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false }
+  // 同 querySelectorAll，只认单个 .class：screenOf 用它找所在屏
+  closest(sel) {
+    assert.match(sel, /^\.[\w-]+$/, '假 DOM 只支持单个 class 选择器：' + sel)
+    for (let n = this; n; n = n.parentNode) if (n.className.split(/\s+/).includes(sel.slice(1))) return n
+    return null
+  }
   all() { return this.children.flatMap((c) => [c, ...c.all()]) }
   // 只认单个 .class 选择器：目录一段只用这种
   querySelectorAll(sel) {
@@ -1287,7 +1293,8 @@ function bootNav(names) {
     addEventListener: (t, f, opt) => { (docListeners[t] ||= []).push({ f, capture: isCapture(opt) }) },
   }
   const ctx = { CANVAS: canvas, bar, document, window: win }
-  vm.runInNewContext(navSrc + '\nthis.navCurrent = navCurrent;', ctx)
+  // screenOf（批注记录的所在屏）在目录一段之外，一起加载，与目录共用同一个 screenName
+  vm.runInNewContext(navSrc + '\n' + cut(pageSrc, 'function screenOf(', '\n') + '\nthis.navCurrent = navCurrent; this.screenOf = screenOf;', ctx)
   const nav = body.children[0] || null
   const page = {
     ctx, nav, wraps, panel, scrolls, timers, win, docListeners,
@@ -1338,8 +1345,11 @@ test('屏目录：屏名按纯文本显示，HTML 特殊字符不注入标签，
   assert.deepEqual(navNames(p), [['1', '<b>&amp;'], ['2', '第 2 屏'], ['3', '第 3 屏'], ['4', '订单详情']])
   assert.equal(p.nav.all().filter((e) => e.tagName === 'B').length, 0, '屏名里的标签 MUST NOT 变成元素')
   // 批注的所在屏不带"第 N 屏"兜底：空名就记空，annotations 按空屏名处理
-  assert.match(cut(template, 'function screenOf(', '\n'), /return screenName\(el\.closest\("\.device-wrap"\)\)/, 'screenOf MUST 复用 screenName，不另写一份读法')
-  assert.doesNotMatch(cut(template, 'function screenName(', '\n    }'), /第/, '"第 N 屏"兜底只在目录侧')
+  const inScreen = (i) => p.wraps[i].appendChild(new NavEl('button'))
+  assert.equal(p.ctx.screenOf(inScreen(1)), '', '只有空白的屏名记空，不带"第 N 屏"兜底')
+  assert.equal(p.ctx.screenOf(inScreen(2)), '', '没有屏名的屏记空')
+  assert.equal(p.ctx.screenOf(inScreen(0)), navNames(p)[0][1], '有名字的屏：所在屏与目录项读到的屏名一致')
+  assert.equal(p.ctx.screenOf(inScreen(3)), navNames(p)[3][1], '首尾空白按目录同一读法去掉')
 })
 
 test('屏目录：再点按钮、点列表外部、按 Esc 都能收起；外部点击在捕获阶段收，祖先拦掉冒泡也收得起', () => {
@@ -1413,6 +1423,30 @@ test('屏目录：按钮贴在工具栏与展开的设计说明面板下方，�
   p.panel.rect = { top: 46, bottom: 2000, left: 0 }
   p.scroll()
   assert.equal(p.nav.style.top, 900 - 32 - 16 + 'px', '面板下沿在视口外时按钮压到视口底部上方 16px')
+})
+
+test('屏目录：按钮下方放不下列表时向上展开，高度取按钮上方到工具栏下沿的可用空间；放得下时仍向下展开', () => {
+  const p = bootNav(['A', 'B'])
+  p.btn.offsetHeight = 32
+  const up = () => p.list.className.split(/\s+/).includes('anno-nav__list--up')
+  p.scroll()
+  assert.equal(up(), false, '只有工具栏时向下展开')
+  assert.equal(p.list.style.maxHeight, 900 - 58 - 56 + 'px', '向下展开时高度取按钮下方的空间')
+  p.panel.hidden = false
+  p.panel.rect = { top: 46, bottom: 400, left: 0 }
+  p.scroll()
+  assert.equal(up(), false, '面板不长、下方放得下时仍向下展开')
+  assert.equal(p.list.style.maxHeight, 900 - 408 - 56 + 'px')
+  // 面板比视口还高：按钮压在 852px，下方不到 120px
+  p.panel.rect = { top: 46, bottom: 2000, left: 0 }
+  p.scroll()
+  assert.equal(up(), true, '下方放不下时向上展开')
+  assert.equal(p.list.style.maxHeight, 852 - 6 - (50 + 8) + 'px', '高度 = 按钮上沿让出 6px，到工具栏下沿再让出 8px')
+  // 面板收起，按钮回到工具栏下方，列表回到下方
+  p.panel.hidden = true
+  p.scroll()
+  assert.equal(up(), false, '面板收起后回到向下展开')
+  assert.equal(p.list.style.maxHeight, 900 - 58 - 56 + 'px')
 })
 
 test('屏目录：当前屏按阅读线判——越过阅读线的屏里最后一行、同一行取最左；页面在最顶部时是第 1 屏', () => {
