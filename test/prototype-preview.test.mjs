@@ -1112,6 +1112,107 @@ test('extract 拒绝非原型文件；--with-css 放在文件名之前也不吞�
   rmSync(dir, { recursive: true, force: true })
 })
 
+// ── screens 与 extract --screen：先列屏、再按屏取 ──────────────────────────────
+// spec：docs/spec/2026-12-09-原型按屏列目录与取内容-lean-change-spec.md
+
+const wrapOf = (name, inner, { desktop = false, states = ['is-default'] } = {}) =>
+  `<section class="device-wrap${desktop ? ' is-desktop' : ''}">\n<p class="device-name">${name}</p>\n<div class="device"><div class="screen">\n` +
+  states.map((k, i) => `<div class="status ${k}">${i === 0 ? inner : '层' + k}</div>`).join('\n') + '\n</div></div>\n</section>'
+
+// 三屏：第 2 屏多状态并挂一条用户批注，第 3 屏是桌面屏并带一条 AI 说明
+function screensFixture(names = ['列表屏ZQ1', '详情屏ZQ2', '后台屏ZQ3']) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-screens-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  const screens = [
+    wrapOf(names[0], '<p>一</p>'),
+    wrapOf(names[1], '<button class="btn" data-anno-user="u1">改期</button>', { states: ['is-default', 'empty', 'error'] }),
+    wrapOf(names[2], '<p data-anno="按商家规则算">规则</p>', { desktop: true }),
+  ].join('\n')
+  assert.equal(run('slot', file, '--set', 'screens', '--text', screens).code, 0)
+  assert.equal(run('slot', file, '--set', 'custom', '--text', '.zq-css { color: red; }').code, 0)
+  writeFileSync(file, withAnnotations(readFileSync(file, 'utf8'), {
+    schema: 'prd-annotations@1', updatedAt: '2026-12-09T00:00:00.000Z', global: [], replies: [],
+    items: [{ id: 'u1', screen: names[1], tag: 'button', label: '改期', text: '要能选时间段' }],
+  }), 'utf8')
+  const html = readFileSync(file, 'utf8')
+  const lines = []
+  for (let i = html.indexOf('<section class="device-wrap'); i >= 0; i = html.indexOf('<section class="device-wrap', i + 1)) {
+    lines.push(html.slice(0, i).split('\n').length)
+  }
+  return { dir, file, names, lines }
+}
+
+test('screens 每屏一行：序号、屏名、手机/桌面、状态、起始行、批注与 AI 说明数（AC-001）', () => {
+  const { dir, file, names, lines } = screensFixture()
+  const r = run('screens', file)
+  assert.equal(r.code, 0, r.out)
+  const rows = r.out.split('\n').filter((l) => /^\s+\d+\. /.test(l))
+  assert.equal(rows.length, 3, r.out)
+  assert.match(rows[0], new RegExp(`^  1\\. ${names[0]} · 手机 · 状态 默认 · 第 ${lines[0]} 行起 · 用户批注 0（待处理 0） · AI 说明 0$`))
+  assert.match(rows[1], new RegExp(`^  2\\. ${names[1]} · 手机 · 状态 默认/空态/错误 · 第 ${lines[1]} 行起 · 用户批注 1（待处理 1） · AI 说明 0$`))
+  assert.match(rows[2], new RegExp(`^  3\\. ${names[2]} · 桌面 · 状态 默认 · 第 ${lines[2]} 行起 · 用户批注 0（待处理 0） · AI 说明 1$`))
+  assert.match(r.out, /extract <文件> --screen/, '文本输出 MUST 指引按屏取')
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('screens --json 给同样内容的数组；空原型明说没有屏、JSON 为空数组（AC-002）', () => {
+  const { dir, file, names, lines } = screensFixture()
+  const r = run('screens', file, '--json')
+  assert.equal(r.code, 0, r.out)
+  assert.deepEqual(JSON.parse(r.out), [
+    { index: 1, name: names[0], desktop: false, states: ['is-default'], line: lines[0], annotations: 0, pending: 0, aiNotes: 0 },
+    { index: 2, name: names[1], desktop: false, states: ['is-default', 'empty', 'error'], line: lines[1], annotations: 1, pending: 1, aiNotes: 0 },
+    { index: 3, name: names[2], desktop: true, states: ['is-default'], line: lines[2], annotations: 0, pending: 0, aiNotes: 1 },
+  ])
+  const empty = path.join(dir, 'empty.html')
+  assert.equal(run('init', empty, '--title', 'E').code, 0)
+  const t = run('screens', empty)
+  assert.equal(t.code, 0, t.out)
+  assert.match(t.out, /没有屏/)
+  assert.deepEqual(JSON.parse(run('screens', empty, '--json').out), [])
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('extract --screen 按序号或屏名只取那一屏，段头带源文件行号；--with-css 附两个样式区（AC-003）', () => {
+  const { dir, file, names, lines } = screensFixture()
+  const byNum = run('extract', file, '--screen', '2')
+  assert.equal(byNum.code, 0, byNum.out)
+  assert.equal(run('extract', file, '--screen', names[1]).out, byNum.out, '按屏名与按序号 MUST 取到同一屏')
+  assert.ok(byNum.out.startsWith(`===== SCREEN 2「${names[1]}」（源文件第 ${lines[1]} 行起） =====\n<section class="device-wrap">`), byNum.out)
+  assert.match(byNum.out, /data-anno-user="u1"/, '屏的原文 MUST 原样输出')
+  for (const other of [names[0], names[2]]) assert.ok(!byNum.out.includes(other), '不得输出其他屏：' + other)
+  assert.doesNotMatch(byNum.out, /===== (TITLE|NOTES|SCREENS|PROJECT-THEME|CUSTOM-CSS) /, '只给这一屏，不给其他区')
+  assert.match(byNum.out, /preview\.mjs annotations/, '末尾提示照旧')
+  const w = run('extract', file, '--screen', '2', '--with-css')
+  assert.equal(w.code, 0, w.out)
+  assert.ok(w.out.indexOf('===== CUSTOM-CSS ') > w.out.indexOf('===== PROJECT-THEME ') && w.out.indexOf('===== PROJECT-THEME ') > 0, w.out)
+  assert.match(w.out, /zq-css/)
+  assert.ok(!w.out.includes(names[0]))
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('extract --screen 越界、屏名不存在、屏名重名一律退出码 2 并列出全部屏（AC-004）', () => {
+  const { dir, file, names } = screensFixture()
+  for (const v of ['0', '9', '没这屏']) {
+    const r = run('extract', file, '--screen', v)
+    assert.equal(r.code, 2, `--screen ${v}：${r.out}`)
+    names.forEach((n, i) => assert.match(r.out, new RegExp(`${i + 1} ${n}`), `--screen ${v} 没列出全部屏`))
+    assert.doesNotMatch(r.out, /=====/)
+  }
+  const dup = screensFixture(['同名屏', '同名屏', '另一屏'])
+  const r = run('extract', dup.file, '--screen', '同名屏')
+  assert.equal(r.code, 2, r.out)
+  assert.match(r.out, /序号/)
+  assert.match(r.out, /1 同名屏[\s\S]*2 同名屏[\s\S]*3 另一屏/)
+  assert.equal(run('extract', dup.file, '--screen', '3').code, 0, '重名时按序号仍能取')
+  const bad = path.join(dir, 'bad.html')
+  writeFileSync(bad, '<html><body>hi</body></html>', 'utf8')
+  assert.equal(run('screens', bad).code, 2, '不是原型文件 MUST 与 extract 一样以 2 退出')
+  rmSync(dir, { recursive: true, force: true })
+  rmSync(dup.dir, { recursive: true, force: true })
+})
+
 test('import preview.mjs 不产生副作用（不跑 CLI）', () => {
   const r = spawnSync(process.execPath,
     ['--input-type=module', '-e', `import(${JSON.stringify(pathToFileURL(script).href)}).then(() => console.log('imported-ok'))`], // Windows 上裸绝对路径不是合法 ESM 说明符
