@@ -1464,7 +1464,7 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
   assert.match(ser, /querySelectorAll\("\[data-anno-rt\]"\)[^\n]*\.remove\(\)/, 'serialize() MUST 整个剥掉运行时节点（目录根节点带 data-anno-rt）')
   assert.match(ser, /querySelectorAll\("\[data-anno-flash\]"\)[^\n]*removeAttribute\("data-anno-flash"\)/, '落点高亮的属性 MUST 在保存与副本前去掉')
   assert.match(navSrc, /setAttribute\("data-anno-flash", ""\)/, '目录用的高亮属性名与 serialize() 剥掉的是同一个')
-  // 画布退回 body 时工具栏、弹窗、目录也在画布里：拾取模式的点击 MUST 放行全部框架运行时界面。
+  // 画布退回 body 时工具栏、弹窗、目录也在画布里：拾取模式的点击 MUST 放行图钉以外的框架运行时界面；点图钉 MUST 照旧拦截。
   const head = 'CANVAS.addEventListener("click", '
   const onPick = new Function('picking', 'setPicking', 'openOrNewNote', 'return ' + cut(template, head, '}, true);').slice(head.length) + '}')
   const runPick = (target) => {
@@ -1474,9 +1474,9 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
     return seen
   }
   const node = (rt, pin = null) => ({ nodeType: 1, closest: (s) => (s === '[data-anno-rt]' ? rt : s === '.anno-pin' ? pin : null) })
-  assert.deepEqual(runPick(node({})), [], '拾取模式点目录或工具栏：放行它自己的点击，不拦截、不新建批注')
+  assert.deepEqual(runPick(node({})), [], '拾取模式点目录或工具栏（图钉以外的框架界面）：放行它自己的点击，不拦截、不新建批注')
   const pinEl = {}
-  assert.deepEqual(runPick(node(pinEl, pinEl)), [], '图钉同属框架运行时界面，一并放行')
+  assert.deepEqual(runPick(node(pinEl, pinEl)), ['prevent', 'stop'], '拾取模式点图钉：拦掉事件（不冒泡到宿主元素）、不退出拾取、不新建批注')
   assert.deepEqual(runPick(node(null)), ['prevent', 'stop', 'stopPicking', 'note'], '点产出方元素照旧新建批注（探针：用例本身没失效）')
   assert.match(cut(template, 'CANVAS.addEventListener("mouseover"', '});'), /!el\.closest\("\[data-anno-rt\]"\)/, '拾取模式悬停不描边框架运行时界面')
 })
