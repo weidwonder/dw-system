@@ -1602,10 +1602,8 @@
 
     CANVAS.addEventListener("click", function (e) {
       if (!picking) return;
-      // 框架自己的运行时界面（工具栏、弹窗、目录）放行自己的点击，不当批注对象：画布退回 body 时它们也在画布里。
-      // 图钉照旧只拦掉、不新建批注。
-      var rt = e.target && e.target.nodeType === 1 && e.target.closest("[data-anno-rt]");
-      if (rt && !rt.closest(".anno-pin")) return;
+      // 框架自己的运行时界面（工具栏、弹窗、目录、图钉）一律放行自己的点击，不当批注对象：画布退回 body 时它们也在画布里。
+      if (e.target && e.target.nodeType === 1 && e.target.closest("[data-anno-rt]")) return;
       e.preventDefault();
       e.stopPropagation();
       var el = e.target;
@@ -1614,11 +1612,7 @@
       openOrNewNote(el);
     }, true);
 
-    function screenOf(el) {
-      var wrap = el.closest(".device-wrap");
-      var name = wrap && wrap.querySelector(".device-name");
-      return name ? name.textContent.trim() : "";
-    }
+    function screenOf(el) { return screenName(el.closest(".device-wrap")); }
 
     function labelOf(el) {
       var t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
@@ -1713,11 +1707,15 @@
     var navItems = [];
     var navFlashTimer = 0;
 
-    // 列表项的屏名：取屏左上角的屏名文字，空名写"第 N 屏"。返回纯文本，调用方只用 textContent 写。
+    // 一屏的屏名：该屏左上角 .device-name 的文字，去首尾空白；没有屏或没有屏名给空串。批注记的所在屏与目录共用它。
+    function screenName(wrap) {
+      var el = wrap && wrap.querySelector(".device-name");
+      return el ? el.textContent.trim() : "";
+    }
+
+    // 列表项的屏名，空名写"第 N 屏"。返回纯文本，调用方只用 textContent 写。
     function navLabel(wrap, i) {
-      var el = wrap.querySelector(".device-name");
-      var name = el ? el.textContent.replace(/\s+/g, " ").trim() : "";
-      return name || "第 " + (i + 1) + " 屏";
+      return screenName(wrap) || "第 " + (i + 1) + " 屏";
     }
 
     // 顶部被框架界面占住到哪儿（视口坐标）：工具栏，加上展开时的设计说明面板。两者都是 sticky：
@@ -1734,24 +1732,26 @@
       return y;
     }
 
-    // 当前屏：与视口可见区（inset 到 viewH 之间）有交集的屏中屏名最靠上的那屏，同一行（屏名上沿相差
-    // 不超过 2px）取最左。boxes[i] 是第 i 屏的 { top, bottom, left, nameTop }（视口坐标）。没有可见的屏给 -1。
+    // 当前屏按阅读线判：阅读线 = 顶部遮挡下沿 inset + (视口高 viewH − inset) / 3。屏名上沿不低于阅读线的屏里
+    // 取上沿最大（最靠下）的那一行，同一行（上沿相差不超过 2px）取最左；没有屏越过阅读线时取第 1 屏。
+    // boxes[i] 是第 i 屏的 { nameTop, left }（视口坐标）。上一屏底部还露在顶部时，越过阅读线的下一屏已算当前。
     function navCurrent(boxes, inset, viewH) {
+      var line = inset + (viewH - inset) / 3;
       var best = -1;
       boxes.forEach(function (b, i) {
-        if (b.bottom <= inset || b.top >= viewH) return;
+        if (b.nameTop > line) return;
         if (best < 0) { best = i; return; }
         var dy = b.nameTop - boxes[best].nameTop;
-        if (dy < -2 || (dy <= 2 && b.left < boxes[best].left)) best = i;
+        if (dy > 2 || (dy >= -2 && b.left < boxes[best].left)) best = i;
       });
-      return best;
+      return best < 0 ? 0 : best;
     }
 
     function navMark() {
       var boxes = navWraps.map(function (w) {
         var r = w.getBoundingClientRect();
         var name = w.querySelector(".device-name");
-        return { top: r.top, bottom: r.bottom, left: r.left, nameTop: name ? name.getBoundingClientRect().top : r.top };
+        return { left: r.left, nameTop: name ? name.getBoundingClientRect().top : r.top };
       });
       var cur = navCurrent(boxes, navInset(false), window.innerHeight);
       navItems.forEach(function (b, i) {
@@ -1761,9 +1761,10 @@
     }
 
     // 按钮贴在工具栏与展开的设计说明面板下方；两者高度会变（横幅、换行、面板开合），每次重算。
+    // 面板很长时下沿可能在视口外，按钮至多压到视口底部上方 16px，不掉出视口。
     function navPlace() {
       if (!nav) return;
-      var top = navInset(false) + 8;
+      var top = Math.min(navInset(false) + 8, window.innerHeight - navBtn.offsetHeight - 16);
       nav.style.top = top + "px";
       navList.style.maxHeight = Math.max(120, window.innerHeight - top - 56) + "px";
     }
