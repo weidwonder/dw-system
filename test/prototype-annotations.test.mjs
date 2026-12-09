@@ -762,6 +762,7 @@ test('一个元素可挂多条批注：编号按空格列表匹配，删除只�
   assert.deepEqual([...tokensOf(mkEl(null))], [])
   assert.match(cut(template, 'function findEl(', '\n    function '), /data-anno-user~=/, 'findEl MUST 按多值匹配')
   assert.match(cut(template, 'function serialize(', '\n    function '), /"\[data-anno-pos\]"[\s\S]*removeAttribute\("data-anno-pos"\)/, 'serialize MUST 剥掉序号戳')
+  assert.match(cut(template, 'function serialize(', '\n    function '), /meta\[name="anno-base"\]'\), function \(n\) \{ n\.remove\(\); \}/, 'serialize MUST 剥掉服务注入的批注接口前缀')
 })
 
 test('让 AI 调整：仅 askAi 且可写时渲染，恒可点，没有等待状态；点击先同步再投递回调请求', () => {
@@ -773,19 +774,22 @@ test('让 AI 调整：仅 askAi 且可写时渲染，恒可点，没有等待状
   assert.ok(!/\bwaiting\b/.test(cut(template, 'function applyStatus(', '\n    function ')), '页面不再读 AI 是否在等')
   const ask = cut(template, 'function askNow(', '\n    function ')
   assert.match(ask, /pending \? sync\(\)/, '点击先同步没写完的批注')
-  assert.match(ask, /\/__anno\/ask\?page=/)
+  assert.match(ask, /postJson\(askUrl\(\)/)
+  // 三个接口地址都由同一个前缀加相对页面名拼成
+  const urls = new Function('BASE', 'enc', 'clientId', ['statusUrl', 'syncUrl', 'askUrl'].map((n) => cut(template, 'function ' + n + '(', '\n')).join('\n') + '\nreturn { s: statusUrl(), y: syncUrl(), a: askUrl() }')('/pv/K/', () => '%2Fsub%2Fb.html', () => 'cccccccc')
+  assert.deepEqual(urls, { s: '/pv/K/__anno/status?page=%2Fsub%2Fb.html&client=cccccccc', y: '/pv/K/__anno/sync?page=%2Fsub%2Fb.html', a: '/pv/K/__anno/ask?page=%2Fsub%2Fb.html' })
   assert.doesNotMatch(ask, /409|429/, '没有 409 与 429 分支')
 })
 
 // askNow 从容器切出真跑，边界（postJson、sync、flash、paint）换成假的
 function runAsk(response, over = {}) {
   const env = { askAi: true, mode: 'writable', pending: false, askNote: '', posts: [], flashes: [], ...over }
-  const fn = new Function('env', 'postJson', 'flash', 'paint', 'sync', 'enc', 'clientId',
+  const fn = new Function('env', 'postJson', 'flash', 'paint', 'sync', 'askUrl', 'clientId',
     'var askAi = env.askAi, mode = env.mode, pending = env.pending, askNote = "";\n' +
     cut(template, 'function askNow(', '\n    function ') + '\nreturn { askNow: askNow, note: function () { return askNote; } }')
   const api = fn(env,
     (url, body) => { env.posts.push(url); return Promise.resolve(response) },
-    (m) => env.flashes.push(m), () => {}, () => Promise.resolve(true), () => '%2Fb.html', () => 'cccccccc')
+    (m) => env.flashes.push(m), () => {}, () => Promise.resolve(true), () => '/__anno/ask?page=%2Fb.html', () => 'cccccccc')
   return { env, api }
 }
 const flushP = () => new Promise((r) => setImmediate(r))
@@ -892,7 +896,7 @@ test('状态探测与轮询：4 秒超时、5 秒一轮、页面不可见暂停�
   assert.match(cut(template, 'function poll(', '\n    function '), /document\.visibilityState === "hidden"/)
   assert.match(cut(template, 'function applyStatus(', '\n    function '), /updated = true/, '内容变了提示原型已更新')
   assert.ok(template.includes('原型已更新，点此刷新'))
-  assert.match(template, /navigator\.sendBeacon\("\/__anno\/sync\?page="/)
+  assert.match(template, /navigator\.sendBeacon\(syncUrl\(\), blob\)/)
   for (const gone of ['serializeWith', 'adoptLatest', 'mergeById', 'retryTimer = window.setTimeout(retry', 'servedOk', 'docVersion']) {
     assert.ok(!template.includes(gone), '被取代的 ' + gone + ' MUST 删除')
   }
@@ -918,7 +922,7 @@ const syncOk = (o = {}) => ({
   },
 })
 
-async function bootPage({ protocol = 'http:', storage = {}, routes = () => ({ status: 404 }) } = {}) {
+async function bootPage({ protocol = 'http:', pathname = '/b.html', annoBase = null, storage = {}, routes = () => ({ status: 404 }) } = {}) {
   const ls = new Map(Object.entries(storage))
   const timers = new Map()
   const timerLog = []
@@ -959,7 +963,7 @@ async function bootPage({ protocol = 'http:', storage = {}, routes = () => ({ st
   const canvas = el()
   const document = {
     getElementById: (id) => (id === 'anno-data' ? slot : null),
-    querySelector: () => canvas,
+    querySelector: (sel) => (sel === 'meta[name="anno-base"]' ? (annoBase === null ? null : { getAttribute: () => annoBase }) : canvas),
     querySelectorAll: () => [],
     createElement: () => { const e = el(); created.push(e); return e },
     body: el(), documentElement: el(), visibilityState: 'visible',
@@ -981,7 +985,7 @@ async function bootPage({ protocol = 'http:', storage = {}, routes = () => ({ st
   }
   class FakeBlob { constructor(parts, o) { this.parts = parts; this.type = o && o.type } }
   vm.runInNewContext(pageSrc, {
-    window: win, document, location: { pathname: '/b.html', protocol },
+    window: win, document, location: { pathname, protocol },
     navigator: { sendBeacon: (u, b) => { beacons.push({ u, b }); return true } },
     fetch, Blob: FakeBlob, TextEncoder, AbortController, URL,
   })
@@ -1032,6 +1036,32 @@ test('保存状态机：静态服务（状态端点 404）下不发写入请求�
   assert.equal(p.timers.size, 0, '用尽后不再有计时器')
   p.listeners['window:beforeunload'].forEach((f) => f())
   assert.equal(p.beacons.length, 0, '不能写回时关闭页面也不发 sendBeacon')
+})
+
+test('接口前缀：服务注入 anno-base 时接口与页面名都相对预览根，前缀不算进页面名；读不到 meta 或值不合法时退回根路径', async () => {
+  const routes = (req) => (req.url.includes('__anno/status') ? statusOk() : syncOk())
+  const pendingAt = (page) => ({ 'prd-anno:client': CLIENT_ID, 'prd-anno:name': '王工', ['prd-anno@2:' + page]: JSON.stringify({ data: dataShape({ items: [pendingItem] }), pending: true }) })
+  const cases = [
+    // [页面路径, meta 内容, 期望接口前缀, 期望 page 参数]
+    ['/pv/K3y_-/sub/b.html', '../', '/pv/K3y_-/', '%2Fsub%2Fb.html'],   // 经路径前缀转发的子目录页
+    ['/pv/K3y_-/b.html', './', '/pv/K3y_-/', '%2Fb.html'],               // 经路径前缀转发的根层页
+    ['/b.html', './', '/', '%2Fb.html'],                                  // preview.mjs serve / share
+    ['/sub/b.html', '../', '/', '%2Fsub%2Fb.html'],                       // 门户内网直连子目录页
+    ['/sub/b.html', null, '/', '%2Fsub%2Fb.html'],                        // 旧服务没注入：行为不变
+    ['/sub/b.html', '', '/', '%2Fsub%2Fb.html'],
+    ['/sub/b.html', 'https://evil.example/', '/', '%2Fsub%2Fb.html'],      // 只认 ./ 与若干个 ../
+    ['/sub/b.html', '../../../', '/', '%2Fsub%2Fb.html'],                 // 越过根时停在根
+    ['/pv/K/%E5%AD%90/b.html', '../', '/pv/K/', '%2F%25E5%25AD%2590%2Fb.html'], // 编码过的路径按原样参与计算
+    ['//evil.example/b.html', './', '/', '%2F%2Fevil.example%2Fb.html'],   // 前缀不能变成协议相对地址
+  ]
+  for (const [pathname, annoBase, base, page] of cases) {
+    const p = await bootPage({ pathname, annoBase, storage: pendingAt(pathname), routes })
+    const label = pathname + ' + ' + JSON.stringify(annoBase)
+    assert.equal(gets(p)[0].url, base + '__anno/status?page=' + page + '&client=' + CLIENT_ID, label)
+    assert.equal(posts(p).length, 1, label)
+    assert.equal(posts(p)[0].url, base + '__anno/sync?page=' + page, label)
+    assert.equal(JSON.parse(p.ls.get('prd-anno@2:' + pathname)).pending, false, '本地存储键仍按完整路径：' + label)
+  }
 })
 
 test('保存状态机：没有未写回的批注时没有横幅；file:// 下不探测，有未保存批注即显示横幅', async () => {

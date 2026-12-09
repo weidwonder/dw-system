@@ -233,10 +233,12 @@ async function readTarget(file) {
 // 这里只管单次写入的原子性。
 let tmpSeq = 0
 async function writeAtomic(file, text) {
-  const tag = `${process.pid}.${Date.now().toString(36)}.${(tmpSeq += 1)}`
+  // 临时文件名带随机段、以独占方式新建（wx）：原型目录可能被别人写（如托管预览时的受限代理），
+  // 可预测的名字加上跟随符号链接的写入，会被抢先放一个链接，把内容写到目录外。
+  const tag = `${process.pid}.${Date.now().toString(36)}.${(tmpSeq += 1)}.${randomBytes(6).toString('hex')}`
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${tag}.tmp`)
   try {
-    await writeFile(tmp, text, 'utf8')
+    await writeFile(tmp, text, { encoding: 'utf8', flag: 'wx' })
     await rename(tmp, file)
   } catch (e) {
     // 失败时 MUST 清掉半成品，否则原型目录里会攒下一堆 .tmp，而 check 只看原型文件、
@@ -1992,9 +1994,26 @@ function listingPage(pages) {
     '<body><h1>原型列表</h1>' + (pages.length ? '<ul>\n' + rows + '\n</ul>' : '<p>这个目录里还没有原型页。</p>') + '</body></html>'
 }
 
-// 发给浏览器的原型页：磁盘文件不变，响应里换上当前框架（CSS 与 JS 两区），再给 SCREENS 区每个开始标签打序号戳。
-// 缺分区标记的区原样发出并回调一次。
-export async function renderServedPage(html, onMissing = () => {}) {
+// 页面按 <meta name="anno-base"> 找批注接口（anno.js 的 BASE）：值是从页面所在目录回到预览根的相对路径，
+// 只能是 "./" 或若干个 "../"。已有这个标签就替换，没有就插在 <head> 开始标签之后（连 <head> 都没有就插在
+// doctype 之后、没有 doctype 放最前）；只看 </head> 之前的部分。
+const ANNO_BASE_VALUE = /^(\.\/|(\.\.\/)+)$/
+export function withAnnoBase(html, base = './') {
+  if (!ANNO_BASE_VALUE.test(base)) throw new Error('anno-base 只能是 ./ 或若干个 ../：' + base)
+  const tag = '<meta name="anno-base" content="' + base + '">'
+  const headEnd = html.search(/<\/head\s*>/i)
+  const head = headEnd < 0 ? html : html.slice(0, headEnd)
+  const old = /<meta\s+name=["']anno-base["'][^>]*>/i.exec(head)
+  if (old) return html.slice(0, old.index) + tag + html.slice(old.index + old[0].length)
+  const open = /<head(\s[^>]*)?>/i.exec(head)
+  if (open) return html.slice(0, open.index + open[0].length) + tag + html.slice(open.index + open[0].length)
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+  return doctype ? html.slice(0, doctype[0].length) + tag + html.slice(doctype[0].length) : tag + html
+}
+
+// 发给浏览器的原型页：磁盘文件不变，响应里换上当前框架（CSS 与 JS 两区），再给 SCREENS 区每个开始标签打序号戳，
+// 并写入批注接口前缀（annoBase，缺省 "./"：serve 与 share 的页面都在预览根）。缺分区标记的区原样发出并回调一次。
+export async function renderServedPage(html, onMissing = () => {}, { annoBase = './' } = {}) {
   if (!isPrototype(html)) return html
   let out = html
   for (const it of [...FRAMEWORK].reverse()) {
@@ -2014,7 +2033,7 @@ export async function renderServedPage(html, onMissing = () => {}) {
     last = at
   }
   parts.push(out.slice(last))
-  return parts.join('')
+  return withAnnoBase(parts.join(''), annoBase)
 }
 
 function checkPayload(data) {

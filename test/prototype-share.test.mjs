@@ -10,7 +10,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assertAnnoOnlyChange, scanTags, fingerprint, layoutHash, writeAnnotations, queueClick, deliverAsks } from '../dw-system/skills/dw-prd/scripts/preview.mjs'
+import { assertAnnoOnlyChange, scanTags, fingerprint, layoutHash, writeAnnotations, queueClick, deliverAsks, withAnnoBase, renderServedPage } from '../dw-system/skills/dw-prd/scripts/preview.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const prdRoot = path.join(repoRoot, 'dw-system', 'skills', 'dw-prd')
@@ -171,6 +171,8 @@ test('share：每页带当前框架与序号戳；根路径看 index.html 或生
       assert.equal(r.status, 200)
       assert.ok(r.text.includes(annoJs), '发出的页面带当前框架')
       assert.match(r.text, /data-anno-pos="\d+:[0-9a-f]{8}"/, '带序号戳')
+      assert.equal(r.text.match(/<meta name="anno-base"[^>]*>/g)?.join(), '<meta name="anno-base" content="./">', '带且只带一个批注接口前缀，页面都在根层')
+      assert.doesNotMatch(disk, /<meta name="anno-base"/, '前缀只写进响应')
       assert.ok(r.headers['x-proto-version'])
       assert.equal(r.layout, undefined, '版面哈希不再放响应头')
       assert.match((await status(svc, '/' + n + '.html')).layout, /^[0-9a-f]{8,}$/, '版面哈希在 status 里')
@@ -216,6 +218,25 @@ test('share：每页带当前框架与序号戳；根路径看 index.html 或生
     rmSync(dir, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
   }
+})
+
+test('批注接口前缀：withAnnoBase 插在 <head> 开始标签后、已有的就地替换、只认 ./ 与若干个 ../；renderServedPage 可指定前缀', async () => {
+  assert.equal(withAnnoBase('<html><head lang="x"><title>t</title></head><body></body></html>'), '<html><head lang="x"><meta name="anno-base" content="./"><title>t</title></head><body></body></html>')
+  const once = withAnnoBase('<head><meta name="anno-base" content="./"></head>', '../../')
+  assert.equal(once, '<head><meta name="anno-base" content="../../"></head>', '已有的替换，不叠加')
+  assert.equal(withAnnoBase(once, '../../'), once, '幂等')
+  assert.equal(withAnnoBase('<header></header><p>x</p>'), '<meta name="anno-base" content="./"><header></header><p>x</p>', '<header> 不当 <head>')
+  assert.equal(withAnnoBase('<!doctype html>\n<p>x</p>'), '<!doctype html><meta name="anno-base" content="./">\n<p>x</p>', '没有 <head> 时插在 doctype 之后')
+  const body = '<head></head><body><meta name="anno-base" content="../"></body>'
+  assert.equal(withAnnoBase(body), '<head><meta name="anno-base" content="./"></head><body><meta name="anno-base" content="../"></body>', '只看 </head> 之前')
+  for (const bad of ['', '/', 'https://evil.example/', '../x/', '.././']) assert.throws(() => withAnnoBase('<head></head>', bad), /anno-base/, bad)
+  const pdir = mkDir()
+  mkProto(path.join(pdir, 'b.html'))
+  const proto = readFileSync(path.join(pdir, 'b.html'), 'utf8')
+  rmSync(pdir, { recursive: true, force: true })
+  assert.match(await renderServedPage(proto), /<meta name="anno-base" content="\.\/">/)
+  assert.match(await renderServedPage(proto, () => {}, { annoBase: '../' }), /<meta name="anno-base" content="\.\.\/">/)
+  assert.equal(await renderServedPage('<p>不是原型</p>'), '<p>不是原型</p>', '非原型原样返回')
 })
 
 test('share：显式端口被占用时退出 1；目录不存在退出 1；没给 --port 时提醒固定端口，给了不提醒；启动输出含本机地址一行', async () => {

@@ -6,6 +6,21 @@
     var SLOT = document.getElementById("anno-data");
     var CANVAS = document.querySelector("[data-anno-canvas]") || document.querySelector(".devices") || document.body;
     var PAGE = location.pathname;
+    // 接口前缀：服务在页面 head 里注入名为 anno-base 的 meta，值为 ./ 或若干个 ../，按当前页面解析出预览根；
+    // 读不到退回 "/"。经路径前缀转发（如 /pv/<密钥>/）时接口与页面名都相对这个根，前缀不算进页面名。
+    var BASE = (function () {
+      var m = document.querySelector('meta[name="anno-base"]');
+      var c = m && m.getAttribute("content");
+      if (!c || !/^(\.\/|(\.\.\/)+)$/.test(c)) return "/";
+      var dir = PAGE.slice(0, PAGE.lastIndexOf("/") + 1);
+      for (var up = c === "./" ? 0 : c.length / 3; up > 0; up -= 1) {
+        if (dir === "/") return "/";
+        dir = dir.slice(0, dir.slice(0, -1).lastIndexOf("/") + 1);
+      }
+      // 以 // 开头会被当成协议相对地址、发往别的主机：接口只许同源
+      return dir.indexOf("//") === 0 ? "/" : dir;
+    })();
+    var PAGE_REL = "/" + PAGE.slice(BASE.length);   // BASE 恒为 PAGE 的前缀
     var FILE = decodeURIComponent((PAGE.split("/").pop() || "prototype.html"));
     var KEY = "prd-anno@2:" + PAGE;
     var OLD_KEY = "prd-anno:" + PAGE;
@@ -346,6 +361,8 @@
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-host]"), function (n) { n.removeAttribute("data-anno-host"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-hit]"), function (n) { n.removeAttribute("data-anno-hit"); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-pos]"), function (n) { n.removeAttribute("data-anno-pos"); });
+      // 批注接口前缀由服务按发出时的路径注入，不属于原型
+      Array.prototype.forEach.call(clone.querySelectorAll('meta[name="anno-base"]'), function (n) { n.remove(); });
       Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-flash]"), function (n) { n.removeAttribute("data-anno-flash"); });
       // 运行时点过的状态不能烘进文件：否则这份原型以后每次打开都停在错误态。
       Array.prototype.forEach.call(clone.querySelectorAll(".screen"), function (el) {
@@ -813,7 +830,7 @@
 
     /* ---------- 状态探测、同步与重试 ---------- */
 
-    function enc() { return encodeURIComponent(PAGE); }
+    function enc() { return encodeURIComponent(PAGE_REL); }
 
     function request(url, opts, ms) {
       var ctl = typeof AbortController === "function" ? new AbortController() : null;
@@ -834,8 +851,9 @@
       return request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, ms);
     }
 
-    function statusUrl() { return "/__anno/status?page=" + enc() + "&client=" + clientId(); }
-    function syncUrl() { return "/__anno/sync?page=" + enc(); }
+    function statusUrl() { return BASE + "__anno/status?page=" + enc() + "&client=" + clientId(); }
+    function syncUrl() { return BASE + "__anno/sync?page=" + enc(); }
+    function askUrl() { return BASE + "__anno/ask?page=" + enc(); }
 
     // 退避重试：用尽进入"已停止"，不再发任何请求，等用户手动重试。
     function scheduleRetry(fn) {
@@ -1073,7 +1091,7 @@
       if (LOCAL || !pending || mode !== "writable" || !nameOk()) return;
       try {
         var blob = new Blob([JSON.stringify(syncBody())], { type: "application/json" });
-        navigator.sendBeacon("/__anno/sync?page=" + enc(), blob);
+        navigator.sendBeacon(syncUrl(), blob);
       } catch (e) { /* 忽略 */ }
     });
 
@@ -1083,7 +1101,7 @@
       var ready = pending ? sync() : Promise.resolve(true);
       ready.then(function (ok) {
         if (!ok) { flash("批注还没写进文件，暂不通知 AI"); return; }
-        postJson("/__anno/ask?page=" + enc(), { client: clientId() }, 8000).then(function (r) {
+        postJson(askUrl(), { client: clientId() }, 8000).then(function (r) {
           if (r.ok && r.body && r.body.ok) {
             askNote = r.body.alreadyQueued ? "已在排队，AI 会一并处理" : "已通知 AI，处理完会提示刷新";
             flash(askNote);

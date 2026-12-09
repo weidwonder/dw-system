@@ -184,8 +184,8 @@ test('坏同步请求 400 不写盘，POST /save 回 410 不写盘，伪造 Host
 test('容器在 http 下走同步端点自动回写，在 file:// 下降级到手动', () => {
   const template = composedTemplate
   assert.match(template, /location\.protocol !== "http:" && location\.protocol !== "https:"/, '容器必须能识别自己是被预览服务提供的')
-  assert.match(template, /\/__anno\/status\?page=/, 'http 模式下必须先探测状态端点')
-  assert.match(template, /\/__anno\/sync\?page=/, 'http 模式下必须把批注数据 POST 到同步端点')
+  assert.match(template, /"__anno\/status\?page="/, 'http 模式下必须先探测状态端点')
+  assert.match(template, /"__anno\/sync\?page="/, 'http 模式下必须把批注数据 POST 到同步端点')
   assert.doesNotMatch(template, /fetch\("save"/, '整页写回的旧方式 MUST 删除')
   assert.doesNotMatch(template, /function explainOnce\(/, '首次弹窗已由未保存横幅取代')
   // file:// 的两条降级路径都还在
@@ -1180,6 +1180,13 @@ test('说明文本在新片段里不唯一时不猜，照走丢弃路径并出�
   assert.ok(!/data-anno-id="a1"/.test(html), '有歧义时 MUST NOT 硬续一个 id')
   assert.match(r.out + r.err, /丢掉了 1 条 AI 说明/, '不续接时 MUST 出声，MUST NOT 静默丢回复')
   rmSync(dir, { recursive: true, force: true })
+})
+
+test('原子写的临时文件不可预测、独占新建：预先放好的符号链接不会被跟随写穿', () => {
+  const src = readFileSync(script, 'utf8')
+  const body = src.slice(src.indexOf('async function writeAtomic('), src.indexOf('\n}\n', src.indexOf('async function writeAtomic(')))
+  assert.match(body, /randomBytes\(6\)\.toString\('hex'\)/, '名字带随机段')
+  assert.match(body, /writeFile\(tmp, text, \{ encoding: 'utf8', flag: 'wx' \}\)/, '独占新建：同名已存在（含符号链接）即失败')
 })
 
 test('并发改同一份原型不再撞 ENOENT：临时文件名唯一', async () => {

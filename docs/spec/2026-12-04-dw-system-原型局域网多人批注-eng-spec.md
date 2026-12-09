@@ -52,7 +52,7 @@ authority_refs:
 - 直接双击打开原型时的保存方式（Chrome / Edge 选文件后自动保存、其它浏览器下载副本）不变，只改用同一个醒目横幅提示，署名同样必填。
 - 不提供把新框架写进旧原型文件的升级命令。
 
-**兼容取舍**：§8.1 共 18 条；第 1 到 16 条拍板结论已落表，第 17、18 条待拍板。
+**兼容取舍**：§8.1 共 18 条，拍板结论均已落表（第 17、18 条于 2026-12-08 确认）。
 
 ## 设计方向修正说明
 
@@ -268,7 +268,7 @@ authority_refs:
 
 ### 3.1 HTTP 端点（`serve` 与 `share` 相同）
 
-`page` 参数是页面的 URL 路径（页面里的 `location.pathname`），例如 `/`、`/b.html`。所有 JSON 响应的 `content-type` 为 `application/json; charset=utf-8`，错误响应形如 `{"ok": false, "error": "<错误码>", "message": "<中文说明>"}`。
+`page` 参数是相对预览根的页面路径，例如 `/`、`/b.html`（`serve` / `share` 下预览根为 `/`，即页面里的 `location.pathname`；挂在路径前缀下时怎么算见 `2026-12-09-原型批注接口前缀-lean-change-spec.md` FR-001、FR-002）。所有 JSON 响应的 `content-type` 为 `application/json; charset=utf-8`，错误响应形如 `{"ok": false, "error": "<错误码>", "message": "<中文说明>"}`。
 
 | 接口 | 入参 | 出参 | 调用方 |
 |---|---|---|---|
@@ -324,7 +324,7 @@ authority_refs:
 4. 对 `SCREENS` 区用 §4.3 的扫描器逐个开始标签，在标签名之后插入 ` data-anno-pos="<序号>:<指纹>"`。从后往前插，前面的偏移不受影响。
 5. 版面哈希不放响应头：页面从状态端点的 `layout` 取（§3.1），以它作为同步请求的 `layout`。
 
-与其它命令不冲突：替换只发生在响应里，磁盘不变；`check`、`slot`、`extract`、`annotations` 读的都是磁盘。页面在 `file:` 协议下保存整份文档（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#serialize）时不经过本服务，页面里也就没有序号戳与新框架；页面经本服务打开后点"下载副本"，副本里是新框架，序号戳由 `serialize` 剥掉。
+与其它命令不冲突：替换只发生在响应里，磁盘不变；`check`、`slot`、`extract`、`annotations` 读的都是磁盘。页面在 `file:` 协议下保存整份文档（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#serialize）时不经过本服务，页面里也就没有序号戳与新框架；页面经本服务打开后点"下载副本"，副本里是新框架，序号戳与 `anno-base` meta 由 `serialize` 剥掉。
 
 ### 4.3 标签扫描器与指纹
 
@@ -451,7 +451,7 @@ applyAnchors:
 
 状态图见 §10。要点：
 
-- 加载时：`file:` 协议进入"本地文件"状态，沿用现有的手动保存与下载（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#connect、dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#download），页面自己发号。http 协议先读本地存储（§2.4）：新键有 `pending: true` 的数据，或旧键里有文件中没有的记录（按 §2.1 推导的 `uid` 比较），则以本地数据为准并标"有未写回"；然后 `GET /__anno/status`（4 秒超时）。
+- 加载时：`file:` 协议进入"本地文件"状态，沿用现有的手动保存与下载（dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#connect、dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#download），页面自己发号。http 协议先读本地存储（§2.4）：新键有 `pending: true` 的数据，或旧键里有文件中没有的记录（按 §2.1 推导的 `uid` 比较），则以本地数据为准并标"有未写回"；然后 `GET /__anno/status`（接口前缀见 §3.1，4 秒超时）。
 - 探测成功进入"可写"：有未写回就立即同步。探测失败进入"不能写回"：不发任何同步请求。
 - 同步：请求体是页面当前的完整批注数据。发出时记下本地修订号；响应回来时本地修订号没变，就整体换成响应里的 `data`、清除"有未写回"；变了（请求在途时用户又写了），只把 `ids` 映射应用到本地记录上，再发一次同步。
 - 重试：探测失败或同步失败都按 `RETRY = [2, 4, 8, 16, 32, 60, 60, 60]` 秒依次重试，用尽进入"已停止"。"不能写回"状态下重试的是探测，"可写"状态下重试的是同步。计数在成功、手动重试、重新加载时清零。重试间隔表 MUST 是页面里的一个常量，测试从容器源码切出来核对。
