@@ -6,6 +6,7 @@ last_confirmed: '2026-12-09'
 authority_refs:
   - 'dw-prd 原型批注框架页面找批注接口的方式：接口前缀与 page 参数相对预览根，由服务注入的 anno-base meta 决定'
   - 'preview.mjs serve / share 发出的原型页带批注接口前缀 meta（renderServedPage 的 annoBase 选项与 withAnnoBase）'
+  - 'preview.mjs writeAtomic 临时文件名不可预测、以 wx 独占新建；页面导出副本不带 anno-base meta'
 ---
 
 # Lean Change Spec（一页）— 原型批注接口前缀
@@ -77,7 +78,7 @@ agent-portal 的 prd 场景把原型经门户 `/pv/<预览密钥>/` 转发到公
 ## 如何验证
 
 - [x] `node --test test/*.test.mjs`：655 条，649 过；失败的 2 条（`ctx-dependency-cards`、`ctx-domain-cards` 的 unreadable 用例）在 main 上同样失败，与本次无关。
-- [x] 代码评审门：对象面 P + K，轴 A/B/C 一组、D 一组，结论见本仓提交说明与跨仓汇报。
+- [x] 代码评审门：对象面 P + K，轴 A/B/C 一组、D 一组；首轮 D 轴 P1 三条（本页模板节与过稿记录、12-04 eng-spec 的 page 定义）已改，A/B/C 无 P0/P1、P2 已处置大半；复核轮两组均无 P0/P1（2026-12-09）。
 
 ## 回滚方式
 
