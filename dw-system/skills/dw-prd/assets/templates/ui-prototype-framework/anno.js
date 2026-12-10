@@ -2033,9 +2033,11 @@
     }
 
     // 两个按钮的可用状态与提示；提示只写进 title，屏名按纯文本。
+    // 单屏下就是当前屏的步不算可去的步（histGo 会跳过它们），提示与可用状态同此。
     function histPaint() {
       [[histBackBtn, histBack, "后退到："], [histFwdBtn, histFwd, "前进到："]].forEach(function (p) {
-        var top = p[1][p[1].length - 1];
+        var top = null;
+        for (var k = p[1].length - 1; k >= 0 && !top; k -= 1) if (!ssOn || p[1][k].screen !== ssCur) top = p[1][k];
         p[0].disabled = !top;
         p[0].title = top ? p[2] + navLabel(navWraps[top.screen], top.screen) : "";
       });
@@ -2080,7 +2082,7 @@
       histSettle();
       while (ssOn && from.length && from[from.length - 1].screen === ssCur) from.pop();
       var step = from.pop();
-      if (!step) return;
+      if (!step) { histPaint(); return; }
       histPush(to, histStep());
       if (ssOn) ssShow(step.screen, step.screen < ssCur ? -1 : 1);
       else if (step.y === undefined) navScroll(window.pageXOffset, navScreenY(step.screen), step.screen);
@@ -2144,18 +2146,20 @@
     }
 
     // 原型脚本里没法用点击表达的跳屏（提交成功后自动进详情之类）：行为与点一个写了 data-goto（与 data-goto-state）的
-    // 屏外按钮相同，来源屏取当前屏。屏名不存在或原型不到两屏时返回 false，跳了或目标就是当前屏时返回 true。
+    // 屏外按钮相同，来源屏取当前屏；state 缺省或为 null 时不切状态。屏名不存在或原型不到两屏时返回 false，跳了或目标就是当前屏时返回 true。
     window.gotoScreen = function (name, state) {
       var i = nav ? navIndexOf(name) : -1;
       if (i < 0) return false;
-      navGotoIndex(i, state === undefined ? null : String(state), -1);
+      navGotoIndex(i, state == null ? null : String(state), -1);
       return true;
     };
 
-    // el 在某个内部滚动容器里：它的祖先有 overflow 为 auto / scroll / overlay 的。只看样式不量尺寸——
-    // 单屏下别的屏是 display: none，量不出内容有没有溢出。
+    // el 在它所在屏的某个内部滚动容器里：从它的父元素查到所在的 .device-wrap 为止（不含），有 overflow 为
+    // auto / scroll / overlay 的。屏外的画布容器（.stage、.devices）写了 overflow 不算。只看样式不量尺寸——
+    // 单屏下别的屏是 display: none，量不出内容有没有溢出；屏内外壳写了 overflow-x: auto 之类时，其中元素一律算在内部滚动区里。
     function ssInBox(el) {
-      for (var n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      var wrap = el.closest(".device-wrap");
+      for (var n = el.parentElement; n && n !== wrap; n = n.parentElement) {
         var s = window.getComputedStyle(n);
         if (/(auto|scroll|overlay)/.test(s.overflowX + " " + s.overflowY)) return true;
       }
@@ -2193,6 +2197,7 @@
       navJumpTo(0, 0);
       ssFit();
       ssPaint();
+      histPaint();
       navMark();
       var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (dir && !reduce && wrap.animate) {
@@ -2244,6 +2249,7 @@
         ssFit();
         navJumpTo(window.pageXOffset, navScreenY(ssCur));
         ssPaint();
+        histPaint();
         navMark();
       }
       try {

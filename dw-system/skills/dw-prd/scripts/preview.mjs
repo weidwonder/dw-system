@@ -2069,7 +2069,7 @@ async function cmdCheck(file, opts) {
     .filter(([, n]) => n)
   if (scrolls.length) {
     add('P2', `原型脚本里有手写滚动：${scrolls.map(([w, n]) => `${w} ×${n}`).join('、')}`,
-      '跳屏改用 data-goto="<屏名>"（UI原型纪律.md §8.3）；只是在屏内滚动（把某一行滚进列表可视区之类）时忽略本条')
+      '跳屏改用 data-goto="<屏名>"（UI原型纪律.md §8.3）；只是在屏内滚动（把某一行滚进列表可视区之类）时忽略本条；点击表达不了的跳屏调 window.gotoScreen')
   }
 
   const DIFF_WORDS = ['相比上一轮', '相比上一版', '原方案', '本轮把', '上一稿', '改为原来的', '与上一版相比']
