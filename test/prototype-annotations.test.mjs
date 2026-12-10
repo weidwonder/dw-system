@@ -2635,8 +2635,22 @@ test('单屏后退 / 前进：栈顶的步就是当前屏时跳过它，不空�
   p.at(3000) // 自己滚回第 4 屏（不记步）
   p.click(p.mode)
   assert.deepEqual(p.shown(), [4])
+  assert.deepEqual(p.state(), ['后退到：工作台首页', '灰'], '提示同样跳过就是当前屏的步，不写「后退到：订单详情」')
   p.click(p.back)
   assert.deepEqual(p.shown(), [2], '栈顶记的是第 4 屏（当前屏），跳过它直接回第 2 屏')
+
+  // 后退栈里只剩就是当前屏的步：按钮变灰；点了也不动，丢掉后照样重画
+  const q = bootSS()
+  q.at(3000)
+  q.click(q.goto(3, '登录'))
+  q.follow() // 后退栈：[第 4 屏]
+  q.at(3000)
+  q.click(q.mode)
+  assert.deepEqual(q.state(), ['灰', '灰'])
+  q.ctx.histBack.push({ screen: 3 }) // 绕过变灰（键盘或脚本触发）也不空转
+  q.back.disabled = false
+  q.click(q.back)
+  assert.deepEqual([q.shown(), q.ctx.histBack.length, q.state()], [[4], 0, ['灰', '灰']])
 })
 
 test('单屏下另一屏内部滚动区里的元素被脚本 scrollIntoView（定时滚聊天到底之类）不换屏；整页上的照常换', () => {
@@ -2649,6 +2663,11 @@ test('单屏下另一屏内部滚动区里的元素被脚本 scrollIntoView（�
   assert.deepEqual([p.shown(), p.depth()], [[1], [0, 0]])
   p.intoView(p.wraps[3], { behavior: 'smooth' })
   assert.deepEqual(p.shown(), [4], '探针：整页上的目标照常换屏')
+  // 只查目标屏以内：屏外的画布容器写了 overflow-x: auto 不算内部滚动区
+  p.ctx.CANVAS.overflow = 'auto'
+  const title = p.wraps[1].appendChild(new NavEl('h2'))
+  p.intoView(title, {})
+  assert.deepEqual(p.shown(), [2])
 })
 
 test('gotoScreen(屏名, 状态?)：脚本里没法用点击表达的跳屏，行为同 data-goto——分屏滑到目标屏并记一步，单屏换屏，可切状态；屏名不存在或屏不足两屏返回 false', () => {
@@ -2662,7 +2681,12 @@ test('gotoScreen(屏名, 状态?)：脚本里没法用点击表达的跳屏，�
   assert.deepEqual([p.pos(), p.state(), scr.className], [[0, 1998], ['后退到：首页', '灰'], 'screen state-success'])
   assert.equal(p.win.gotoScreen('我的'), true, '目标就是当前屏：返回 true，不动')
   assert.equal(p.ctx.histBack.length, 1)
+  p.win.gotoScreen('首页', null)
+  p.follow()
+  p.win.gotoScreen('我的', null)
+  p.follow()
+  assert.equal(scr.className, 'screen state-success', 'state 为 null 时不切状态，class 里不出现 "null"')
   p.click(p.mode)
   p.win.gotoScreen('订单', '')
-  assert.deepEqual([p.shown(), p.ctx.histBack.length], [[2], 2])
+  assert.deepEqual([p.shown(), p.ctx.histBack.length], [[2], 4])
 })
