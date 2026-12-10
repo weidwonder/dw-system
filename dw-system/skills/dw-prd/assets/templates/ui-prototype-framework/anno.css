@@ -332,7 +332,9 @@
     }
 
     .anno-nav__row { display: flex; gap: 4px; }
-    .anno-nav__btn, .anno-nav__step { box-shadow: var(--shadow-sm); }
+    .anno-nav__btn, .anno-nav__step, .anno-nav__mode, .anno-nav__ss { box-shadow: var(--shadow-sm); }
+    /* 上一屏 / 下一屏只在单屏下显示，由 hidden 控制；.anno-btn 的 display 带 !important，这里同样要带 */
+    .anno-nav__ss[hidden] { display: none !important; }
 
     .anno-nav__list {
       box-sizing: border-box;
@@ -380,6 +382,15 @@
     [data-anno-flash] { outline: 3px solid var(--ring); outline-offset: 6px; border-radius: var(--radius-lg); }
 
     @media print { .anno-bar, .anno-pop, .anno-cursor, .anno-nav { display: none !important; } }
+
+    /* 单屏模式：根元素带 data-anno-single，正在演示的屏带 data-anno-cur（都由 anno.js 加、保存时去掉）。只显示这一屏、
+       水平居中，页头标题收起，屏从工具栏下方开始；窗口放不下时的缩放由 anno.js 写进运行时样式节点。
+       只作用于屏幕显示，打印恒按分屏。 */
+    @media screen {
+      [data-anno-single] .prototype-meta { display: none !important; }
+      [data-anno-single] [data-anno-canvas], [data-anno-single] .devices { display: flex !important; flex-wrap: nowrap !important; justify-content: center !important; }
+      [data-anno-single] .device-wrap:not([data-anno-cur]) { display: none !important; }
+    }
   
     /* ────────── 批注框架自用控件（私有，不属于产出方可用的样式面） ──────────
        工具栏与弹窗此前借用 DESIGN-SYSTEM 的 .btn / .card-content。2.12.0 起外观层

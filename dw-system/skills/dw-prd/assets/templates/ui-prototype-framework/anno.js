@@ -382,6 +382,9 @@
       if (notesPanel) notesPanel.setAttribute("hidden", "");
       clone.removeAttribute("data-anno-picking");
       clone.removeAttribute("data-anno-hidden");
+      // 单屏模式是看的人当下的选择，不属于原型
+      clone.removeAttribute("data-anno-single");
+      Array.prototype.forEach.call(clone.querySelectorAll("[data-anno-cur]"), function (n) { n.removeAttribute("data-anno-cur"); });
       return "<!doctype html>\n" + clone.outerHTML + "\n";
     }
 
@@ -1718,7 +1721,7 @@
     /* ---------- 屏目录：右上角常驻按钮，点开列出每一屏，点一项滚过去 ---------- */
 
     // 目录是查看用的运行时界面：节点带 data-anno-rt，保存与副本时整个剥掉；落点高亮的属性由 serialize() 去掉。
-    // 屏少于两个时不建。
+    // 屏少于两个时不建；单屏 / 分屏切换、上一屏 / 下一屏与 data-goto 跳屏随目录一起，屏少于两个时同样没有。
     var navWraps = Array.prototype.slice.call(CANVAS.querySelectorAll(".device-wrap"));
     var nav = null;
     var navBtn = null;
@@ -1729,6 +1732,17 @@
     var NAV_ANIM = 300;
     // 原生的整页滚动；navTakeOver 包装 window.scrollTo 之后，框架自己滚页面只走它。
     var navNativeScrollTo = window.scrollTo;
+    // 单屏模式：ssOn 为真时只显示第 ssCur 屏（根元素带 data-anno-single，那一屏带 data-anno-cur，两者由 serialize() 去掉）。
+    var ssOn = false;
+    var ssCur = 0;
+    var ssBtn = null;
+    var ssPrevBtn = null;
+    var ssNextBtn = null;
+    var ssStyle = null;
+    // 记住上次的模式：同一浏览器、同一页面地址。
+    var SS_KEY = "prd-anno-view@1:" + PAGE;
+    // data-goto 刚跳到的那一屏：同一次点击里原型脚本再把这一屏滚进视口（scrollIntoView）时不再滚第二次。
+    var gotoWrap = null;
 
     // 一屏的屏名：该屏左上角 .device-name 的文字，去首尾空白；没有屏或没有屏名给空串。批注记的所在屏与目录共用它。
     function screenName(wrap) {
@@ -1770,8 +1784,9 @@
       return best < 0 ? 0 : best;
     }
 
-    // 当前屏序号（从 0 起），按页面实际几何走 navCurrent；dy 给出时按再往下滚 dy 之后的位置算（纵向）。
+    // 当前屏序号（从 0 起），按页面实际几何走 navCurrent；dy 给出时按再往下滚 dy 之后的位置算（纵向）。单屏下是正在显示的那一屏。
     function navNow(dy) {
+      if (ssOn) return ssCur;
       var boxes = navWraps.map(function (w) {
         var r = w.getBoundingClientRect();
         var name = w.querySelector(".device-name");
@@ -1906,6 +1921,8 @@
     // 被点击检测记成一步。其余调用（behavior 缺省、auto、instant，数字参数，目标没有布局盒、在内部滚动容器里或 fixed）
     // 原样交给原生；根元素自身的 scrollTo（document.documentElement / scrollingElement）不接管。
     // 接管的动画逐帧一步到位地滚，浏览器的 scrollend 可能在途中多次触发。
+    // scrollIntoView 另有两条先于上面的规则：同一次点击里 data-goto 已跳到某屏，原型脚本再把这一屏里随整页滚动的元素
+    // 滚进视口时什么都不做（只滑一次）；单屏下目标元素在另一屏时换到那一屏（任何 behavior），在本屏时照上面处理。
     function navTakeOver() {
       var nativeBy = window.scrollBy;
       var nativeScroll = window.scroll;
@@ -1928,6 +1945,11 @@
       };
       // 没有布局盒（display: none 之类，矩形宽高都是 0）的元素交给原生：算不出落点。
       Element.prototype.scrollIntoView = function (o) {
+        if (gotoWrap && gotoWrap.contains(this) && navOnPage(this)) return;
+        if (ssOn) {
+          var j = navWrapOf(this);
+          if (j >= 0 && j !== ssCur) { ssGo(j); return; }
+        }
         var r = this.getBoundingClientRect();
         if (!smooth(o) || (!r.width && !r.height) || !navOnPage(this)) return nativeIntoView.apply(this, arguments);
         var root = document.scrollingElement || document.documentElement;
@@ -1939,13 +1961,20 @@
       };
     }
 
-    function navJump(i) {
+    // 分屏下第 i 屏的落点：屏名停在顶部框架界面下沿再往下 12px（先按页面可滚范围收住）。
+    function navScreenY(i) {
+      var head = navWraps[i].querySelector(".device-name") || navWraps[i];
+      return navClamp(window.pageYOffset + head.getBoundingClientRect().top - navInset(true) - 12, "Height");
+    }
+
+    // 跳到第 i 屏（目录项、data-goto）。src 给出时，记下的这一步的来源屏取它（data-goto 按钮所在的屏）。单屏下换屏。
+    function navJump(i, src) {
+      if (ssOn) { navOpen(false); ssGo(i); return; }
       var wrap = navWraps[i];
-      var head = wrap.querySelector(".device-name") || wrap;
-      var y = window.pageYOffset + head.getBoundingClientRect().top - navInset(true) - 12;
-      var to = navClamp(y, "Height");
+      var to = navScreenY(i);
       histSettle();
       var from = histStep();
+      if (src !== undefined) from.screen = src;
       // 与点原型同一判据：滚到目标后阅读线所在的屏变了才记；位置基本不动也不记。
       // from 在动画进行中是动画目标，按它与目标各自的位置算。
       if (Math.abs(to - from.y) >= 2 && navNow(to - window.pageYOffset) !== navNow(from.y - window.pageYOffset)) histRecord(from);
@@ -1960,6 +1989,8 @@
     /* 后退 / 前进：目录按钮左边两个按钮，回到跳屏之前停留的滚动位置 */
 
     // 一步 = 跳屏之前的 { x, y, screen }：滚动位置与来源屏序号（提示「后退到：…」用它）。记录只在本页内存里，刷新即清空。
+    // 单屏下一步只有 { screen }：每次换屏记一步，不做点击检测；后退 / 前进在单屏下换屏，在分屏下回到记下的位置，
+    // 单屏记的步没有位置，回到那一屏的落点（navScreenY）。
     // 记一步的两条路：点目录项且按目标位置算当前屏会变（navJump，先结算在途的点击检测）；在原型页面上点击（框架自身界面
     // [data-anno-rt] 除外）之后页面滚到了另一屏。点击时在捕获阶段记下点击前的位置，原型自己的点击处理还没动滚动条；
     // 来源屏取点击目标所在的屏，点在屏外时取当前屏——一行排多屏时当前屏是该行最左那屏，不一定是点的那屏。
@@ -1982,6 +2013,7 @@
 
     // 此刻的位置；框架动画进行中取动画的目标。
     function histStep() {
+      if (ssOn) return { screen: ssCur };
       if (navAnim) return { x: navAnim.x, y: navAnim.y, screen: navAnim.screen };
       return { x: window.pageXOffset, y: window.pageYOffset, screen: navNow() };
     }
@@ -2046,8 +2078,153 @@
       var step = from.pop();
       if (!step) return;
       histPush(to, histStep());
-      navScroll(step.x, step.y, step.screen);
+      if (ssOn) ssShow(step.screen, step.screen < ssCur ? -1 : 1);
+      else if (step.y === undefined) navScroll(window.pageXOffset, navScreenY(step.screen), step.screen);
+      else navScroll(step.x, step.y, step.screen);
       histPaint();
+    }
+
+
+    /* 单屏演示：一次只显示一屏，点 data-goto、目录、后退 / 前进、上一屏 / 下一屏、左右方向键换屏；Esc 或切换按钮回到分屏 */
+
+    // 名字与 name 相同的第一屏的序号，找不到给 -1。屏名的读法同目录（screenName），与 preview.mjs screens 打印的屏名一致。
+    function navIndexOf(name) {
+      for (var i = 0; i < navWraps.length; i += 1) if (screenName(navWraps[i]) === name) return i;
+      return -1;
+    }
+
+    // el 所在屏的序号，不在任何屏里给 -1。
+    function navWrapOf(el) {
+      var w = el && el.nodeType === 1 ? el.closest(".device-wrap") : null;
+      return w ? navWraps.indexOf(w) : -1;
+    }
+
+    // 焦点在输入框等可编辑元素上：按键是在打字。
+    function navEditable(t) {
+      return !!t && t.nodeType === 1 && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    }
+
+    // 把这一屏切到状态 st（空串回默认态），屏注解区的状态按钮随之标出当前态；做法同 SCREEN-SCRIPT 的 [data-state] hook。
+    function navState(wrap, st) {
+      var scr = wrap.querySelector(".screen");
+      if (!scr || !window.setScreenState) return;
+      window.setScreenState(scr, st);
+      Array.prototype.forEach.call(wrap.querySelectorAll("[data-state]"), function (b) {
+        if (b.closest(".screen-notes__acts")) b.setAttribute("aria-pressed", String(b.getAttribute("data-state") === st));
+      });
+    }
+
+    // 点到带 data-goto 的元素（或它的子元素）：返回 true 表示这次点击由跳屏处理，不再起点击检测。
+    // 目标屏不存在时当普通点击；目标就是按钮所在的屏（按钮不在屏里时取当前屏）时什么都不做。
+    // data-goto-state 同写时先把目标屏切到该状态。分屏下平滑滚到目标屏并记一步，单屏下换屏。
+    // gotoWrap 在本次点击派发完之后（计时器 0ms）清掉。
+    function navGoto(el) {
+      var g = el.closest("[data-goto]");
+      if (!g) return false;
+      var i = navIndexOf(g.getAttribute("data-goto"));
+      if (i < 0) return false;
+      var src = navWrapOf(g);
+      if (src < 0) src = navNow();
+      if (i === src) return true;
+      if (g.hasAttribute("data-goto-state")) navState(navWraps[i], g.getAttribute("data-goto-state"));
+      gotoWrap = navWraps[i];
+      window.setTimeout(function () { gotoWrap = null; }, 0);
+      navJump(i, src);
+      return true;
+    }
+
+    // 单屏下点页内锚点链接 href="#…"，目标元素在另一屏：拦下浏览器的跳转，换到那一屏。
+    function ssAnchor(el, e) {
+      var a = el.closest("[href]");
+      var href = a && a.tagName === "A" ? a.getAttribute("href") || "" : "";
+      if (href.length < 2 || href.charAt(0) !== "#") return;
+      var id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch (x) { /* 按原样找 */ }
+      var j = navWrapOf(document.getElementById(id));
+      if (j < 0 || j === ssCur) return;
+      e.preventDefault();
+      ssGo(j);
+    }
+
+    // 单屏下换到第 i 屏并记一步；就是当前屏或越界时不动。
+    function ssGo(i) {
+      if (i === ssCur || i < 0 || i >= navWraps.length) return;
+      histRecord({ screen: ssCur });
+      ssShow(i, i < ssCur ? -1 : 1);
+    }
+
+    // 显示第 i 屏：页面回到顶部，按窗口缩放；dir 是 1（往后）或 -1（往前）时约 0.3 秒从那一侧快速滑入，
+    // 曲线同 navScroll，偏好减少动效时直接换。dir 为 0 时直接换（进入单屏、刷新后恢复）。
+    function ssShow(i, dir) {
+      navStop();
+      navWraps[ssCur].removeAttribute("data-anno-cur");
+      ssCur = i;
+      var wrap = navWraps[i];
+      wrap.setAttribute("data-anno-cur", "");
+      ssFit();
+      navJumpTo(0, 0);
+      ssPaint();
+      navMark();
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (dir && !reduce && wrap.animate) {
+        wrap.animate([{ transform: "translateX(" + 48 * dir + "px)", opacity: 0 }, { transform: "none", opacity: 1 }],
+          { duration: NAV_ANIM, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
+      }
+    }
+
+    // 窗口高度放不下屏名加设备壳时等比缩小（不放大），宽度同理。可用高度 = 视口高 − 顶部框架界面 − 画布上边距 20px
+    // − 底部留白 16px。缩放写进运行时样式节点（data-anno-rt，保存时剥掉），只作用于屏幕显示，打印不受影响。
+    function ssFit() {
+      ssStyle.textContent = "";
+      if (!ssOn) return;
+      var wrap = navWraps[ssCur];
+      var top = (wrap.querySelector(".device-name") || wrap).getBoundingClientRect().top;
+      var h = (wrap.querySelector(".device") || wrap).getBoundingClientRect().bottom - top;
+      var w = wrap.getBoundingClientRect().width;
+      var k = Math.min(1, (window.innerHeight - navInset(true) - 36) / h, (document.documentElement.clientWidth - 32) / w);
+      if (k > 0 && k < 1) {
+        ssStyle.textContent = "@media screen { [data-anno-single] .device-wrap[data-anno-cur] { zoom: " + k.toFixed(3) + "; } }";
+      }
+    }
+
+    // 切换按钮写的是点下去会进入的模式；上一屏 / 下一屏只在单屏下出现，到头变灰。
+    function ssPaint() {
+      ssBtn.textContent = ssOn ? "分屏" : "单屏";
+      ssBtn.title = ssOn ? "回到分屏（Esc）" : "单屏演示：一次看一屏，点按钮换屏";
+      ssBtn.setAttribute("aria-pressed", String(ssOn));
+      ssPrevBtn.hidden = ssNextBtn.hidden = !ssOn;
+      ssPrevBtn.disabled = ssCur <= 0;
+      ssNextBtn.disabled = ssCur >= navWraps.length - 1;
+    }
+
+    // 进入单屏时显示此刻阅读线所在的那一屏；回到分屏时页面停在刚才演示的那一屏。在途的点击检测作废。
+    function ssToggle() {
+      histDrop();
+      navOpen(false);
+      if (!ssOn) {
+        ssCur = navNow();
+        ssOn = true;
+        document.documentElement.setAttribute("data-anno-single", "");
+        ssShow(ssCur, 0);
+      } else {
+        ssOn = false;
+        document.documentElement.removeAttribute("data-anno-single");
+        navWraps[ssCur].removeAttribute("data-anno-cur");
+        ssFit();
+        navJumpTo(window.pageXOffset, navScreenY(ssCur));
+        ssPaint();
+        navMark();
+      }
+      try {
+        if (ssOn) window.localStorage.setItem(SS_KEY, "single");
+        else window.localStorage.removeItem(SS_KEY);
+      } catch (e) { /* 隐私模式：本次有效 */ }
+    }
+
+    // 有打开的批注浮层（弹窗、提示）或在选元素：Esc 归它们。
+    function ssPopOpen() {
+      if (document.documentElement.hasAttribute("data-anno-picking")) return true;
+      return Array.prototype.some.call(document.querySelectorAll(".anno-pop"), function (p) { return !p.hidden; });
     }
 
     // 图标与工具栏同一套 sprite（ico）；innerHTML 只写这段固定的图标串，屏名一律走 textContent / title。
@@ -2061,6 +2238,14 @@
       return b;
     }
 
+    function ssButton(cls, onClick) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "anno-btn anno-btn--outline " + cls;
+      b.addEventListener("click", onClick);
+      return b;
+    }
+
     function buildNav() {
       if (navWraps.length < 2) return;
       nav = document.createElement("div");
@@ -2070,6 +2255,13 @@
       row.className = "anno-nav__row";
       histBackBtn = histButton("后退", "i-chevron-left", function () { histGo(histBack, histFwd); });
       histFwdBtn = histButton("前进", "i-chevron-right", function () { histGo(histFwd, histBack); });
+      ssBtn = ssButton("anno-nav__mode", ssToggle);
+      ssPrevBtn = ssButton("anno-nav__ss", function () { ssGo(ssCur - 1); });
+      ssPrevBtn.textContent = "上一屏";
+      ssNextBtn = ssButton("anno-nav__ss", function () { ssGo(ssCur + 1); });
+      ssNextBtn.textContent = "下一屏";
+      ssStyle = document.createElement("style");
+      ssStyle.setAttribute("data-anno-rt", "");
       navBtn = document.createElement("button");
       navBtn.type = "button";
       navBtn.className = "anno-btn anno-btn--outline anno-nav__btn";
@@ -2096,13 +2288,18 @@
         navList.appendChild(li);
         return item;
       });
+      row.appendChild(ssBtn);
       row.appendChild(histBackBtn);
       row.appendChild(histFwdBtn);
       row.appendChild(navBtn);
+      row.appendChild(ssPrevBtn);
+      row.appendChild(ssNextBtn);
       nav.appendChild(row);
       nav.appendChild(navList);
       document.body.appendChild(nav);
+      document.body.appendChild(ssStyle);
       histPaint();
+      ssPaint();
 
       navBtn.addEventListener("click", function () { navOpen(navList.hidden); });
       // 捕获阶段：拾取模式在画布上拦掉了冒泡，点画布也要能收起列表。
@@ -2116,12 +2313,28 @@
         navPlace();
         if (!navList.hidden) navMark();
       }, { passive: true });
-      window.addEventListener("resize", navPlace);
-      // 捕获阶段：原型自己的点击处理在它之后才跑，拦掉冒泡的也照样收得到。
+      window.addEventListener("resize", function () { navPlace(); ssFit(); });
+      // 捕获阶段：原型自己的点击处理在它之后才跑，拦掉冒泡的也照样收得到。选元素模式下的点击是选批注对象，不跳屏。
+      // 单屏下换屏都由框架认得的途径记步，不做点击检测。
       document.addEventListener("click", function (e) {
         var t = e.target;
-        if (t && t.nodeType === 1 && t.closest("[data-anno-rt]")) return;
-        histWatch(t && t.nodeType === 1 ? t : null);
+        var el = t && t.nodeType === 1 ? t : null;
+        if (el && el.closest("[data-anno-rt]")) return;
+        if (el && !document.documentElement.hasAttribute("data-anno-picking") && navGoto(el)) return;
+        if (!ssOn) histWatch(el);
+        else if (el) ssAnchor(el, e);
+      }, true);
+      // 单屏下的按键：Esc 回到分屏（批注浮层、选元素模式、展开的目录先收自己的）；左右方向键换屏。
+      // 焦点在可编辑元素上时都不管。捕获阶段：先于收起浮层的监听看到浮层还开着。
+      document.addEventListener("keydown", function (e) {
+        if (!ssOn || navEditable(e.target)) return;
+        if (e.key === "Escape") {
+          if (navList.hidden && !ssPopOpen()) ssToggle();
+          return;
+        }
+        if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        ssGo(ssCur + (e.key === "ArrowLeft" ? -1 : 1));
       }, true);
       window.addEventListener("scroll", function () {
         if (!histClick) return;
@@ -2152,6 +2365,9 @@
       });
       navTakeOver();
       navPlace();
+      var saved = null;
+      try { saved = window.localStorage.getItem(SS_KEY); } catch (e) { /* 读不到按分屏 */ }
+      if (saved === "single") ssToggle();
     }
 
     buildNav();

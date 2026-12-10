@@ -1299,7 +1299,10 @@ class NavEl {
     this.cssPosition = 'static'
     this.overflow = 'visible'
     this.scrollHeight = this.clientHeight = this.scrollWidth = this.clientWidth = 0
+    // 单屏换屏的滑入动画（Web Animations）：只记下调用
+    this.animations = []
   }
+  animate(frames, opts) { this.animations.push({ frames, opts }) }
   get parentElement() { return this.parentNode }
   get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.text }
   set textContent(v) { this.children = []; this.text = String(v) }
@@ -1324,17 +1327,18 @@ class NavEl {
     return null
   }
   all() { return this.children.flatMap((c) => [c, ...c.all()]) }
-  // 只认单个 .class 选择器：目录一段只用这种
+  // 只认单个 .class 或单个 [属性] 选择器：目录一段只用这两种
   querySelectorAll(sel) {
-    assert.match(sel, /^\.[\w-]+$/, '假 DOM 只支持单个 class 选择器：' + sel)
-    return this.all().filter((e) => e.className.split(/\s+/).includes(sel.slice(1)))
+    assert.match(sel, /^(\.[\w-]+|\[[\w-]+\])$/, '假 DOM 只支持单个 class 或属性选择器：' + sel)
+    const hit = sel[0] === '.' ? (e) => e.className.split(/\s+/).includes(sel.slice(1)) : (e) => e.hasAttribute(sel.slice(1, -1))
+    return this.all().filter(hit)
   }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
   getBoundingClientRect() { return this.rect }
 }
 
 // names：每屏的屏名（null 表示这屏没有 .device-name）。返回页面句柄。
-function bootNav(names) {
+function bootNav(names, storage = new Map()) {
   const docListeners = {}
   const winListeners = {}
   const timers = new Map()
@@ -1383,19 +1387,26 @@ function bootNav(names) {
     setTimeout: (f, ms) => { const id = nextTimer++; timers.set(id, { f, ms }); return id },
     clearTimeout: (id) => { timers.delete(id) },
     addEventListener: (t, f) => { (winListeners[t] ||= []).push(f) },
+    // 记住单屏 / 分屏的本地存储；用例按需预置 storage
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => { storage.set(k, String(v)) }, removeItem: (k) => { storage.delete(k) } },
+    // 屏幕状态切换（SCREEN-SCRIPT 导出）：只换 .screen 上的 state-* 类
+    setScreenState: (scr, st) => { scr.className = scr.className.split(/\s+/).filter((c) => c && !c.startsWith('state-')).concat(st ? [st] : []).join(' ') },
   }
+  // 根元素：单屏模式与选元素模式的属性挂在它上面
+  const root = Object.assign(new NavEl('html'), { clientWidth: 1200, clientHeight: 900, scrollWidth: 3000, scrollHeight: 100000 })
   const document = {
     body,
     createElement: (t) => new NavEl(t),
-    documentElement: { clientWidth: 1200, clientHeight: 900, scrollWidth: 3000, scrollHeight: 100000 },
-    getElementById: (id) => (id === 'proto-notes-panel' ? panel : null),
+    documentElement: root,
+    getElementById: (id) => (id === 'proto-notes-panel' ? panel : canvas.all().find((e) => e.getAttribute('id') === id) || null),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
     // 记下第三个参数：目录"点外部收起"的监听必须在捕获阶段，见收起用例
     addEventListener: (t, f, opt) => { (docListeners[t] ||= []).push({ f, capture: isCapture(opt) }) },
   }
   // 原生 scrollIntoView 的替身：只记下调用。框架包装后 Element.prototype.scrollIntoView 换成包装函数
   const intoViews = []
   const Element = { prototype: { scrollIntoView(o) { intoViews.push({ el: this, o }) } } }
-  const ctx = { CANVAS: canvas, bar, document, window: win, Element }
+  const ctx = { CANVAS: canvas, bar, document, window: win, Element, PAGE: '/p.html' }
   // screenOf（批注记录的所在屏）在目录一段之外，一起加载，与目录共用同一个 screenName
   vm.runInNewContext(navSrc + '\n' + cut(pageSrc, 'function screenOf(', '\n') + '\n' + cut(pageSrc, 'function ico(', '\n\n') + '\nthis.navCurrent = navCurrent; this.screenOf = screenOf;', ctx)
   const nav = body.children[0] || null
@@ -1410,11 +1421,20 @@ function bootNav(names) {
     // 祖先上的监听调了 stopPropagation，冒泡到此为止，document 的冒泡监听收不到。
     click(el) {
       let stopped = false
-      const e = { target: el, stopPropagation: () => { stopped = true }, preventDefault() {} }
+      const e = { target: el, defaultPrevented: false, stopPropagation: () => { stopped = true }, preventDefault() { e.defaultPrevented = true } }
       ;(docListeners.click || []).filter((l) => l.capture).forEach((l) => l.f(e))
       for (let n = el; n && !stopped; n = n.parentNode) (n.listeners.click || []).forEach((f) => f(e))
       if (!stopped) (docListeners.click || []).filter((l) => !l.capture).forEach((l) => l.f(e))
+      return e
     },
+    // 按一个键：document 的捕获监听先于冒泡监听；返回事件，看默认动作有没有被拦下
+    press(key, target = body, mods = {}) {
+      const e = { key, target, defaultPrevented: false, ...mods, preventDefault() { e.defaultPrevented = true } }
+      const ls = docListeners.keydown || []
+      ls.filter((l) => l.capture).concat(ls.filter((l) => !l.capture)).forEach((l) => l.f(e))
+      return e
+    },
+    resize() { (winListeners.resize || []).forEach((f) => f()) },
     key(k) { (docListeners.keydown || []).forEach((l) => l.f({ key: k })) },
     scroll() { (winListeners.scroll || []).forEach((f) => f()) },
     wheel() { (winListeners.wheel || []).forEach((f) => f()) },
@@ -1640,8 +1660,8 @@ test('屏目录不进原型文件：保存与副本剥掉目录节点与落点�
 // 所以滚动位置 y 在 [i*1000-273, (i+1)*1000-273) 时当前屏是第 i 屏。scrollTo 让位置与几何随之变。
 // ---------------------------------------------------------------------------
 
-function bootHist(names) {
-  const p = bootNav(names)
+function bootHist(names, storage) {
+  const p = bootNav(names, storage)
   const steps = p.nav ? p.nav.querySelectorAll('.anno-nav__step') : []
   p.back = steps.find((b) => b.getAttribute('aria-label') === '后退') || null
   p.fwd = steps.find((b) => b.getAttribute('aria-label') === '前进') || null
@@ -1668,7 +1688,8 @@ test('后退 / 前进：两屏及以上时在目录按钮左边并排出现，�
   for (const names of [[], ['只有一屏']]) assert.equal(bootHist(names).nav, null, names.length + ' 屏的原型 MUST NOT 出现后退 / 前进')
   const p = bootHist(SHOP)
   assert.ok(p.back && p.fwd, '5 屏的原型要出现后退、前进两个按钮')
-  assert.deepEqual(p.back.parentNode.children, [p.back, p.fwd, p.btn], '左起依次是后退、前进、目录按钮，同一行')
+  const ss = p.nav.querySelectorAll('.anno-nav__ss')
+  assert.deepEqual(p.back.parentNode.children, [p.nav.querySelector('.anno-nav__mode'), p.back, p.fwd, p.btn, ...ss], '左起依次是单屏 / 分屏切换、后退、前进、目录按钮，再是只在单屏下出现的上一屏、下一屏，同一行')
   assert.equal(p.back.closest('[data-anno-rt]'), p.nav, '两个按钮在目录的运行时容器里：保存与副本整个剥掉，拾取模式放行')
   assert.deepEqual(p.state(), ['灰', '灰'], '没有记录时两个按钮都不可点')
   assert.equal(p.back.title, '', '不可点时不提示要去的屏')
@@ -2177,4 +2198,315 @@ test('后退 / 前进：提示里的屏名按纯文本，HTML 特殊字符不注
   p.jump(2000)
   assert.deepEqual(p.state(), ['后退到：第 2 屏', '灰'])
   assert.equal(p.nav.all().filter((e) => e.tagName === 'B').length, 0, '屏名里的标签 MUST NOT 变成元素')
+})
+
+// ---------------------------------------------------------------------------
+// 单屏演示与跳屏属性 data-goto
+// spec：docs/spec/2026-12-10-原型单屏演示与跳屏属性-lean-change-spec.md
+// 几何沿用 bootHist：第 i 屏的屏名在页面纵坐标 i*1000+60，工具栏下沿 50，视口 1200×900。
+// ---------------------------------------------------------------------------
+
+const SS_KEY = 'prd-anno-view@1:/p.html'
+
+function bootSS(names = SHOP, storage = new Map()) {
+  const p = bootHist(names, storage)
+  p.storage = storage
+  p.root = p.ctx.document.documentElement
+  p.mode = p.nav && p.nav.querySelector('.anno-nav__mode')
+  ;[p.prev, p.next] = p.nav ? p.nav.querySelectorAll('.anno-nav__ss') : []
+  p.single = () => p.root.hasAttribute('data-anno-single')
+  // 带 data-anno-cur 的屏（从 1 起）
+  p.shown = () => p.wraps.map((w, i) => (w.hasAttribute('data-anno-cur') ? i + 1 : 0)).filter(Boolean)
+  // 第 i 屏里一个带 data-goto 的原型按钮；parent 给出时挂在它下面（状态层之类）
+  p.goto = (i, name, attrs = {}, parent = p.wraps[i]) => {
+    const b = parent.appendChild(new NavEl('button'))
+    b.setAttribute('data-goto', name)
+    for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v)
+    return b
+  }
+  p.style = p.ctx.document.body.children.find((e) => e.tagName === 'STYLE') || null
+  return p
+}
+
+test('单屏切换：两屏及以上在后退按钮左边出现「单屏」按钮，零屏、一屏不出现；切换按钮、上一屏 / 下一屏与缩放样式都是运行时节点', () => {
+  for (const names of [[], ['只有一屏']]) assert.equal(bootSS(names).nav, null, names.length + ' 屏的原型 MUST NOT 出现切换按钮')
+  const p = bootSS()
+  assert.equal(p.mode.textContent, '单屏', '分屏下按钮写点下去进入的模式')
+  assert.equal(p.mode.parentNode.children[1], p.back, '切换按钮紧挨在后退按钮左边')
+  assert.equal(p.mode.closest('[data-anno-rt]'), p.nav)
+  assert.equal(p.prev.textContent, '上一屏')
+  assert.equal(p.next.textContent, '下一屏')
+  assert.ok(p.prev.hidden && p.next.hidden, '分屏下不显示上一屏 / 下一屏')
+  assert.equal(p.style.getAttribute('data-anno-rt'), '', '缩放样式节点带 data-anno-rt：保存与副本时剥掉')
+  assert.match(template, /\.anno-nav__ss\[hidden\]\s*\{[^}]*display:\s*none\s*!important/, '.anno-btn 的 display 带 !important，hidden 要有同样带 !important 的配套规则')
+})
+
+test('单屏：进入时显示阅读线所在的那一屏；按窗口缩放，放得下不放大；上一屏 / 下一屏与左右方向键按目录顺序换屏，到头变灰；输入框里按方向键不换屏', () => {
+  const p = bootSS()
+  p.at(2100) // 阅读线约 333：第 3 屏的屏名在 -40，第 4 屏在 960
+  p.click(p.mode)
+  assert.ok(p.single(), '根元素带 data-anno-single')
+  assert.deepEqual(p.shown(), [3], '只有第 3 屏带 data-anno-cur')
+  assert.equal(p.mode.textContent, '分屏')
+  assert.ok(!p.prev.hidden && !p.next.hidden, '单屏下出现上一屏 / 下一屏')
+  assert.deepEqual(p.pos(), [0, 0], '页面回到顶部，这一屏从工具栏下方开始')
+  assert.equal(p.style.textContent, '', '窗口放得下屏名加设备壳（600 ≤ 900 − 50 − 36）：按原尺寸，不放大')
+  assert.equal(p.wraps[2].animations.length, 0, '进入单屏直接显示，不滑入')
+  assert.equal(p.storage.get(SS_KEY), 'single', '记住模式，下次打开沿用')
+
+  p.win.innerHeight = 500
+  p.resize()
+  assert.match(p.style.textContent, /@media screen \{ \[data-anno-single\] \.device-wrap\[data-anno-cur\] \{ zoom: 0\.690; \} \}/, '窗口矮：(500 − 50 − 36) / 600 等比缩小，只作用于屏幕显示')
+  p.win.innerHeight = 900
+
+  p.click(p.next)
+  assert.deepEqual(p.shown(), [4])
+  const anim = p.wraps[3].animations[0]
+  assert.ok(anim, '换屏有滑入动画')
+  assert.equal(anim.opts.duration, 300, '约 0.3 秒')
+  assert.match(anim.frames[0].transform, /translateX\(48px\)/, '往后换从右侧滑入')
+  p.press('ArrowLeft')
+  assert.deepEqual(p.shown(), [3])
+  assert.match(p.wraps[2].animations.at(-1).frames[0].transform, /translateX\(-48px\)/, '往前换从左侧滑入')
+  p.press('ArrowRight')
+  p.press('ArrowRight')
+  assert.deepEqual(p.shown(), [5])
+  assert.equal(p.next.disabled, true, '到最后一屏「下一屏」变灰')
+  assert.equal(p.prev.disabled, false)
+  const e = p.press('ArrowRight')
+  assert.deepEqual(p.shown(), [5], '到头不再换')
+  assert.ok(e.defaultPrevented, '方向键的默认横向滚动被拦下')
+
+  const input = p.wraps[4].appendChild(new NavEl('input'))
+  assert.equal(p.press('ArrowLeft', input).defaultPrevented, false)
+  assert.deepEqual(p.shown(), [5], '焦点在输入框里按方向键是在打字，不换屏')
+  p.press('ArrowLeft', p.ctx.document.body, { metaKey: true })
+  assert.deepEqual(p.shown(), [5], '带修饰键的方向键留给浏览器')
+
+  for (let k = 0; k < 5; k += 1) p.click(p.prev)
+  assert.deepEqual(p.shown(), [1])
+  assert.equal(p.prev.disabled, true, '到第一屏「上一屏」变灰')
+
+  // 偏好减少动效：直接换，不滑
+  p.win.matchMedia = (m) => ({ matches: m === '(prefers-reduced-motion: reduce)' })
+  const before = p.wraps[1].animations.length
+  p.click(p.next)
+  assert.deepEqual(p.shown(), [2])
+  assert.equal(p.wraps[1].animations.length, before)
+})
+
+test('单屏：目录项换屏、记步；1→4→2 后后退两次依次回到 4、1，前进再到 4；新跳转清空前进', () => {
+  const p = bootSS()
+  p.click(p.mode)
+  assert.deepEqual(p.shown(), [1])
+  p.click(p.btn)
+  p.click(p.items()[3])
+  assert.equal(p.list.hidden, true, '点完列表收起')
+  assert.deepEqual(p.shown(), [4])
+  p.click(p.btn)
+  assert.deepEqual(p.current(), [4], '目录的当前屏是正在演示的那一屏')
+  p.click(p.items()[1])
+  assert.deepEqual(p.shown(), [2])
+  assert.deepEqual(p.state(), ['后退到：订单详情', '灰'])
+  p.click(p.back)
+  assert.deepEqual(p.shown(), [4])
+  p.click(p.back)
+  assert.deepEqual(p.shown(), [1])
+  assert.deepEqual(p.state(), ['灰', '前进到：订单详情'])
+  p.click(p.fwd)
+  assert.deepEqual(p.shown(), [4])
+  p.click(p.next)
+  assert.deepEqual(p.state(), ['后退到：订单详情', '灰'], '新的换屏清空前进记录')
+  assert.equal(p.rafs.size, 0, '单屏换屏不滚页面动画')
+})
+
+test('单屏：Esc 或切换按钮回到分屏，页面停在刚才演示的那一屏；浮层、选元素、展开的目录与输入框里的 Esc 不退出；刷新后沿用上次模式', () => {
+  const p = bootSS()
+  p.click(p.mode)
+  p.click(p.btn)
+  p.click(p.items()[3])
+  p.click(p.btn)
+  p.press('Escape')
+  assert.ok(p.single() && p.list.hidden, '目录展开时 Esc 先收目录')
+  const pop = p.ctx.document.body.appendChild(new NavEl('div'))
+  pop.className = 'anno-pop'
+  p.press('Escape')
+  assert.ok(p.single(), '有打开的批注浮层时 Esc 归浮层')
+  pop.hidden = true
+  p.root.setAttribute('data-anno-picking', '')
+  p.press('Escape')
+  assert.ok(p.single(), '选元素模式下 Esc 退出选元素')
+  p.root.removeAttribute('data-anno-picking')
+  p.press('Escape', p.wraps[3].appendChild(new NavEl('textarea')))
+  assert.ok(p.single(), '焦点在输入框里不退出')
+
+  p.press('Escape')
+  assert.ok(!p.single(), 'Esc 回到分屏')
+  assert.deepEqual(p.shown(), [], '屏上不留 data-anno-cur')
+  assert.deepEqual(p.pos(), [0, 3000 + 60 - 50 - 12], '页面停在第 4 屏：屏名落在工具栏下方 12px')
+  assert.equal(p.ctx.navNow(), 3)
+  assert.equal(p.storage.has(SS_KEY), false, '回到分屏后不再记单屏')
+  assert.equal(p.mode.textContent, '单屏')
+  assert.ok(p.prev.hidden && p.next.hidden)
+
+  // 后退记录在两种模式间沿用：单屏记的步没有滚动位置，分屏下回到那一屏的落点
+  p.click(p.back)
+  p.follow()
+  assert.deepEqual(p.pos(), [0, 0], '后退到第 1 屏（单屏记的那一步）')
+
+  const q = bootSS(SHOP, new Map([[SS_KEY, 'single']]))
+  assert.ok(q.single(), '上次是单屏：打开即单屏')
+  assert.deepEqual(q.shown(), [1])
+  q.click(q.mode)
+  assert.ok(!q.single(), '切换按钮同样回到分屏')
+  assert.match(template, /@media screen \{\s*\[data-anno-single\]/, '单屏的版式只在屏幕显示下生效：打印恒按分屏')
+})
+
+test('data-goto：每屏、每个状态层与脚本运行时插入的同名按钮都能跳；分屏下平滑滚到目标屏并记一步，单屏下换屏；目标就是本屏时什么都不做', () => {
+  const p = bootSS(['首页', '订单', '我的'])
+  const a = p.goto(0, '我的')
+  const layer = p.wraps[1].appendChild(new NavEl('div'))
+  layer.className = 'status empty'
+  const inLayer = p.goto(1, '我的', {}, layer)
+  const icon = inLayer.appendChild(new NavEl('span'))
+  const own = p.goto(2, '我的')
+
+  p.click(a)
+  assert.equal(p.rafs.size > 0, true, '分屏下平滑滚动')
+  p.follow()
+  assert.deepEqual(p.pos(), [0, 2000 + 60 - 50 - 12], '滚到「我的」屏，屏名落在工具栏下方')
+  assert.deepEqual(p.state(), ['后退到：首页', '灰'], '记一步，来源屏是按钮所在的屏')
+  assert.equal(p.ctx.histBack.length, 1)
+
+  p.at(1000)
+  p.click(icon) // 点到按钮里的图标
+  p.follow()
+  assert.deepEqual(p.pos(), [0, 1998], '状态层里的按钮（点在子元素上）同样能跳')
+  assert.equal(p.ctx.histBack.length, 2)
+
+  const late = p.goto(1, '我的') // 脚本运行时才插入的按钮
+  p.at(1000)
+  p.click(late)
+  p.follow()
+  assert.deepEqual(p.pos(), [0, 1998], '运行时插入的按钮也能跳')
+
+  const n = p.ctx.histBack.length
+  p.click(own)
+  p.follow()
+  assert.deepEqual([p.pos(), p.ctx.histBack.length], [[0, 1998], n], '在「我的」屏上点「我的」：不滚、不记')
+
+  const ghost = p.goto(0, '不存在的屏')
+  p.at(0)
+  p.click(ghost)
+  assert.equal(p.rafs.size, 0, '目标屏不存在时不跳（check 判 P0）')
+
+  p.click(p.mode)
+  assert.deepEqual(p.shown(), [1])
+  p.click(a)
+  assert.deepEqual(p.shown(), [3], '单屏下换到目标屏')
+  assert.equal(p.wraps[2].animations.length, 1)
+  p.click(own)
+  assert.deepEqual(p.shown(), [3], '单屏下本屏的按钮同样什么都不做')
+  p.click(p.back)
+  p.click(p.next)
+  p.click(inLayer)
+  assert.deepEqual(p.shown(), [3], '第 2 屏状态层里的按钮在单屏下照样跳')
+})
+
+test('data-goto-state：跳屏同时把目标屏切到该状态，空串回默认态，屏注解区的状态按钮跟着标；原型脚本也处理 data-goto 时同一次点击只滑一次、只记一步', () => {
+  const p = bootSS(['首页', '订单', '我的'])
+  const scr = p.wraps[2].appendChild(new NavEl('div'))
+  scr.className = 'screen state-loading'
+  const acts = p.wraps[2].appendChild(new NavEl('div'))
+  acts.className = 'screen-notes__acts'
+  const stBtns = ['', 'state-empty'].map((v) => { const b = acts.appendChild(new NavEl('button')); b.setAttribute('data-state', v); return b })
+  const toEmpty = p.goto(0, '我的', { 'data-goto-state': 'state-empty' })
+  const toDefault = p.goto(1, '我的', { 'data-goto-state': '' })
+
+  // 原型自己的脚本（实测原型 p10 的写法）：document 上冒泡阶段处理 [data-goto]，切状态后把目标屏平滑滚进视口
+  const own = []
+  p.ctx.document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-goto]')
+    if (!g) return
+    const wrap = p.wraps.find((w) => w.querySelector('.device-name').textContent === g.getAttribute('data-goto'))
+    if (g.hasAttribute('data-goto-state')) p.win.setScreenState(wrap.querySelector('.screen'), g.getAttribute('data-goto-state'))
+    own.push(g)
+    p.intoView(wrap, { behavior: 'smooth', block: 'start', inline: 'center' })
+  })
+
+  p.click(toEmpty)
+  const target = p.ctx.navAnim && p.ctx.navAnim.y
+  p.follow()
+  assert.equal(own.length, 1, '原型脚本照常运行（私有扩展照常生效）')
+  assert.equal(scr.className, 'screen state-empty', '目标屏切到空态')
+  assert.deepEqual(stBtns.map((b) => b.getAttribute('aria-pressed')), ['false', 'true'], '屏注解区的状态按钮跟着标')
+  assert.equal(target, 1998, '只有框架这一次滑动：原型脚本把同一屏滚进视口的调用没有改掉落点')
+  assert.deepEqual(p.pos(), [0, 1998])
+  assert.equal(p.intoViews.length, 0, '没有落到原生 scrollIntoView')
+  assert.equal(p.ctx.histBack.length, 1, '只记一步')
+
+  // 本次点击结束（0ms 计时器跑过）后，同一屏的 scrollIntoView 照常接管
+  p.at(0)
+  p.intoView(p.wraps[2], { behavior: 'smooth' })
+  assert.ok(p.ctx.navAnim, '点击之外的平滑滚动照常走框架动画')
+  p.follow()
+
+  p.at(1000)
+  p.click(toDefault)
+  p.follow()
+  assert.equal(scr.className, 'screen', 'data-goto-state="" 回默认态')
+  assert.deepEqual(stBtns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false'])
+
+  p.click(p.mode)
+  p.click(p.back) // 第 2 屏
+  const steps = p.ctx.histBack.length
+  p.click(toDefault)
+  assert.deepEqual(p.shown(), [3], '单屏下同一次点击只换一次屏')
+  assert.equal(p.ctx.histBack.length, steps + 1, '只记一步')
+  assert.equal(p.wraps[2].animations.length, 1, '只滑一次')
+})
+
+test('单屏下识别旧写法的脚本跳屏：scrollIntoView（任何 behavior）与页内锚点的目标在另一屏时换屏，在本屏时照常滚动；按像素坐标的 scrollTo 不换屏', () => {
+  const p = bootSS()
+  const far = p.wraps[3].appendChild(new NavEl('div'))
+  far.setAttribute('id', 'x')
+  p.click(p.mode)
+  p.intoView(far, {})
+  assert.deepEqual(p.shown(), [4], 'scrollIntoView 到另一屏的元素：换到那一屏')
+  assert.deepEqual(p.state(), ['后退到：登录', '灰'], '记一步')
+  assert.equal(p.intoViews.length, 0)
+  p.click(p.back)
+
+  const link = p.wraps[0].appendChild(new NavEl('a'))
+  link.setAttribute('href', '#x')
+  const inner = link.appendChild(new NavEl('span'))
+  const e = p.click(inner)
+  assert.deepEqual(p.shown(), [4], '页内锚点的目标在另一屏：换屏')
+  assert.ok(e.defaultPrevented, '拦下浏览器自己的锚点跳转')
+
+  const here = p.wraps[3].appendChild(new NavEl('div'))
+  here.setAttribute('id', 'y')
+  here.rect = { top: 1200, bottom: 1300, left: 0, right: 100, width: 100, height: 100 }
+  const local = p.wraps[3].appendChild(new NavEl('a'))
+  local.setAttribute('href', '#y')
+  const e2 = p.click(local)
+  assert.deepEqual([p.shown(), e2.defaultPrevented], [[4], false], '目标在本屏：交给浏览器照常滚动')
+  p.intoView(here, {})
+  assert.deepEqual([p.shown(), p.intoViews.length], [[4], 1], '本屏元素的 scrollIntoView 照常（behavior 缺省交给原生）')
+  p.intoView(here, { behavior: 'smooth' })
+  assert.ok(p.ctx.navAnim, '本屏元素的平滑 scrollIntoView 照常走框架动画')
+  p.follow()
+  p.win.scrollTo({ top: 3000, behavior: 'smooth' })
+  p.follow()
+  assert.deepEqual(p.shown(), [4], '按像素坐标的 scrollTo 不识别为换屏')
+})
+
+test('单屏不进原型文件：保存与副本前去掉根元素的 data-anno-single 与屏上的 data-anno-cur', () => {
+  const ser = cut(template, 'function serialize(', '\n    function ')
+  assert.match(ser, /clone\.removeAttribute\("data-anno-single"\)/)
+  assert.match(ser, /querySelectorAll\("\[data-anno-cur\]"\)[^\n]*removeAttribute\("data-anno-cur"\)/)
+  assert.match(navSrc, /setAttribute\("data-anno-single", ""\)/, '单屏用的属性名与 serialize() 去掉的是同一个')
+  assert.match(navSrc, /setAttribute\("data-anno-cur", ""\)/)
+  // 框架 JS 只给运行时节点（data-anno-rt）与这两个属性写单屏状态：不往原型元素上加 class 或行内样式
+  assert.doesNotMatch(navSrc, /classList\.add\("anno-|\.style\.zoom/)
 })
