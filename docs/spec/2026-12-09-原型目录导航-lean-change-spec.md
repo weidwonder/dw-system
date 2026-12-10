@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-09'
+last_confirmed: '2026-12-10'
 authority_refs:
   - 'dw-prd 原型容器的批注框架界面（anno.js 与 anno.css）：右上角屏目录'
 ---
