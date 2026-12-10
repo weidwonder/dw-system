@@ -2016,7 +2016,8 @@ async function cmdCheck(file, opts) {
 
   // 13. 跳屏属性 data-goto：目标屏要存在；同一个按钮（显示文字相同）在每一屏、每个状态层里跳到同一屏。
   //     文字相同的按钮在同一屏同一状态层里常有多个（列表每行的「去看」各有去处），所以按「屏 + 状态层」把同名按钮
-  //     归成一组，组与组之间比：一组有按钮没带 data-goto，而另一组都带了、或这一组一个都没带，判缺；两组带的目标谁也不包含谁，判不同。
+  //     归成一组，组与组之间比：一组有按钮没带 data-goto，而另一组都带了、或这一组一个都没带，判缺（P1）；
+  //     两组带的目标谁也不包含谁，判不同（P2：分步向导的「下一步」这类按钮本就各屏去处不同）。同一个按钮既缺又不同时只报缺。
   //     判缺时一组带的目标全算（指向自己所在屏的也算写了）；判不同时各组去掉指向自己所在屏的（点了什么都不做）。
   //     所在屏就是某个目标屏的那一组不带 data-goto 不算缺（gs 那一行）：首页的卡片列表里「打开」分别去资料屏与底稿屏，
   //     底稿屏自己的「打开」是打开一个文件，没写 data-goto 不该被判缺；只按「去掉指向本屏的」判，底稿屏这组仍会因
@@ -2048,18 +2049,24 @@ async function cmdCheck(file, opts) {
     })
     const gs = [...groups.values()].map((g) => ({ ...g, bare: g.bare && !targets.has(names[g.b.screen]) }))
     const without = (set, ...drop) => [...set].filter((t) => !drop.includes(t))
-    const odd = gs.some((a) => gs.some((b) => {
-      if (a === b) return false
+    const pairs = gs.flatMap((a) => gs.filter((b) => b !== a).map((b) => [a, b]))
+    const missing = pairs.some(([a, b]) => b.bare && without(a.gotos, names[b.b.screen]).length && (!a.bare || !b.gotos.size))
+    const differ = pairs.some(([a, b]) => {
       const ta = without(a.gotos, names[a.b.screen])
       const tb = without(b.gotos, names[b.b.screen])
-      if (b.bare && without(a.gotos, names[b.b.screen]).length && (!a.bare || !b.gotos.size)) return true
       return ta.some((t) => !tb.includes(t)) && tb.some((t) => !ta.includes(t))
-    }))
-    if (!odd) return
+    })
+    if (!missing && !differ) return
     const where = gs.map((g) => buttonPlace(g.b, names) + [...g.gotos].map((t) => ` → 「${cleanText(t, 60)}」`).join('') +
       (g.bare ? ' 没带 data-goto' : ''))
-    add('P1', `按钮「${cleanText(label, 40)}」跳屏不一致：${where.slice(0, 8).join('；')}${where.length > 8 ? `；另有 ${where.length - 8} 处` : ''}`,
-      '同一个按钮在每一屏、每个状态层里写同一个 data-goto（所在屏就是目标屏的那一处可以不写）；文字相同、本就是不同按钮时忽略本条')
+    const places = `${where.slice(0, 8).join('；')}${where.length > 8 ? `；另有 ${where.length - 8} 处` : ''}`
+    if (missing) {
+      add('P1', `按钮「${cleanText(label, 40)}」跳屏不一致：${places}`,
+        '同一个按钮在每一屏、每个状态层里写同一个 data-goto（所在屏就是目标屏的那一处可以不写）；文字相同、本就是不同按钮时忽略本条')
+    } else {
+      add('P2', `按钮「${cleanText(label, 40)}」跳屏目标不同：${places}`,
+        '同一个按钮应在每一屏、每个状态层里写同一个 data-goto；分步向导的「下一步」等按钮本就去处不同时忽略本条')
+    }
   })
 
   // 14. 手写跳屏脚本：原型脚本插槽里的整页滚动与锚点跳转。跳屏用 data-goto，由框架在任何屏、任何状态、两种模式下统一处理。
