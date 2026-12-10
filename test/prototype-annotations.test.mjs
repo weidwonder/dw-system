@@ -1299,7 +1299,7 @@ class NavEl {
     this.cssPosition = 'static'
     this.overflow = 'visible'
     this.scrollHeight = this.clientHeight = this.scrollWidth = this.clientWidth = 0
-    // 单屏换屏的滑入动画（Web Animations）：只记下调用
+    // Web Animations：只记下调用（单屏换屏不许有动效，用例断言它始终为空）
     this.animations = []
   }
   animate(frames, opts) { this.animations.push({ frames, opts }) }
@@ -2252,7 +2252,7 @@ test('单屏切换：两屏及以上在后退按钮左边出现「单屏」按�
   assert.match(template, /\.anno-nav__ss\[hidden\]\s*\{[^}]*display:\s*none\s*!important/, '.anno-btn 的 display 带 !important，hidden 要有同样带 !important 的配套规则')
 })
 
-test('单屏：进入时显示阅读线所在的那一屏；按窗口缩放，放得下不放大；上一屏 / 下一屏与左右方向键按目录顺序换屏，到头变灰；输入框里按方向键不换屏', () => {
+test('单屏：进入时显示阅读线所在的那一屏；按窗口缩放，放得下不放大；上一屏 / 下一屏与左右方向键按目录顺序瞬间换屏、不带动效，到头变灰；输入框里按方向键不换屏', () => {
   const p = bootSS()
   p.at(2100) // 阅读线约 333：第 3 屏的屏名在 -40，第 4 屏在 960
   p.click(p.mode)
@@ -2262,7 +2262,7 @@ test('单屏：进入时显示阅读线所在的那一屏；按窗口缩放，�
   assert.ok(!p.prev.hidden && !p.next.hidden, '单屏下出现上一屏 / 下一屏')
   assert.deepEqual(p.pos(), [0, 0], '页面回到顶部，这一屏从工具栏下方开始')
   assert.equal(p.style.textContent, '', '窗口放得下屏名加设备壳（600 ≤ 900 − 70 − 16）：按原尺寸，不放大')
-  assert.equal(p.wraps[2].animations.length, 0, '进入单屏直接显示，不滑入')
+  assert.equal(p.wraps[2].animations.length, 0, '进入单屏直接显示，不带动效')
   assert.equal(p.storage.get(SS_KEY), 'single', '记住模式，下次打开沿用')
 
   p.win.innerHeight = 500
@@ -2270,15 +2270,15 @@ test('单屏：进入时显示阅读线所在的那一屏；按窗口缩放，�
   assert.match(p.style.textContent, /@media screen \{ \[data-anno-single\] \.device-wrap\[data-anno-cur\] \{ zoom: 0\.690; \} \}/, '窗口矮：(500 − 屏名在页面里的纵坐标 70 − 16) / 600 等比缩小，只作用于屏幕显示')
   p.win.innerHeight = 900
 
+  p.at(300)
   p.click(p.next)
   assert.deepEqual(p.shown(), [4])
-  const anim = p.wraps[3].animations[0]
-  assert.ok(anim, '换屏有滑入动画')
-  assert.equal(anim.opts.duration, 300, '约 0.3 秒')
-  assert.match(anim.frames[0].transform, /translateX\(48px\)/, '往后换从右侧滑入')
+  assert.deepEqual(p.pos(), [0, 0], '换屏瞬间完成：页面当场停在这一屏顶部')
+  assert.equal(p.rafs.size, 0, '不逐帧滚动')
+  assert.equal(p.wraps[3].animations.length, 0, '换屏不带动效')
   p.press('ArrowLeft')
   assert.deepEqual(p.shown(), [3])
-  assert.match(p.wraps[2].animations.at(-1).frames[0].transform, /translateX\(-48px\)/, '往前换从左侧滑入')
+  assert.equal(p.wraps[2].animations.length, 0, '往前换同样不带动效')
   p.press('ArrowRight')
   p.press('ArrowRight')
   assert.deepEqual(p.shown(), [5])
@@ -2297,13 +2297,7 @@ test('单屏：进入时显示阅读线所在的那一屏；按窗口缩放，�
   for (let k = 0; k < 5; k += 1) p.click(p.prev)
   assert.deepEqual(p.shown(), [1])
   assert.equal(p.prev.disabled, true, '到第一屏「上一屏」变灰')
-
-  // 偏好减少动效：直接换，不滑
-  p.win.matchMedia = (m) => ({ matches: m === '(prefers-reduced-motion: reduce)' })
-  const before = p.wraps[1].animations.length
-  p.click(p.next)
-  assert.deepEqual(p.shown(), [2])
-  assert.equal(p.wraps[1].animations.length, before)
+  assert.ok(p.wraps.every((w) => w.animations.length === 0), '一路换屏都没有动效')
 })
 
 test('单屏：目录项换屏、记步；1→4→2 后后退两次依次回到 4、1，前进再到 4；新跳转清空前进', () => {
@@ -2415,7 +2409,7 @@ test('data-goto：每屏、每个状态层与脚本运行时插入的同名按�
   assert.deepEqual(p.shown(), [1])
   p.click(a)
   assert.deepEqual(p.shown(), [3], '单屏下换到目标屏')
-  assert.equal(p.wraps[2].animations.length, 1)
+  assert.equal(p.wraps[2].animations.length, 0, '瞬间换屏，不带动效')
   p.click(own)
   assert.deepEqual(p.shown(), [3], '单屏下本屏的按钮同样什么都不做')
   p.click(p.back)
@@ -2474,7 +2468,7 @@ test('data-goto-state：跳屏同时把目标屏切到该状态，空串回默�
   p.click(toDefault)
   assert.deepEqual(p.shown(), [3], '单屏下同一次点击只换一次屏')
   assert.equal(p.ctx.histBack.length, steps + 1, '只记一步')
-  assert.equal(p.wraps[2].animations.length, 1, '只滑一次')
+  assert.equal(p.rafs.size, 0, '单屏下不滑动')
 })
 
 test('单屏下识别旧写法的脚本跳屏：scrollIntoView（任何 behavior）与页内锚点的目标在另一屏时换屏，在本屏时照常滚动；按像素坐标的 scrollTo 不换屏', () => {

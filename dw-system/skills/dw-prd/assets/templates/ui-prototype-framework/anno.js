@@ -2084,7 +2084,7 @@
       var step = from.pop();
       if (!step) { histPaint(); return; }
       histPush(to, histStep());
-      if (ssOn) ssShow(step.screen, step.screen < ssCur ? -1 : 1);
+      if (ssOn) ssShow(step.screen);
       else if (step.y === undefined) navScroll(window.pageXOffset, navScreenY(step.screen), step.screen);
       else navScroll(step.x, step.y, step.screen);
       histPaint();
@@ -2183,27 +2183,20 @@
     function ssGo(i) {
       if (i === ssCur || i < 0 || i >= navWraps.length) return;
       histRecord({ screen: ssCur });
-      ssShow(i, i < ssCur ? -1 : 1);
+      ssShow(i);
     }
 
-    // 显示第 i 屏：页面回到顶部，按窗口缩放；dir 是 1（往后）或 -1（往前）时约 0.3 秒从那一侧快速滑入，
-    // 曲线同 navScroll，偏好减少动效时直接换。dir 为 0 时直接换（进入单屏、刷新后恢复）。
-    function ssShow(i, dir) {
+    // 显示第 i 屏：瞬间换上，不带动效；页面回到顶部，按窗口缩放。
+    function ssShow(i) {
       navStop();
       navWraps[ssCur].removeAttribute("data-anno-cur");
       ssCur = i;
-      var wrap = navWraps[i];
-      wrap.setAttribute("data-anno-cur", "");
+      navWraps[i].setAttribute("data-anno-cur", "");
       navJumpTo(0, 0);
       ssFit();
       ssPaint();
       histPaint();
       navMark();
-      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (dir && !reduce && wrap.animate) {
-        wrap.animate([{ transform: "translateX(" + 48 * dir + "px)", opacity: 0 }, { transform: "none", opacity: 1 }],
-          { duration: NAV_ANIM, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
-      }
     }
 
     // 窗口放不下屏名加设备壳时等比缩小（不放大）。可用高度 = 视口高 − 页面滚到顶时屏名上沿的位置（屏名在页面里的纵坐标：
@@ -2241,7 +2234,7 @@
         ssCur = navNow();
         ssOn = true;
         document.documentElement.setAttribute("data-anno-single", "");
-        ssShow(ssCur, 0);
+        ssShow(ssCur);
       } else {
         ssOn = false;
         document.documentElement.removeAttribute("data-anno-single");
