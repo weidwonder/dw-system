@@ -696,6 +696,7 @@
         panel.hidden = !panel.hidden;
         btn.setAttribute("aria-pressed", String(!panel.hidden));
         navPlace();
+        ssFit();
       }
       else if (act === "copy" || act === "b-copy") copyJson();
       else if (act === "b-download") download();
@@ -1922,7 +1923,8 @@
     // 原样交给原生；根元素自身的 scrollTo（document.documentElement / scrollingElement）不接管。
     // 接管的动画逐帧一步到位地滚，浏览器的 scrollend 可能在途中多次触发。
     // scrollIntoView 另有两条先于上面的规则：同一次点击里 data-goto 已跳到某屏，原型脚本再把这一屏里随整页滚动的元素
-    // 滚进视口时什么都不做（只滑一次）；单屏下目标元素在另一屏时换到那一屏（任何 behavior），在本屏时照上面处理。
+    // 滚进视口时什么都不做（只滑一次）；单屏下目标元素在另一屏、且不在那一屏的内部滚动容器里（ssInBox）时换到那一屏
+    // （任何 behavior），与分屏只接管整页滚动同一口径——定时把另一屏的聊天区滚到底这类调用不换屏；在本屏时照上面处理。
     function navTakeOver() {
       var nativeBy = window.scrollBy;
       var nativeScroll = window.scroll;
@@ -1948,7 +1950,7 @@
         if (gotoWrap && gotoWrap.contains(this) && navOnPage(this)) return;
         if (ssOn) {
           var j = navWrapOf(this);
-          if (j >= 0 && j !== ssCur) { ssGo(j); return; }
+          if (j >= 0 && j !== ssCur && !ssInBox(this)) { ssGo(j); return; }
         }
         var r = this.getBoundingClientRect();
         if (!smooth(o) || (!r.width && !r.height) || !navOnPage(this)) return nativeIntoView.apply(this, arguments);
@@ -2073,8 +2075,10 @@
 
     // from 栈顶是要去的位置，此刻的位置进 to 栈。
     // 先结算在途的点击检测（与目录项同口径）：刚跳完、滚动还没停够 150ms 就点后退，那一步也在。
+    // 单屏下栈顶的步就是当前屏时（分屏下记的步落在同一屏）丢掉它，取下一步，不空转一次。
     function histGo(from, to) {
       histSettle();
+      while (ssOn && from.length && from[from.length - 1].screen === ssCur) from.pop();
       var step = from.pop();
       if (!step) return;
       histPush(to, histStep());
@@ -2114,23 +2118,48 @@
       });
     }
 
+    // 跳到第 i 屏（data-goto 与 gotoScreen 共用）：src 是来源屏，小于 0 时取当前屏；目标就是来源屏时什么都不做。
+    // st 不是 null 时先把目标屏切到该状态。分屏下平滑滚到目标屏并记一步，单屏下换屏。
+    // gotoWrap 在本次调用之后（计时器 0ms）清掉：同一次点击里原型脚本再滚这一屏不重复滚。
+    function navGotoIndex(i, st, src) {
+      if (src < 0) src = navNow();
+      if (i === src) return;
+      if (st !== null) navState(navWraps[i], st);
+      gotoWrap = navWraps[i];
+      window.setTimeout(function () { gotoWrap = null; }, 0);
+      navJump(i, src);
+    }
+
     // 点到带 data-goto 的元素（或它的子元素）：返回 true 表示这次点击由跳屏处理，不再起点击检测。
-    // 目标屏不存在时当普通点击；目标就是按钮所在的屏（按钮不在屏里时取当前屏）时什么都不做。
-    // data-goto-state 同写时先把目标屏切到该状态。分屏下平滑滚到目标屏并记一步，单屏下换屏。
-    // gotoWrap 在本次点击派发完之后（计时器 0ms）清掉。
-    function navGoto(el) {
+    // 目标屏不存在时当普通点击；存在时按钮写在链接上也拦下浏览器的默认跳转（不离开页面）。来源屏是按钮所在的屏。
+    function navGoto(el, e) {
       var g = el.closest("[data-goto]");
       if (!g) return false;
       var i = navIndexOf(g.getAttribute("data-goto"));
       if (i < 0) return false;
-      var src = navWrapOf(g);
-      if (src < 0) src = navNow();
-      if (i === src) return true;
-      if (g.hasAttribute("data-goto-state")) navState(navWraps[i], g.getAttribute("data-goto-state"));
-      gotoWrap = navWraps[i];
-      window.setTimeout(function () { gotoWrap = null; }, 0);
-      navJump(i, src);
+      var a = g.closest("[href]");
+      if (a && a.tagName === "A") e.preventDefault();
+      navGotoIndex(i, g.hasAttribute("data-goto-state") ? g.getAttribute("data-goto-state") : null, navWrapOf(g));
       return true;
+    }
+
+    // 原型脚本里没法用点击表达的跳屏（提交成功后自动进详情之类）：行为与点一个写了 data-goto（与 data-goto-state）的
+    // 屏外按钮相同，来源屏取当前屏。屏名不存在或原型不到两屏时返回 false，跳了或目标就是当前屏时返回 true。
+    window.gotoScreen = function (name, state) {
+      var i = nav ? navIndexOf(name) : -1;
+      if (i < 0) return false;
+      navGotoIndex(i, state === undefined ? null : String(state), -1);
+      return true;
+    };
+
+    // el 在某个内部滚动容器里：它的祖先有 overflow 为 auto / scroll / overlay 的。只看样式不量尺寸——
+    // 单屏下别的屏是 display: none，量不出内容有没有溢出。
+    function ssInBox(el) {
+      for (var n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        var s = window.getComputedStyle(n);
+        if (/(auto|scroll|overlay)/.test(s.overflowX + " " + s.overflowY)) return true;
+      }
+      return false;
     }
 
     // 单屏下点页内锚点链接 href="#…"，目标元素在另一屏：拦下浏览器的跳转，换到那一屏。
@@ -2161,8 +2190,8 @@
       ssCur = i;
       var wrap = navWraps[i];
       wrap.setAttribute("data-anno-cur", "");
-      ssFit();
       navJumpTo(0, 0);
+      ssFit();
       ssPaint();
       navMark();
       var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -2172,16 +2201,18 @@
       }
     }
 
-    // 窗口高度放不下屏名加设备壳时等比缩小（不放大），宽度同理。可用高度 = 视口高 − 顶部框架界面 − 画布上边距 20px
-    // − 底部留白 16px。缩放写进运行时样式节点（data-anno-rt，保存时剥掉），只作用于屏幕显示，打印不受影响。
+    // 窗口放不下屏名加设备壳时等比缩小（不放大）。可用高度 = 视口高 − 页面滚到顶时屏名上沿的位置（屏名在页面里的纵坐标：
+    // 它上方的工具栏、设计说明面板、页头都算在内）− 底部留白 16px；可用宽度 = 视口宽 − 32px。窗口尺寸变了、设计说明面板
+    // 开合时重算。缩放写进运行时样式节点（data-anno-rt，保存时剥掉），只作用于屏幕显示，打印不受影响。
     function ssFit() {
+      if (!ssStyle) return;
       ssStyle.textContent = "";
       if (!ssOn) return;
       var wrap = navWraps[ssCur];
       var top = (wrap.querySelector(".device-name") || wrap).getBoundingClientRect().top;
       var h = (wrap.querySelector(".device") || wrap).getBoundingClientRect().bottom - top;
       var w = wrap.getBoundingClientRect().width;
-      var k = Math.min(1, (window.innerHeight - navInset(true) - 36) / h, (document.documentElement.clientWidth - 32) / w);
+      var k = Math.min(1, (window.innerHeight - (top + window.pageYOffset) - 16) / h, (document.documentElement.clientWidth - 32) / w);
       if (k > 0 && k < 1) {
         ssStyle.textContent = "@media screen { [data-anno-single] .device-wrap[data-anno-cur] { zoom: " + k.toFixed(3) + "; } }";
       }
@@ -2227,21 +2258,18 @@
       return Array.prototype.some.call(document.querySelectorAll(".anno-pop"), function (p) { return !p.hidden; });
     }
 
-    // 图标与工具栏同一套 sprite（ico）；innerHTML 只写这段固定的图标串，屏名一律走 textContent / title。
-    function histButton(label, icon, onClick) {
+    // 目录旁的按钮。text 是按钮上的字；给了 icon 时是图标按钮，text 只进 aria-label。图标与工具栏同一套 sprite（ico）；
+    // innerHTML 只写这段固定的图标串，屏名一律走 textContent / title。
+    function navButton(cls, text, onClick, icon) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "anno-btn anno-btn--outline anno-btn--icon anno-nav__step";
-      b.setAttribute("aria-label", label);
-      b.innerHTML = ico(icon);
-      b.addEventListener("click", onClick);
-      return b;
-    }
-
-    function ssButton(cls, onClick) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "anno-btn anno-btn--outline " + cls;
+      b.className = "anno-btn anno-btn--outline " + (icon ? "anno-btn--icon " : "") + cls;
+      if (icon) {
+        b.setAttribute("aria-label", text);
+        b.innerHTML = ico(icon);
+      } else {
+        b.textContent = text;
+      }
       b.addEventListener("click", onClick);
       return b;
     }
@@ -2253,13 +2281,11 @@
       nav.setAttribute("data-anno-rt", "");
       var row = document.createElement("div");
       row.className = "anno-nav__row";
-      histBackBtn = histButton("后退", "i-chevron-left", function () { histGo(histBack, histFwd); });
-      histFwdBtn = histButton("前进", "i-chevron-right", function () { histGo(histFwd, histBack); });
-      ssBtn = ssButton("anno-nav__mode", ssToggle);
-      ssPrevBtn = ssButton("anno-nav__ss", function () { ssGo(ssCur - 1); });
-      ssPrevBtn.textContent = "上一屏";
-      ssNextBtn = ssButton("anno-nav__ss", function () { ssGo(ssCur + 1); });
-      ssNextBtn.textContent = "下一屏";
+      histBackBtn = navButton("anno-nav__step", "后退", function () { histGo(histBack, histFwd); }, "i-chevron-left");
+      histFwdBtn = navButton("anno-nav__step", "前进", function () { histGo(histFwd, histBack); }, "i-chevron-right");
+      ssBtn = navButton("anno-nav__mode", "单屏", ssToggle);
+      ssPrevBtn = navButton("anno-nav__ss", "上一屏", function () { ssGo(ssCur - 1); });
+      ssNextBtn = navButton("anno-nav__ss", "下一屏", function () { ssGo(ssCur + 1); });
       ssStyle = document.createElement("style");
       ssStyle.setAttribute("data-anno-rt", "");
       navBtn = document.createElement("button");
@@ -2314,28 +2340,31 @@
         if (!navList.hidden) navMark();
       }, { passive: true });
       window.addEventListener("resize", function () { navPlace(); ssFit(); });
-      // 捕获阶段：原型自己的点击处理在它之后才跑，拦掉冒泡的也照样收得到。选元素模式下的点击是选批注对象，不跳屏。
-      // 单屏下换屏都由框架认得的途径记步，不做点击检测。
+      // 捕获阶段：原型自己的点击处理在它之后才跑，拦掉冒泡的也照样收得到。选元素模式下的点击是选批注对象：
+      // 不跳屏（data-goto）、单屏下也不按锚点换屏。单屏下换屏都由框架认得的途径记步，不做点击检测。
       document.addEventListener("click", function (e) {
         var t = e.target;
         var el = t && t.nodeType === 1 ? t : null;
         if (el && el.closest("[data-anno-rt]")) return;
-        if (el && !document.documentElement.hasAttribute("data-anno-picking") && navGoto(el)) return;
+        var pick = document.documentElement.hasAttribute("data-anno-picking");
+        if (el && !pick && navGoto(el, e)) return;
         if (!ssOn) histWatch(el);
-        else if (el) ssAnchor(el, e);
+        else if (el && !pick) ssAnchor(el, e);
       }, true);
-      // 单屏下的按键：Esc 回到分屏（批注浮层、选元素模式、展开的目录先收自己的）；左右方向键换屏。
-      // 焦点在可编辑元素上时都不管。捕获阶段：先于收起浮层的监听看到浮层还开着。
+      // 单屏下 Esc 回到分屏（批注浮层、选元素模式、展开的目录先收自己的）。捕获阶段：先于收起浮层的监听看到浮层还开着。
       document.addEventListener("keydown", function (e) {
-        if (!ssOn || navEditable(e.target)) return;
-        if (e.key === "Escape") {
-          if (navList.hidden && !ssPopOpen()) ssToggle();
-          return;
-        }
-        if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (ssOn && e.key === "Escape" && !navEditable(e.target) && navList.hidden && !ssPopOpen()) ssToggle();
+      }, true);
+      // 单屏下左右方向键换屏。冒泡阶段：原型自己处理过的按键（拦下了默认动作）不再换屏。焦点在可编辑元素或内部滚动区里、
+      // 目录展开、带修饰键时都不管。
+      document.addEventListener("keydown", function (e) {
+        if (!ssOn || (e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.defaultPrevented || !navList.hidden) return;
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        var t = e.target;
+        if (t && t.nodeType === 1 && (navEditable(t) || navInScroller(t))) return;
         e.preventDefault();
         ssGo(ssCur + (e.key === "ArrowLeft" ? -1 : 1));
-      }, true);
+      });
       window.addEventListener("scroll", function () {
         if (!histClick) return;
         histClick.moved = true;
@@ -2353,7 +2382,7 @@
         if (t && t.nodeType === 1) {
           // 输入控件里的按键是在打字；焦点在内容溢出的滚动区里（设计说明面板、目录列表、原型里的滚动区）滚的是那一块；
           // 按钮上的空格是按下它。焦点在框架的按钮上（后退、前进、目录）按翻页、方向、Home / End 照样滚页面。
-          if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || navInScroller(t)) return;
+          if (navEditable(t) || navInScroller(t)) return;
           if (e.key === " " && t.tagName === "BUTTON") return;
         }
         userScroll();
