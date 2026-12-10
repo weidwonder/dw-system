@@ -72,7 +72,7 @@
 - 批注块里的每条用户批注在界面上仍有 `data-anno-user` 锚点，未经约定失联的一条报一条 P0（`原型批注框架.md` §改稿动到带用户批注的元素时）。
 - 每屏的 `.device-name` 在 `.device` 之外，`.status` 各层是 `.screen` 的直接子元素（§8.2）。
 - 控件子结构正确、图标 id 存在、用到的 class 有定义、行内样式没写死颜色（§8.3）。
-- `data-goto` 指向的屏存在；同一个按钮（文字相同，或同一个 `aria-label`）在各屏、各状态层里跳到同一屏；`script` 插槽里没有手写整页滚动（§8.3）。
+- `data-goto` 指向的屏存在且屏名唯一；同一个按钮（文字相同；没有文字时按 `aria-label` 认）在各屏、各状态层里跳到同一屏；`script` 插槽里没有手写整页滚动（§8.3）。
 
 P0 修完才交付，P1 逐条看过再定，P2 是提示。`check` 查不到的自己把关：文案是否真实业务语言、覆盖路径对不对、说明有没有画进屏幕。
 
@@ -94,12 +94,12 @@ P0 修完才交付，P1 逐条看过再定，P2 是提示。`check` 查不到的
 | 加一屏 | `… screen <文件> --name <屏名> [--desktop] [--states is-default,loading,empty,error,success]`（声明多个状态时自动生成切换按钮，行为由容器提供）|
 | 填 / 改插槽 | `… slot <文件> --set <插槽名> --from <片段文件>`（或 `--text <文本>`） |
 | 交付前自检 | `… check <文件>`（见 §6） |
-| 列屏目录 | `… screens <文件> [--json]`（每屏一行：序号、屏名、手机或桌面、状态、起始行、用户批注与 AI 说明条数） |
+| 列屏目录 | `… screens <文件> [--json]`（每屏一行，含屏名、状态与批注数） |
 | 取界面内容 | `… extract <文件> [--with-css] [--screen <序号\|屏名>]`（结构、文案、状态层；`--screen` 只取一屏：纯数字按序号，否则按 `screens` 打印的屏名精确匹配；屏多或判不准时先 `screens` 再 `extract --screen`，读到什么程度算读过见 `<skills 根>/dw-workflow/references/00-流程总纲.md` §完整流程步骤索引；批注另用 `annotations`） |
 | 取回批注 | `… annotations <文件> [--json]`（见 §7） |
 | 回复一条批注 | `… reply <文件> --to <id> (--text <文本> \| --from <文件>)`（见 §7） |
 | 起预览服务 | `… serve <文件> [--port <n>] [--ask-ai] [--no-open]`（见 §7；由你后台起、由你停） |
-| 共享给同事批注 | `… share <目录> [--host <地址>] [--port <n>] [--ask-ai] [--no-open]`（共享该目录第一层的原型页；用法见 `原型批注框架.md`；由你后台起、由你停） |
+| 共享给同事批注 | `… share <目录> [--host <地址>] [--port <n>] [--ask-ai] [--no-open]`（用法见 `原型批注框架.md`；由你后台起、由你停） |
 | 并回别人发来的批注 | `… import <原型> <来源>`（来源是「复制 JSON」的内容或下载的副本） |
 | 等「让 AI 调整」的点击 | `… wait <服务地址>`（仅服务加了 `--ask-ai` 时用；取走排队的全部点击即退出，处理完重新运行） |
 
@@ -192,7 +192,7 @@ P0 修完才交付，P1 逐条看过再定，P2 是提示。`check` 查不到的
 | `aria-checked` | `.switch` / `.checkbox` | 点击切换开关态 |
 | `data-goto="<屏名>"`，可同写 `data-goto-state="state-xxx"` | 要去另一屏的元素：任何屏、任何状态层里的，以及脚本运行时插入的 | 跳到那一屏并记一步，可后退回来：分屏下快速滑到该屏，单屏演示下换到该屏；同写的状态一并切上（空串回默认态）；目标就是本屏时不动 |
 
-- 跳屏 MUST 用 `data-goto`，屏名照 `screens` 打印的写；MUST NOT 在 `script` 插槽里手写跳屏脚本：它常只绑上第一个同名按钮，别处点了没反应也不报错。屏内滚动不算跳屏。
+- 跳屏 MUST 用 `data-goto`，屏名照 `screens` 打印的写，被指向的屏屏名 MUST 唯一；MUST NOT 在 `script` 插槽里手写跳屏脚本：它常只绑上第一个同名按钮，别处点了没反应也不报错。屏内滚动不算跳屏。点击表达不了的跳屏（提交成功后自动进详情）在脚本里调 `window.gotoScreen(屏名, 状态?)`，行为同 `data-goto`。
 - 表里有的控件直接用，不另写行内样式重造；尺寸类行内样式（`height`、`width`、`grid-template-columns` 等）不在此限。
 - 行内样式 MUST NOT 写死颜色，取色用 `var(--primary)` / `var(--border)` / `var(--muted-foreground)` 这类 token，否则换项目主题时不跟着变。
 - 图标不写行内宽高。库里没有的图标写内联 `<svg>`（不需要 `xmlns`），MUST NOT 用 `background-image: url("data:image/svg+xml,…")`，其中的 `xmlns="http://…"` 会让零外链自检判红。
