@@ -2645,6 +2645,17 @@ test('单屏后退 / 前进：栈顶的步就是当前屏时跳过它，不空�
   q.back.disabled = false
   q.click(q.back)
   assert.deepEqual([q.shown(), q.ctx.histBack.length, q.state()], [[4], 0, ['灰', '灰']])
+
+  // 同样只剩就是当前屏的步时按 Esc 回分屏：那一步记着点击前的滚动位置，分屏下可以退回去，按钮要当场重画成可用
+  const s = bootSS()
+  s.at(3000)
+  s.click(s.goto(3, '登录'))
+  s.follow() // 后退栈：[第 4 屏]
+  s.at(3000)
+  s.click(s.mode)
+  assert.deepEqual(s.state(), ['灰', '灰'])
+  s.press('Escape')
+  assert.deepEqual(s.state(), ['后退到：' + SHOP[3], '灰'], '回分屏后后退按钮可用')
 })
 
 test('单屏下另一屏内部滚动区里的元素被脚本 scrollIntoView（定时滚聊天到底之类）不换屏；整页上的照常换', () => {
@@ -2693,6 +2704,10 @@ function singleHideRule() {
   const screen = cut(css, '@media screen {', '\n    }')
   const m = /\[data-anno-single\] \[data-anno-canvas\] :not\(([^)]*\)[^)]*)\),[^{]*\{ display: none !important; \}/.exec(screen)
   assert.ok(m, '单屏规则 MUST 写在 @media screen 里，以 [data-anno-single] 开头、作用于画布 [data-anno-canvas] 的后代')
+  // 同一条规则的另一组选择器作用于 .devices（没有画布标记的旧原型）：两组只在作用对象上不同，:not(...) 的参数 MUST 逐字相同
+  const d = /\[data-anno-single\] \.devices :not\(([^)]*\)[^)]*)\)\s*\{ display: none !important; \}/.exec(screen)
+  assert.ok(d, '单屏隐藏规则 MUST 同时作用于 .devices 的后代')
+  assert.equal(d[1], m[1], '[data-anno-canvas] 与 .devices 两组的 :not(...) 参数 MUST 逐字相同')
   const keep = m[1].split(/,\s*/).map((s) => {
     let x
     if ((x = /^\[([\w-]+)\]$/.exec(s))) return (el) => el.hasAttribute(x[1])
@@ -2736,6 +2751,10 @@ test('单屏下画布里只显示当前屏：非屏说明区块、别的屏、�
   const css = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.css')
   assert.match(css, /\[data-anno-single\] \[data-anno-canvas\] :has\(\[data-anno-cur\]\)[^{]*\{\s*display: block !important;/)
   assert.match(css, /\[data-anno-single\] \.device-wrap\[data-anno-cur\] \{ margin-left: auto !important; margin-right: auto !important; \}/)
+  // 兜底：浏览器不认 :has 时上面那条整组失效；别的屏仍由一条不含 :has、独占一行的规则藏住
+  const screen = cut(css, '@media screen {', '\n    }')
+  assert.ok(screen.split('\n').some((l) => l.trim() === '[data-anno-single] .device-wrap:not([data-anno-cur]) { display: none !important; }'),
+    '「别的屏不显示」MUST 有一条不依赖 :has、不与 :has 规则同列的单独规则')
 })
 
 test('单屏下页头的原型标题与副标题收起，只作用于屏幕显示；分屏不受影响', () => {

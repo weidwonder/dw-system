@@ -387,9 +387,11 @@
        由 anno.js 写进运行时样式节点。只作用于屏幕显示，打印恒按分屏。
        画布里只显示当前屏：画布内的元素既不是当前屏、不在当前屏里、也不是当前屏的祖先（屏可能包在分组容器里）时一律不显示——
        非屏的说明区块、别的屏、包着别的屏的分组容器都在内；框架运行时节点（data-anno-rt，如图钉）不动。
+       「别的屏不显示」另有一条不用 :has 的单独规则：浏览器不认 :has 时整组选择器失效，至少别的屏仍藏住；不与 :has 规则同列。
        画布与当前屏的祖先改成单列块，不再按多列 / 横排挤压它，当前屏水平居中。 */
     @media screen {
       [data-anno-single] .prototype-meta { display: none !important; }
+      [data-anno-single] .device-wrap:not([data-anno-cur]) { display: none !important; }
       [data-anno-single] [data-anno-canvas] :not([data-anno-cur], [data-anno-cur] *, :has([data-anno-cur]), [data-anno-rt], [data-anno-rt] *),
       [data-anno-single] .devices :not([data-anno-cur], [data-anno-cur] *, :has([data-anno-cur]), [data-anno-rt], [data-anno-rt] *) { display: none !important; }
       [data-anno-single] [data-anno-canvas], [data-anno-single] .devices,
