@@ -1789,6 +1789,64 @@ function emptyStates(wrap) {
   return out
 }
 
+// 跳屏检查用：屏里每个按钮的 { screen: 屏序号（从 0 起）, layer: 所在状态层的状态名（不在状态层里为空串）,
+// label: 显示文字（没有文字时取 aria-label）, goto: data-goto 的值（已解实体，没写为 null） }。按钮指 button、a、
+// role="button" 与任何带 data-goto 的元素；屏注解区的状态按钮（带 data-state）不算。没有文字也没有 aria-label 的不收。
+// 只读文件、不跑脚本，脚本运行时生成的按钮不在里面。
+const RAW_SKIP = new Set(['script', 'style', 'textarea', 'template'])
+function screenButtons(html) {
+  const scan = blankComments(html)
+  const out = []
+  screenSpans(html).forEach((sp, screen) => {
+    const stack = []
+    const tag = /<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+    tag.lastIndex = sp.from
+    for (let m; (m = tag.exec(scan)) && m.index < sp.to;) {
+      const [, slash, rawName, rawAttrs] = m
+      const name = rawName.toLowerCase()
+      if (slash) {
+        const at = stack.map((e) => e.name).lastIndexOf(name)
+        if (at < 0) continue
+        for (const e of stack.splice(at)) {
+          if (!e.btn) continue
+          const text = decodeEntities(scan.slice(e.body, m.index).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
+          const label = text || e.aria
+          if (label) out.push({ screen, layer: e.layer, label, goto: e.goto })
+        }
+        continue
+      }
+      const attrs = {}
+      for (const a of rawAttrs.matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+        attrs[a[1].toLowerCase()] = a[2] ?? a[3] ?? a[4] ?? ''
+      }
+      const cls = tokensOf(attrs.class)
+      const parent = stack[stack.length - 1]
+      const layer = cls.includes('status') ? cls.filter((c) => c !== 'status').join(' ') : (parent ? parent.layer : '')
+      if (RAW_SKIP.has(name)) {
+        const close = new RegExp('</' + name + '[\\s>]', 'ig')
+        close.lastIndex = tag.lastIndex
+        const c = close.exec(scan)
+        tag.lastIndex = c ? c.index : sp.to
+        continue
+      }
+      if (VOID_TAGS.has(name) || /\/\s*$/.test(rawAttrs)) continue
+      const btn = !('data-state' in attrs) && (name === 'button' || name === 'a' || attrs.role === 'button' || 'data-goto' in attrs)
+      stack.push({
+        name, layer, btn, body: tag.lastIndex,
+        aria: decodeEntities(attrs['aria-label'] || '').trim(),
+        goto: 'data-goto' in attrs ? decodeEntities(attrs['data-goto']) : null,
+      })
+    }
+  })
+  return out
+}
+
+// 按钮的位置：第 N 屏「屏名」，在状态层里时加上是哪个状态。
+function buttonPlace(b, names) {
+  const layer = tokensOf(b.layer).map((k) => STATE_BTN[k] || k).join('/')
+  return `第 ${b.screen + 1} 屏「${names[b.screen]}」${layer ? layer + '层' : ''}`
+}
+
 async function cmdCheck(file, opts) {
   const html = await readTarget(file)
   const problems = []
@@ -1955,6 +2013,71 @@ async function cmdCheck(file, opts) {
       add('P0', `内联脚本 #${i + 1} 语法错误：${e.message}`)
     }
   })
+
+  // 13. 跳屏属性 data-goto：目标屏要存在；同一个按钮（显示文字相同）在每一屏、每个状态层里跳到同一屏。
+  //     文字相同的按钮在同一屏同一状态层里常有多个（列表每行的「去看」各有去处），所以按「屏 + 状态层」把同名按钮
+  //     归成一组，组与组之间比：一组有按钮没带 data-goto，而另一组都带了、或这一组一个都没带，判缺（P1）；
+  //     两组带的目标谁也不包含谁，判不同（P2：分步向导的「下一步」这类按钮本就各屏去处不同）。同一个按钮既缺又不同时只报缺。
+  //     判缺时一组带的目标全算（指向自己所在屏的也算写了）；判不同时各组去掉指向自己所在屏的（点了什么都不做）。
+  //     所在屏就是某个目标屏的那一组不带 data-goto 不算缺（gs 那一行）：首页的卡片列表里「打开」分别去资料屏与底稿屏，
+  //     底稿屏自己的「打开」是打开一个文件，没写 data-goto 不该被判缺；只按「去掉指向本屏的」判，底稿屏这组仍会因
+  //     首页那组还有去资料屏的而被报。
+  const names = screenSpans(html).map(screenName)
+  const buttons = screenButtons(html)
+  const badGoto = new Set()
+  buttons.filter((b) => b.goto !== null && !names.includes(b.goto)).forEach((b) => {
+    const msg = `${buttonPlace(b, names)}的「${cleanText(b.label, 40)}」data-goto="${cleanText(b.goto, 60)}" 指向不存在的屏`
+    if (!badGoto.has(msg)) add('P0', msg, '值 MUST 与 preview.mjs screens 打印的屏名逐字一致；点下去什么都不会发生（页面不会报错）')
+    badGoto.add(msg)
+  })
+  // 被 data-goto 指向的屏名重名：页面只会跳到同名的第一屏
+  new Set(buttons.map((b) => b.goto).filter((g) => g !== null)).forEach((g) => {
+    const n = names.filter((x) => x === g).length
+    if (n > 1) add('P1', `data-goto="${cleanText(g, 60)}" 指向的屏名有 ${n} 屏重名，只会跳到第一屏`, '被 data-goto 指向的屏，屏名 MUST 唯一')
+  })
+  const byLabel = new Map()
+  buttons.forEach((b) => byLabel.set(b.label, [...(byLabel.get(b.label) || []), b]))
+  byLabel.forEach((list, label) => {
+    const targets = new Set(list.map((b) => b.goto).filter((g) => g !== null))
+    if (!targets.size) return
+    const groups = new Map()
+    list.forEach((b) => {
+      const k = b.screen + '|' + b.layer
+      if (!groups.has(k)) groups.set(k, { b, gotos: new Set(), bare: false })
+      if (b.goto === null) groups.get(k).bare = true
+      else groups.get(k).gotos.add(b.goto)
+    })
+    const gs = [...groups.values()].map((g) => ({ ...g, bare: g.bare && !targets.has(names[g.b.screen]) }))
+    const without = (set, ...drop) => [...set].filter((t) => !drop.includes(t))
+    const pairs = gs.flatMap((a) => gs.filter((b) => b !== a).map((b) => [a, b]))
+    const missing = pairs.some(([a, b]) => b.bare && without(a.gotos, names[b.b.screen]).length && (!a.bare || !b.gotos.size))
+    const differ = pairs.some(([a, b]) => {
+      const ta = without(a.gotos, names[a.b.screen])
+      const tb = without(b.gotos, names[b.b.screen])
+      return ta.some((t) => !tb.includes(t)) && tb.some((t) => !ta.includes(t))
+    })
+    if (!missing && !differ) return
+    const where = gs.map((g) => buttonPlace(g.b, names) + [...g.gotos].map((t) => ` → 「${cleanText(t, 60)}」`).join('') +
+      (g.bare ? ' 没带 data-goto' : ''))
+    const places = `${where.slice(0, 8).join('；')}${where.length > 8 ? `；另有 ${where.length - 8} 处` : ''}`
+    if (missing) {
+      add('P1', `按钮「${cleanText(label, 40)}」跳屏不一致：${places}`,
+        '同一个按钮在每一屏、每个状态层里写同一个 data-goto（所在屏就是目标屏的那一处可以不写）；文字相同、本就是不同按钮时忽略本条')
+    } else {
+      add('P2', `按钮「${cleanText(label, 40)}」跳屏目标不同：${places}`,
+        '同一个按钮应在每一屏、每个状态层里写同一个 data-goto；分步向导的「下一步」等按钮本就去处不同时忽略本条')
+    }
+  })
+
+  // 14. 手写跳屏脚本：原型脚本插槽里的整页滚动与锚点跳转。跳屏用 data-goto，由框架在任何屏、任何状态、两种模式下统一处理。
+  const custom = sliceRegion(html, 'CUSTOM-JS')
+  const scrolls = ['scrollIntoView', 'scrollTo', 'scrollBy', 'location.hash']
+    .map((w) => [w, (custom.match(new RegExp('\\b' + w.replace('.', '\\.') + '\\b', 'g')) || []).length])
+    .filter(([, n]) => n)
+  if (scrolls.length) {
+    add('P2', `原型脚本里有手写滚动：${scrolls.map(([w, n]) => `${w} ×${n}`).join('、')}`,
+      '跳屏改用 data-goto="<屏名>"（UI原型纪律.md §8.3）；只是在屏内滚动（把某一行滚进列表可视区之类）时忽略本条；点击表达不了的跳屏调 window.gotoScreen')
+  }
 
   const DIFF_WORDS = ['相比上一轮', '相比上一版', '原方案', '本轮把', '上一稿', '改为原来的', '与上一版相比']
   const screenProse = screensRegion(html)
