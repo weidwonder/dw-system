@@ -15,6 +15,7 @@
 | ctx命令行 | 代码事实层的查询 CLI：三类卡与 registry 的解析、discover / get-card、语义兜底 | 必备的代码事实层、`ctx` 命令族 | `cards/dw-system/ctx命令行.md` |
 | ctx体检与门禁 | `lint-cards` 的体检规则与基线、`probe` 的题型与判级 | 必备的代码事实层、`ctx` 命令族 | `cards/dw-system/ctx体检与门禁.md` |
 | 原型工具 | `preview.mjs` 十二条子命令与 `ui-prototype-framework/` 框架源码：容器装配、插槽、改稿、自检、框架 UI | 产 PRD：`dw-prd` | `cards/dw-system/原型工具.md` |
+| 原型屏目录与演示 | 原型页面上在屏间走动的框架界面：屏目录、后退 / 前进、单屏 / 分屏切换、`data-goto` 跳屏与原型脚本滚动的接管 | 产 PRD：`dw-prd` | `cards/dw-system/原型屏目录与演示.md` |
 | 原型读回与回复 | 下游读原型与回复批注：`screens` 列屏目录、`extract` 取界面（可按屏）、`annotations` 取批注、`reply` 追加 AI 回复，及 `dw-workflow` 对它们的字面调用 | 产 PRD：`dw-prd` | `cards/dw-system/原型读回与回复.md` |
 | 原型批注同步与共享 | `serve` / `share` 共用的预览服务：服务端合并写回、锚点序号戳、写入锁、署名与改删权限、`import`、`wait` 与 `--ask-ai` | 产 PRD：`dw-prd` | `cards/dw-system/原型批注同步与共享.md` |
 | skill文档 | 各份 skill 文档里哪一处是某条判据的家、哪些机器闸守着复述处 | 从 PRD 到代码、文档治理与三层真相源 | `cards/dw-system/skill文档.md` |
@@ -32,6 +33,7 @@
 - 指望装进目标项目的副本里有测试可跑 — 机器闸与 fixtures 只住在仓库根 `test/`，不随 skill 分发；改了 `ctx`、`preview.mjs`、框架源码或 skill 文档，MUST 在本仓库根跑 `node --test test/*.test.mjs`。
 
 ## 确认
+2026-12-10｜拆出原型屏目录与演示域：`dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#buildNav`
 2026-12-09｜原型工具行：子命令数（新增 `screens`），拆出原型读回与回复域：`dw-system/skills/dw-prd/scripts/preview.mjs#HELP`
 2026-12-04｜原型工具行拆出同步与共享域、子命令数与 z-index 陷阱项（图钉层级 1、上限 890）：`dw-system/skills/dw-prd/scripts/preview.mjs#HELP`
 2026-10-20｜原型工具行：`dw-system/skills/dw-prd/scripts/preview.mjs#HELP` 子命令表
