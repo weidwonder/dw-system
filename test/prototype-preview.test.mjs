@@ -1392,3 +1392,89 @@ test('并发改同一份原型不再撞 ENOENT：临时文件名唯一', async (
   assert.deepEqual(leftover, [], `残留临时文件：${leftover.join(' ')}`)
   rmSync(dir, { recursive: true, force: true })
 })
+
+// 跳屏属性 data-goto 的三条检查。spec：docs/spec/2026-12-10-原型单屏演示与跳屏属性-lean-change-spec.md
+test('check 的跳屏检查：data-goto 指向不存在的屏判 P0；同名按钮一处带一处没带判 P1（所在屏即目标屏的不报）、目标互不包含判 P2；脚本插槽里手写滚动判 P2', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proto-goto-'))
+  const file = path.join(dir, 'p.html')
+  assert.equal(run('init', file, '--title', 'T').code, 0)
+  // 一屏：layers 是 { 状态名: 内容 }
+  const scr = (name, layers) => '<section class="device-wrap"><p class="device-name">' + name + '</p><div class="device"><div class="screen">' +
+    Object.entries(layers).map(([k, v]) => '<div class="status ' + k + '">' + v + '</div>').join('') +
+    '</div></div><div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">x</div></div></section>'
+  const mine = '<button type="button" data-goto="我的">我的</button>'
+  const check = (screens, script) => {
+    assert.equal(run('slot', file, '--set', 'screens', '--text', screens).code, 0)
+    assert.equal(run('slot', file, '--set', 'script', '--text', script || '').code, 0)
+    const r = run('check', file, '--json')
+    return { code: r.code, problems: JSON.parse(r.out).problems.filter((p) => /data-goto|跳屏|手写滚动/.test(p.msg)) }
+  }
+
+  // 一致：首页的默认态与空态都带，「我的」屏自己那一个不带（点了本来就什么都不做）；同一层里同名的「去看」各有去处
+  const rows = '<a data-goto="我的">去看</a><a data-goto="订单">去看</a>'
+  const ok = check(
+    scr('首页', { 'is-default': mine + rows, empty: mine + rows }) +
+    scr('订单', { 'is-default': mine }) +
+    scr('我的', { 'is-default': '<button type="button">我的</button>' }))
+  assert.deepEqual(ok.problems, [], '写法一致时三条都不报')
+  assert.equal(ok.code, 0)
+
+  // P1：空态层里的同一个按钮没带 data-goto（只绑上第一个同名按钮的那类错误）
+  const miss = check(
+    scr('首页', { 'is-default': mine, empty: '<button type="button">我的</button>' }) + scr('我的', { 'is-default': '内容' }))
+  assert.equal(miss.problems.length, 1)
+  assert.equal(miss.problems[0].level, 'P1')
+  assert.match(miss.problems[0].msg, /按钮「我的」跳屏不一致：第 1 屏「首页」默认层 → 「我的」；第 1 屏「首页」空态层 没带 data-goto/)
+  assert.equal(miss.code, 0, 'P1 不改退出码')
+
+  // P2：都带了但目标互不包含（分步向导的「下一步」本就各屏去处不同，只作提示）；没有文字的按钮按 aria-label 认
+  const icon = (to) => '<button type="button" aria-label="个人中心" data-goto="' + to + '"><svg class="icon"><use href="#i-user"/></svg></button>'
+  const diff = check(scr('首页', { 'is-default': icon('我的') }) + scr('订单', { 'is-default': icon('首页') }) + scr('我的', { 'is-default': '内容' }))
+  assert.equal(diff.problems.length, 1)
+  assert.equal(diff.problems[0].level, 'P2')
+  assert.match(diff.problems[0].msg, /按钮「个人中心」跳屏目标不同：第 1 屏「首页」默认层 → 「我的」；第 2 屏「订单」默认层 → 「首页」/)
+  assert.match(diff.problems[0].hint, /分步向导/)
+  assert.equal(diff.code, 0)
+
+  // 既有没带的、又有目标互不包含的：只报一条 P1
+  const both = check(scr('首页', { 'is-default': icon('我的') }) + scr('订单', { 'is-default': icon('首页') }) +
+    scr('设置', { 'is-default': '<button type="button" aria-label="个人中心"></button>' }) + scr('我的', { 'is-default': '内容' }))
+  assert.deepEqual(both.problems.map((p) => p.level), ['P1'])
+  assert.match(both.problems[0].msg, /按钮「个人中心」跳屏不一致：.*第 3 屏「设置」默认层 没带 data-goto/)
+
+  // P0：目标屏不存在，退出码 1
+  const bad = check(scr('首页', { 'is-default': '<button type="button" data-goto="我 的">我的</button>' }) + scr('我的', { 'is-default': '内容' }))
+  assert.deepEqual(bad.problems.map((p) => p.level), ['P0'])
+  assert.match(bad.problems[0].msg, /第 1 屏「首页」默认层的「我的」data-goto="我 的" 指向不存在的屏/)
+  assert.equal(bad.code, 1)
+
+  // P2：原型脚本插槽里手写的整页滚动与锚点跳转；屏内其他脚本不报
+  const p2 = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }),
+    'document.querySelector("#a").scrollIntoView({ behavior: "smooth" }); window.scrollTo(0, 0); location.hash = "#b";')
+  assert.equal(p2.problems.length, 1)
+  assert.equal(p2.problems[0].level, 'P2')
+  assert.match(p2.problems[0].msg, /原型脚本里有手写滚动：scrollIntoView ×1、scrollTo ×1、location\.hash ×1/)
+  assert.equal(p2.code, 0)
+  const quiet = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }), 'document.title = "x";')
+  assert.deepEqual(quiet.problems, [])
+
+  // P1：没带 data-goto 的在首页，带了的在「我的」屏自己（指向本屏也算写了）
+  const selfOnly = check(scr('首页', { 'is-default': '<button type="button">我的</button>' }) + scr('我的', { 'is-default': mine }))
+  assert.equal(selfOnly.problems.length, 1)
+  assert.match(selfOnly.problems[0].msg, /按钮「我的」跳屏不一致：第 1 屏「首页」默认层 没带 data-goto；第 2 屏「我的」默认层 → 「我的」/)
+
+  // 所在屏就是某个目标屏的那一组不带不算缺：首页卡片列表里的「打开」各去一屏，底稿屏自己的「打开」是打开文件
+  const open = (to) => '<button type="button" data-goto="' + to + '">打开</button>'
+  const cards = check(
+    scr('首页', { 'is-default': open('资料') + open('底稿'), empty: open('资料') + open('底稿') }) +
+    scr('资料', { 'is-default': '内容' }) +
+    scr('底稿', { 'is-default': '<button type="button">打开</button>' }))
+  assert.deepEqual(cards.problems, [])
+
+  // P1：被 data-goto 指向的屏名重名，只会跳到第一屏
+  const dup = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }) + scr('我的', { 'is-default': '另一屏' }))
+  assert.deepEqual(dup.problems.map((p) => [p.level, p.msg]), [['P1', 'data-goto="我的" 指向的屏名有 2 屏重名，只会跳到第一屏']])
+  const dupFree = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }) + scr('订单', { 'is-default': '内容' }) + scr('订单', { 'is-default': '没人指向' }))
+  assert.deepEqual(dupFree.problems, [], '没被 data-goto 指向的重名屏不报')
+  rmSync(dir, { recursive: true, force: true })
+})
