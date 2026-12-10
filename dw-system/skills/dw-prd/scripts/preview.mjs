@@ -2017,7 +2017,10 @@ async function cmdCheck(file, opts) {
   // 13. 跳屏属性 data-goto：目标屏要存在；同一个按钮（显示文字相同）在每一屏、每个状态层里跳到同一屏。
   //     文字相同的按钮在同一屏同一状态层里常有多个（列表每行的「去看」各有去处），所以按「屏 + 状态层」把同名按钮
   //     归成一组，组与组之间比：一组有按钮没带 data-goto，而另一组都带了、或这一组一个都没带，判缺；两组带的目标谁也不包含谁，判不同。
-  //     比较时各组去掉指向自己所在屏的（点了什么都不做）；所在屏就是某个目标屏的那一组不带 data-goto 不算缺。
+  //     判缺时一组带的目标全算（指向自己所在屏的也算写了）；判不同时各组去掉指向自己所在屏的（点了什么都不做）。
+  //     所在屏就是某个目标屏的那一组不带 data-goto 不算缺（gs 那一行）：首页的卡片列表里「打开」分别去资料屏与底稿屏，
+  //     底稿屏自己的「打开」是打开一个文件，没写 data-goto 不该被判缺；只按「去掉指向本屏的」判，底稿屏这组仍会因
+  //     首页那组还有去资料屏的而被报。
   const names = screenSpans(html).map(screenName)
   const buttons = screenButtons(html)
   const badGoto = new Set()
@@ -2025,6 +2028,11 @@ async function cmdCheck(file, opts) {
     const msg = `${buttonPlace(b, names)}的「${cleanText(b.label, 40)}」data-goto="${cleanText(b.goto, 60)}" 指向不存在的屏`
     if (!badGoto.has(msg)) add('P0', msg, '值 MUST 与 preview.mjs screens 打印的屏名逐字一致；点下去什么都不会发生（页面不会报错）')
     badGoto.add(msg)
+  })
+  // 被 data-goto 指向的屏名重名：页面只会跳到同名的第一屏
+  new Set(buttons.map((b) => b.goto).filter((g) => g !== null)).forEach((g) => {
+    const n = names.filter((x) => x === g).length
+    if (n > 1) add('P1', `data-goto="${cleanText(g, 60)}" 指向的屏名有 ${n} 屏重名，只会跳到第一屏`, '被 data-goto 指向的屏，屏名 MUST 唯一')
   })
   const byLabel = new Map()
   buttons.forEach((b) => byLabel.set(b.label, [...(byLabel.get(b.label) || []), b]))
@@ -2044,7 +2052,7 @@ async function cmdCheck(file, opts) {
       if (a === b) return false
       const ta = without(a.gotos, names[a.b.screen])
       const tb = without(b.gotos, names[b.b.screen])
-      if (b.bare && without(ta, names[b.b.screen]).length && (!a.bare || !tb.length)) return true
+      if (b.bare && without(a.gotos, names[b.b.screen]).length && (!a.bare || !b.gotos.size)) return true
       return ta.some((t) => !tb.includes(t)) && tb.some((t) => !ta.includes(t))
     }))
     if (!odd) return

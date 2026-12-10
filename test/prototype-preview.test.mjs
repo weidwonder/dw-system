@@ -1448,5 +1448,24 @@ test('check 的跳屏检查：data-goto 指向不存在的屏判 P0；同名按�
   assert.equal(p2.code, 0)
   const quiet = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }), 'document.title = "x";')
   assert.deepEqual(quiet.problems, [])
+
+  // P1：没带 data-goto 的在首页，带了的在「我的」屏自己（指向本屏也算写了）
+  const selfOnly = check(scr('首页', { 'is-default': '<button type="button">我的</button>' }) + scr('我的', { 'is-default': mine }))
+  assert.equal(selfOnly.problems.length, 1)
+  assert.match(selfOnly.problems[0].msg, /按钮「我的」跳屏不一致：第 1 屏「首页」默认层 没带 data-goto；第 2 屏「我的」默认层 → 「我的」/)
+
+  // 所在屏就是某个目标屏的那一组不带不算缺：首页卡片列表里的「打开」各去一屏，底稿屏自己的「打开」是打开文件
+  const open = (to) => '<button type="button" data-goto="' + to + '">打开</button>'
+  const cards = check(
+    scr('首页', { 'is-default': open('资料') + open('底稿'), empty: open('资料') + open('底稿') }) +
+    scr('资料', { 'is-default': '内容' }) +
+    scr('底稿', { 'is-default': '<button type="button">打开</button>' }))
+  assert.deepEqual(cards.problems, [])
+
+  // P1：被 data-goto 指向的屏名重名，只会跳到第一屏
+  const dup = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }) + scr('我的', { 'is-default': '另一屏' }))
+  assert.deepEqual(dup.problems.map((p) => [p.level, p.msg]), [['P1', 'data-goto="我的" 指向的屏名有 2 屏重名，只会跳到第一屏']])
+  const dupFree = check(scr('首页', { 'is-default': mine }) + scr('我的', { 'is-default': '内容' }) + scr('订单', { 'is-default': '内容' }) + scr('订单', { 'is-default': '没人指向' }))
+  assert.deepEqual(dupFree.problems, [], '没被 data-goto 指向的重名屏不报')
   rmSync(dir, { recursive: true, force: true })
 })
