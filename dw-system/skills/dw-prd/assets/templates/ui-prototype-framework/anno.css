@@ -383,13 +383,20 @@
 
     @media print { .anno-bar, .anno-pop, .anno-cursor, .anno-nav { display: none !important; } }
 
-    /* 单屏模式：根元素带 data-anno-single，正在演示的屏带 data-anno-cur（都由 anno.js 加、保存时去掉）。只显示这一屏、
-       水平居中，页头标题收起，屏从工具栏下方开始；窗口放不下时的缩放由 anno.js 写进运行时样式节点。
-       只作用于屏幕显示，打印恒按分屏。 */
+    /* 单屏模式：根元素带 data-anno-single，正在演示的屏带 data-anno-cur（都由 anno.js 加、保存时去掉）。窗口放不下时的缩放
+       由 anno.js 写进运行时样式节点。只作用于屏幕显示，打印恒按分屏。
+       画布里只显示当前屏：画布内的元素既不是当前屏、不在当前屏里、也不是当前屏的祖先（屏可能包在分组容器里）时一律不显示——
+       非屏的说明区块、别的屏、包着别的屏的分组容器都在内；框架运行时节点（data-anno-rt，如图钉）不动。
+       画布与当前屏的祖先改成单列块，不再按多列 / 横排挤压它，当前屏水平居中。 */
     @media screen {
       [data-anno-single] .prototype-meta { display: none !important; }
-      [data-anno-single] [data-anno-canvas], [data-anno-single] .devices { display: flex !important; flex-wrap: nowrap !important; justify-content: center !important; }
-      [data-anno-single] .device-wrap:not([data-anno-cur]) { display: none !important; }
+      [data-anno-single] [data-anno-canvas] :not([data-anno-cur], [data-anno-cur] *, :has([data-anno-cur]), [data-anno-rt], [data-anno-rt] *),
+      [data-anno-single] .devices :not([data-anno-cur], [data-anno-cur] *, :has([data-anno-cur]), [data-anno-rt], [data-anno-rt] *) { display: none !important; }
+      [data-anno-single] [data-anno-canvas], [data-anno-single] .devices,
+      [data-anno-single] [data-anno-canvas] :has([data-anno-cur]), [data-anno-single] .devices :has([data-anno-cur]) {
+        display: block !important; width: auto !important; max-width: none !important; float: none !important;
+      }
+      [data-anno-single] .device-wrap[data-anno-cur] { margin-left: auto !important; margin-right: auto !important; }
     }
   
     /* ────────── 批注框架自用控件（私有，不属于产出方可用的样式面） ──────────
