@@ -2737,3 +2737,13 @@ test('单屏下画布里只显示当前屏：非屏说明区块、别的屏、�
   assert.match(css, /\[data-anno-single\] \[data-anno-canvas\] :has\(\[data-anno-cur\]\)[^{]*\{\s*display: block !important;/)
   assert.match(css, /\[data-anno-single\] \.device-wrap\[data-anno-cur\] \{ margin-left: auto !important; margin-right: auto !important; \}/)
 })
+
+test('单屏下页头的原型标题与副标题收起，只作用于屏幕显示；分屏不受影响', () => {
+  const template = read(prdRoot, 'assets', 'templates', 'ui-prototype.html')
+  const head = cut(template, '<header class="prototype-meta">', '</header>')
+  assert.ok(head.includes('id="proto-title"') && head.includes('id="proto-subtitle"'), '标题与副标题都在页头 .prototype-meta 里')
+  const css = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.css')
+  const screen = cut(css, '@media screen {', '\n    }')
+  assert.match(screen, /\[data-anno-single\] \.prototype-meta \{ display: none !important; \}/, '单屏下页头收起，写在 @media screen 里（打印恒按分屏）')
+  assert.equal(css.split('.prototype-meta').length - 1, 1, '只有单屏这一条规则碰页头：分屏照常显示')
+})

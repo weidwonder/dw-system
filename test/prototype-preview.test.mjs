@@ -1394,7 +1394,7 @@ test('并发改同一份原型不再撞 ENOENT：临时文件名唯一', async (
 })
 
 // 跳屏属性 data-goto 的三条检查。spec：docs/spec/2026-12-10-原型单屏演示与跳屏属性-lean-change-spec.md
-test('check 的跳屏检查：data-goto 指向不存在的屏判 P0；同名按钮一处带一处没带或目标不同判 P1（所在屏即目标屏的不报）；脚本插槽里手写滚动判 P2', () => {
+test('check 的跳屏检查：data-goto 指向不存在的屏判 P0；同名按钮一处带一处没带判 P1（所在屏即目标屏的不报）、目标互不包含判 P2；脚本插槽里手写滚动判 P2', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'proto-goto-'))
   const file = path.join(dir, 'p.html')
   assert.equal(run('init', file, '--title', 'T').code, 0)
@@ -1427,11 +1427,20 @@ test('check 的跳屏检查：data-goto 指向不存在的屏判 P0；同名按�
   assert.match(miss.problems[0].msg, /按钮「我的」跳屏不一致：第 1 屏「首页」默认层 → 「我的」；第 1 屏「首页」空态层 没带 data-goto/)
   assert.equal(miss.code, 0, 'P1 不改退出码')
 
-  // P1：带了但目标不同；没有文字的按钮按 aria-label 认
+  // P2：都带了但目标互不包含（分步向导的「下一步」本就各屏去处不同，只作提示）；没有文字的按钮按 aria-label 认
   const icon = (to) => '<button type="button" aria-label="个人中心" data-goto="' + to + '"><svg class="icon"><use href="#i-user"/></svg></button>'
   const diff = check(scr('首页', { 'is-default': icon('我的') }) + scr('订单', { 'is-default': icon('首页') }) + scr('我的', { 'is-default': '内容' }))
   assert.equal(diff.problems.length, 1)
-  assert.match(diff.problems[0].msg, /按钮「个人中心」跳屏不一致：第 1 屏「首页」默认层 → 「我的」；第 2 屏「订单」默认层 → 「首页」/)
+  assert.equal(diff.problems[0].level, 'P2')
+  assert.match(diff.problems[0].msg, /按钮「个人中心」跳屏目标不同：第 1 屏「首页」默认层 → 「我的」；第 2 屏「订单」默认层 → 「首页」/)
+  assert.match(diff.problems[0].hint, /分步向导/)
+  assert.equal(diff.code, 0)
+
+  // 既有没带的、又有目标互不包含的：只报一条 P1
+  const both = check(scr('首页', { 'is-default': icon('我的') }) + scr('订单', { 'is-default': icon('首页') }) +
+    scr('设置', { 'is-default': '<button type="button" aria-label="个人中心"></button>' }) + scr('我的', { 'is-default': '内容' }))
+  assert.deepEqual(both.problems.map((p) => p.level), ['P1'])
+  assert.match(both.problems[0].msg, /按钮「个人中心」跳屏不一致：.*第 3 屏「设置」默认层 没带 data-goto/)
 
   // P0：目标屏不存在，退出码 1
   const bad = check(scr('首页', { 'is-default': '<button type="button" data-goto="我 的">我的</button>' }) + scr('我的', { 'is-default': '内容' }))
