@@ -2690,3 +2690,56 @@ test('gotoScreen(屏名, 状态?)：脚本里没法用点击表达的跳屏，�
   p.win.gotoScreen('订单', '')
   assert.deepEqual([p.shown(), p.ctx.histBack.length], [[2], 4])
 })
+
+// 单屏版式靠 anno.css 的选择器实现，假 DOM 不跑 CSS：这里从 anno.css 取出「画布里不属于当前屏的内容不显示」那条规则，
+// 用一个只认它用到的几种写法（[属性]、[属性] *、:has([属性])）的小匹配器在假 DOM 上求值；规则里出现别的写法时当场红，
+// 要先把匹配器补上。局限：不验证浏览器的层叠与 :has 支持，目视仍交拍板人。
+function singleHideRule() {
+  const css = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.css')
+  const screen = cut(css, '@media screen {', '\n    }')
+  const m = /\[data-anno-single\] \[data-anno-canvas\] :not\(([^)]*\)[^)]*)\),[^{]*\{ display: none !important; \}/.exec(screen)
+  assert.ok(m, '单屏规则 MUST 写在 @media screen 里，以 [data-anno-single] 开头、作用于画布 [data-anno-canvas] 的后代')
+  const keep = m[1].split(/,\s*/).map((s) => {
+    let x
+    if ((x = /^\[([\w-]+)\]$/.exec(s))) return (el) => el.hasAttribute(x[1])
+    if ((x = /^\[([\w-]+)\] \*$/.exec(s))) return (el) => { for (let n = el.parentNode; n; n = n.parentNode) if (n.hasAttribute && n.hasAttribute(x[1])) return true; return false }
+    if ((x = /^:has\(\[([\w-]+)\]\)$/.exec(s))) return (el) => el.all().some((d) => d.hasAttribute(x[1]))
+    assert.fail('匹配器不认识的写法：' + s)
+  })
+  return (root, canvas, el) => root.hasAttribute('data-anno-single') && el !== canvas && canvas.contains(el) && !keep.some((k) => k(el))
+}
+
+test('单屏下画布里只显示当前屏：非屏说明区块、别的屏、包着别的屏的分组容器都不显示，当前屏的祖先与框架运行时节点不藏；分屏照旧', () => {
+  const p = bootSS(['甲', '乙', '丙', '丁'])
+  const canvas = p.ctx.CANVAS
+  // 画布：说明区块 + 分组容器（甲、乙）+ 分组容器（丙）+ 丁
+  const intro = new NavEl('section')
+  intro.className = 'r3-intro'
+  const card = intro.appendChild(new NavEl('div'))
+  const g1 = new NavEl('div')
+  const g2 = new NavEl('div')
+  const heading = g1.appendChild(new NavEl('h3'))
+  const [w0, w1, w2, w3] = p.wraps
+  canvas.children = []
+  for (const c of [intro, g1, g2, w3]) canvas.appendChild(c)
+  g1.appendChild(w0); g1.appendChild(w1); g2.appendChild(w2)
+  const pin = g1.appendChild(new NavEl('button'))
+  pin.setAttribute('data-anno-rt', '')
+  const inCur = w1.appendChild(new NavEl('button'))
+  const hidden = singleHideRule()
+  const hid = (el) => hidden(p.root, canvas, el)
+
+  assert.deepEqual([intro, g1, w0, w1, w3].map(hid), [false, false, false, false, false], '分屏下一切照旧')
+  p.click(p.mode)
+  p.click(p.next) // 乙，在分组容器 g1 里
+  assert.deepEqual(p.shown(), [2])
+  const view = { 说明区块: intro, 说明卡片: card, 分组标题: heading, 甲: w0, 丙的分组: g2, 丙: w2, 丁: w3, 乙的分组: g1, 乙: w1, 乙里的按钮: inCur, 图钉: pin }
+  assert.deepEqual(Object.fromEntries(Object.entries(view).map(([k, el]) => [k, hid(el)])),
+    { 说明区块: true, 说明卡片: true, 分组标题: true, 甲: true, 丙的分组: true, 丙: true, 丁: true, 乙的分组: false, 乙: false, 乙里的按钮: false, 图钉: false })
+  p.press('Escape')
+  assert.equal(hid(intro), false, '回到分屏后说明区块照常显示')
+  // 当前屏的祖先改成单列块、不再横排挤压它；当前屏水平居中
+  const css = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.css')
+  assert.match(css, /\[data-anno-single\] \[data-anno-canvas\] :has\(\[data-anno-cur\]\)[^{]*\{\s*display: block !important;/)
+  assert.match(css, /\[data-anno-single\] \.device-wrap\[data-anno-cur\] \{ margin-left: auto !important; margin-right: auto !important; \}/)
+})

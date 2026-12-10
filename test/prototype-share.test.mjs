@@ -568,7 +568,7 @@ test('旧框架多屏原型经 serve 打开：发出的页面带屏目录、后�
     assert.ok(page.text.includes('function histGo('), '发出的页面带后退 / 前进脚本')
     assert.ok(page.text.includes('.anno-nav__step'), '发出的页面带后退 / 前进样式')
     assert.ok(page.text.includes('function ssToggle(') && page.text.includes('function navGoto('), '发出的页面带单屏切换与 data-goto 跳屏脚本')
-    assert.ok(page.text.includes('[data-anno-single] .device-wrap:not([data-anno-cur])'), '发出的页面带单屏样式')
+    assert.ok(page.text.includes('[data-anno-single] [data-anno-canvas] :not([data-anno-cur]'), '发出的页面带单屏样式')
     assert.ok(!original.includes('data-anno-single'), '夹具确是没有单屏的旧框架')
     assert.equal(readFileSync(file, 'utf8'), original, 'GET 不改磁盘')
   } finally {
