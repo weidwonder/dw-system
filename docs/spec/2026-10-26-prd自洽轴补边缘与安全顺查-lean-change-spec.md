@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-26'
+last_confirmed: '2026-12-15'
 authority_refs:
   - 'dw-prd prd复核纪律.md：自洽轴子代理要做的检查，以及它把发现的问题交给谁处理'
   - 'dw-prd prd复核纪律.md：回流出口可以退回到哪一批提问（批 B、批 C、批 D）'
