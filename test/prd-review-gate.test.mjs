@@ -50,9 +50,9 @@ test('复核纪律存在，且两轴与三个出口都写明', () => {
   ]) {
     assert.ok(body.includes(must), `prd复核纪律.md 缺「${must}」`)
   }
-  // 冲突轴的六类冲突是判据本体，缺一类就等于漏一整类问题
-  const rows = [...body.matchAll(/^\| [1-6] \| \*\*/gm)].length
-  assert.equal(rows, 6, `冲突轴应有 6 类冲突，实际 ${rows} 类`)
+  // 冲突轴的七类冲突是判据本体，缺一类就等于漏一整类问题
+  const rows = [...body.matchAll(/^\| [1-9] \| \*\*/gm)].length
+  assert.equal(rows, 7, `冲突轴应有 7 类冲突，实际 ${rows} 类`)
 })
 
 /** 组稿节的顶层步骤：[{ num, text }]，text 是该步首行。按门名定位用，不钉死编号。 */
