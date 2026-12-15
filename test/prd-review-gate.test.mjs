@@ -57,7 +57,10 @@ test('复核纪律存在，且两轴与三个出口都写明', () => {
   assert.ok(head >= 0, 'prd复核纪律.md 里找不到冲突类型表的表头「| # | 冲突类型 |」')
   const table = []
   for (let i = head + 2; i < lines.length && lines[i].startsWith('|'); i++) table.push(lines[i])
-  const nums = table.map((l) => l.match(/^\| (\d+) \| \*\*/)).filter(Boolean).map((m) => Number(m[1]))
+  // 表里每一行都要合格式：格式不对的行若被悄悄滤掉，多出来的一类就数不到。
+  const bad = table.filter((l) => !/^\| \d+ \| \*\*/.test(l))
+  assert.deepEqual(bad, [], `冲突类型表有不合格式的行（应为「| 编号 | **类名** |」）：${JSON.stringify(bad)}`)
+  const nums = table.map((l) => Number(l.match(/^\| (\d+) \|/)[1]))
   assert.deepEqual(nums, [1, 2, 3, 4, 5, 6, 7], `冲突轴应依次有第 1–7 类，实际编号 ${JSON.stringify(nums)}`)
 })
 
