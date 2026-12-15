@@ -50,9 +50,15 @@ test('复核纪律存在，且两轴与三个出口都写明', () => {
   ]) {
     assert.ok(body.includes(must), `prd复核纪律.md 缺「${must}」`)
   }
-  // 冲突轴的七类冲突是判据本体，缺一类就等于漏一整类问题
-  const rows = [...body.matchAll(/^\| [1-9] \| \*\*/gm)].length
-  assert.equal(rows, 7, `冲突轴应有 7 类冲突，实际 ${rows} 类`)
+  // 冲突轴的七类冲突是判据本体，缺一类就等于漏一整类问题。
+  // 只在冲突类型表本身里取编号：别处同形的行（别的表、示例）不能顶替表里缺掉的一类。
+  const lines = body.split('\n')
+  const head = lines.findIndex((l) => /^\| # \| 冲突类型 \|/.test(l))
+  assert.ok(head >= 0, 'prd复核纪律.md 里找不到冲突类型表的表头「| # | 冲突类型 |」')
+  const table = []
+  for (let i = head + 2; i < lines.length && lines[i].startsWith('|'); i++) table.push(lines[i])
+  const nums = table.map((l) => l.match(/^\| (\d+) \| \*\*/)).filter(Boolean).map((m) => Number(m[1]))
+  assert.deepEqual(nums, [1, 2, 3, 4, 5, 6, 7], `冲突轴应依次有第 1–7 类，实际编号 ${JSON.stringify(nums)}`)
 })
 
 /** 组稿节的顶层步骤：[{ num, text }]，text 是该步首行。按门名定位用，不钉死编号。 */
