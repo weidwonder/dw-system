@@ -4,7 +4,7 @@ status: '设计定稿，待实现'
 documentRole: 'design-spec'
 sourceOfTruth: '../../REQUIREMENTS.md 不适用（本仓库为方法论分发包）'
 lifecycle: active
-last_confirmed: '2026-09-17'
+last_confirmed: '2026-12-15'
 authority_refs:
   - 'dw-prd（3.0.0 之前名为 ai-prd）与 dw-workflow 的职责边界：PRD 产出在前，其产物即 workflow Step 1 的输入'
   - 'dw-prd 的目录结构与分册加载方式（dw-system/skills/dw-prd/）'
@@ -67,13 +67,13 @@ ai-dev-system/skills/ai-prd/
 | 批 | 覆盖 PRD 节 | 关键动作 |
 |---|---|---|
 | 0 分流（自动，尽量不打扰） | 选模板 | 判体量/类型：轻量 Issue / 变更功能 / 整品（参考 Triage）。能从已有材料判定则不问。 |
-| A 立项 | 一句话结论、背景、目标、**非目标** | 逼出"这次做什么/为什么现在做/明确不做什么"。非目标是硬产出。 |
+| A 立项 | 一句话结论、背景、目标、**非目标**、（变更与整品）目标用户 | 逼出"这次做什么/为什么现在做/明确不做什么"。非目标是硬产出。 |
 | B 现状&边界 | 现状/当前逻辑、改动范围、**不改的线上逻辑** | `ctx` 可用（项目有已填写的能力登记表）则先 `ctx discover`/`get-card` 预填现状带 cite，再让用户确认/纠偏；不可用则口述 + 读代码核实并显式标注来源。取证方式**不看协作面**。 |
 | C 细节 | 详细行为/字段/规则、**边界 case & 冲突** | 逐条 elicit，鼓励表格化；主动穷举冲突场景。 |
 | D 准出 | 验收标准、埋点&看板、风险&兜底 | 验收三分（字段/行为/场景）可判定；埋点带公式；每条风险配兜底。 |
 | 组稿 | 最终 PRD | 按模板拼装 → 跑质量清单 → **复核门**（双轴子代理：自洽轴 / 冲突轴，2.2.0 起）→ **落盘确认门**（关键取舍与待拍板冲突回述给用户，确认后才写文件）→ 写 `docs/spec/` → 项目已有 `docs/index.md` 就更新它（没有则不为此临时造一个）→ 提示可接 ai-dev-workflow。现行判据以 `ai-prd/references/00-prd生成流程.md` §组稿 与 `prd复核纪律.md` 为准。 |
 
-轻量 Issue 走批 A + 精简验收即可；整品 PRD 在批 A 增加 User Journeys/Success Criteria 提问。
+轻量 Issue 走批 A + 精简验收即可；整品 PRD 在批 A 增加 User Journeys/Success Criteria 提问；变更与整品 PRD 在批 A 还写目标用户卡、定产品价值类型（`references/目标用户与场景扮演.md`）。
 
 ## 5. PRD 写作纪律（与"普通 AI 写 PRD"拉开差距）
 
