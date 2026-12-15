@@ -53,6 +53,7 @@
 - 组稿步骤号散在多个文件：改编号时全树检索 `§组稿 第` 同步；`test/prd-review-gate.test.mjs` 按门名动态取号，MUST NOT 往断言里回填数字。`[组稿·复核后]` 标签枚举在 `question-bank.md`、`00-prd生成流程.md`、`dw-prd/SKILL.md` 三处同步。
 - 改原型框架改 `assets/templates/ui-prototype-framework/` 下的源文件，MUST NOT 往 `ui-prototype.html` 的固定区里写内容：写了就有两份副本，装配后同一段出现两次而页面照常打开。改分区标记或装配表时容器与 `preview.mjs` 的 `FRAMEWORK` 两处同改。
 - 批注框架（分区与写入方、气泡、取批注与回复、改稿放行）住在 `原型批注框架.md`，`UI原型纪律.md` §7 只留指针。
+- 目标用户卡的项目定义在 `目标用户与场景扮演.md` §目标用户卡；改卡片项目时 `change-prd.md` 与 `product-prd.md` 两份模板的目标用户节同改。
 - `UI原型纪律.md` §8 的插槽名、结构 class、外观 class 表与图标 id MUST 与容器和工具逐字一致。外观 class 表只在 `--with-baseline` 装配下成立，校验它 MUST 用基线装配——用默认装配会红，而"修红"的做法正好是删掉闸要保护的 class。
 - 写错了页面照常打开的结构知识（`.kv-row` 配 `<dt>`、状态层必须是 `.screen` 的直接子元素、tab 要 `aria-selected`）MUST 收进 `preview.mjs check`，不写进纪律正文靠 agent 记。
 - 注解分三层且是闭集：单个元素 → 悬浮气泡；一整屏 → 该屏设备壳外的屏注解区；整份原型 → 工具栏里的设计说明面板。
