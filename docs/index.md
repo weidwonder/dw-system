@@ -54,6 +54,7 @@
 - **[原型屏目录旁的后退与前进 · Lean Change Spec](./spec/2026-12-09-原型屏目录旁的后退与前进-lean-change-spec.md)** — 目录按钮左边的后退、前进：点击后滚到别的屏记一步，后退回到原来停留的位置，前进回来，新跳转清空前进。
 - **[原型单屏演示与跳屏属性 · Lean Change Spec](./spec/2026-12-10-原型单屏演示与跳屏属性-lean-change-spec.md)** — 单屏 / 分屏切换、跳屏属性 `data-goto` 与 `gotoScreen`，`check` 的跳屏检查。
 - **[原型按屏列目录与取内容 · Lean Change Spec](./spec/2026-12-09-原型按屏列目录与取内容-lean-change-spec.md)** — `preview.mjs screens` 每屏一行列目录，`extract --screen <序号|屏名>` 只取一屏。
+- **[PRD 目标用户扮演与价值可行性复核](./spec/2026-12-15-PRD目标用户扮演与价值可行性复核-PRD.md)** — 立项写目标用户卡与产品价值类型、领域假设交用户确认；原型按"目标用户的一天"扮演目标用户；复核自洽轴加业务价值判断，冲突轴加第 7 类"可行性"。
 
 ## 进行中的计划（`docs/plan/`）
 
