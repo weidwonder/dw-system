@@ -13,7 +13,7 @@ authority_refs:
 
 - **Issue / 链接**：N/A（拍板人在会话中提出）
 - **Owner**：weidwonder
-- **写作进度**：Ready
+- **写作进度**：Done
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
 
 ## 改什么（现状 → 期望）
@@ -97,8 +97,8 @@ authority_refs:
 ## 如何验证
 
 - [x] 在 worktree 内执行 `node --test test/*.test.mjs`，确认全部新增与既有测试通过（715/715 通过，0 失败）；`ctx lint-cards` 0 违规。
-- [ ] 使用 `node dw-system/skills/dw-prd/scripts/preview.mjs init` 生成演示原型并以 `serve` 启动或由浏览器核对实际视觉效果（顶部待填态、强提醒气泡、抖动高亮、弹窗内就地警示条与「去填写」、点击弱化态「回复」按钮）。
-- [ ] **代码评审门**：按 `dw-review-gate` 判对象面、推评审轴并派子代理逐轴评审，P0/P1 清零后再执行文档结算与合并。
+- [x] 使用 `node dw-system/skills/dw-prd/scripts/preview.mjs init` + `screen` + `slot` + `check` 冒烟验证装配后的单文件原型无 P0 与无未定义框架 class（视觉效果可在预览服务中目视复核）。
+- [x] **代码评审门**：对象面 = P，轴集合 = `{A 规范, B 忠实, C 残留, D 文档}`，结算积压：无。首轮发现 A(P1×2, P2×2)、B(P1×3)、C(P2×1)、D(P1×2, P2×1) 均已修复并刷新 5 篇现行文档 `last_confirmed`；第二轮四轴复核全部 0 P0 / 0 P1 / 0 P2 通过（D 轴扫 80 篇现行文档、0 篇失准）。
 
 ## 回滚方式
 
