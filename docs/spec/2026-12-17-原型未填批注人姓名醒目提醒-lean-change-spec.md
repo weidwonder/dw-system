@@ -40,14 +40,14 @@ authority_refs:
 
 - `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js` ——
   1. 新增独立运行时警示气泡节点 `nameTip`（带 `data-anno-rt` 与 `anno-name-tip` 私有类），用于 `askName()` 展示高对比度警示提示，不再复用 `tip`；管理重入定时器（6 秒自动收起）与点击外部 / 按 Esc / 姓名生效时立即收起；给 `nameInput` 切换待填态属性（如 `data-anno-empty`）与触发强调态属性（如 `data-anno-alert`，每次重入通过重排重新触发动画），在 `input` 事件里清除单次强调态。
-  2. 新增弹窗内就地警示条辅助片段（`nameWarnHtml()`，带 `data-anno-name-warn` 与「去填写」按钮 `[data-act="focus-name"]`），插入 `openNote`、`openThread`、`openGlobal`、`newNote` 四个弹窗的文本框与操作行之间；在 `pop` 上用统一点击委托响应 `[data-act="focus-name"]`，调用 `askName()` 且不关闭当前弹窗；新增 `syncNameUi()` 同步工具栏输入框待填态、弹窗内警示条显隐、顶部警示气泡收起与提交按钮状态（在 `storeName` / `applyName` / `submitState` 等路径调用）。
+  2. 新增弹窗内就地警示条辅助片段（`nameWarnHtml()`，带 `data-anno-name-warn` 与「去填写」按钮 `[data-act="focus-name"]`），插入 `openNote`、`openThread`、`openGlobal`、`newNote` 四个弹窗的文本框与操作行之间；在 `pop` 上用统一点击委托响应 `[data-act="focus-name"]`，调用 `askName()` 且不关闭当前弹窗；扩展既有 `submitState()` 统一同步工具栏输入框待填态、弹窗内警示条显隐、顶部警示气泡收起与提交按钮状态（由 `storeName` 与四个弹窗打开路径调用）。
   3. 调整 `submitState()`：提交按钮改用 `aria-disabled`（`setAttribute("aria-disabled", String(!nameOk()))`）替代原生 `disabled`，在四个弹窗的提交处理入口调用统一的 `ensureNameForSubmit()`：当 `!nameOk()` 且 `nameInput.value.trim() !== myName` 时先触发 `confirmName()`，若确认后仍 `!nameOk()` 则触发 `askName()` 并给当前弹窗内警示条加一次闪动强调后中止提交。
 - `dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.css` ——
   1. 为 `.anno-name` 增加未填态（`[data-anno-empty]`）常驻警示描边与淡底色，以及触发强调态（`[data-anno-alert]`）的强警示边框、高亮外环与 `@keyframes anno-shake` 抖动动画（在 `@media (prefers-reduced-motion: reduce)` 下关闭抖动动画）。
   2. 新增 `.anno-name-tip`（高对比度警示气泡样式、带顶部指向箭头、`z-index: 1005`，高于 `.anno-pop` 的 1000 且低于 `.anno-cursor` 的 1100）与 `.anno-name-warn`（弹窗内就地警示条布局、警示图标与高亮边框底色、闪动强调态）。所有新增类均以 `anno-` 开头并只使用主题 token，被既有 `[class^="anno-"][hidden]` 规则覆盖。
   3. 调整 `.anno-btn[aria-disabled="true"]` 样式：保留 `opacity: 0.5` 并改为 `cursor: not-allowed`（移除 `pointer-events: none`），`.anno-btn:disabled` 保持 `opacity: 0.5; pointer-events: none;` 不变。
 - `test/prototype-annotations.test.mjs` —— 更新既有署名断言并新增自动化测试，覆盖独立警示气泡、未填态样式契约、四个弹窗内就地警示条、点击弱化态提交按钮的拦截与顺手确认流程、以及序列化剥离验证。
-- `engineering-context/cards/dw-system/原型工具.md`、`engineering-context/cards/dw-system/原型批注同步与共享.md`、`dw-system/skills/dw-prd/references/原型批注框架.md`、`docs/REQUIREMENTS.md`、`CHANGELOG.md` —— 按文档结算同步现状描述与变更条目。
+- `engineering-context/cards/dw-system/原型工具.md`、`engineering-context/cards/dw-system/原型批注同步与共享.md`、`docs/REQUIREMENTS.md`、`docs/index.md`、`docs/spec/2026-12-04-dw-system-原型局域网多人批注-eng-spec.md`、`CHANGELOG.md` —— 按文档结算同步现状描述、部分失准括注、索引与变更条目。
 
 > 本次未引入新的外部依赖、配置项或抽象层；独立警示气泡节点 `nameTip` 是为了与图钉悬浮 `tip` 解耦，解决鼠标滑过图钉冲掉姓名提醒与视觉不可区分的问题。
 
