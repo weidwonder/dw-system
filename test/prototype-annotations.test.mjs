@@ -178,7 +178,7 @@ test('两种批注各自的锚点属性都在', () => {
 // 真跑撞出过：.anno-cursor 写了 display:flex，于是那枚跟随光标的气泡从头到尾没能藏住，
 // 取消批注后残留在页面上。凡是用 hidden 控制的运行时元素，都要有配套的 [hidden] 规则。
 test('用 hidden 控制显隐的运行时元素都有配套的 [hidden] 规则', () => {
-  for (const cls of ['.anno-pop', '.anno-cursor']) {
+  for (const cls of ['.anno-pop', '.anno-name-tip', '.anno-cursor']) {
     assert.match(
       template,
       new RegExp(`\\${cls}\\[hidden\\]\\s*\\{[^}]*display:\\s*none`),
@@ -515,9 +515,11 @@ test('图钉的层级压过无层级内容、低于纪律要求的浮层、低�
   // 所以是一段区间，两头都要锁。浏览器行为由 prototype-overlay-pin.test.mjs 守。
   const pin = zIndexOf('.anno-pin')
   assert.ok(pin > 0 && pin < 2, `.anno-pin 的 z-index MUST 大于 0 且小于 2（当前 ${pin}）`)
-  ;['.anno-notes-panel', '.anno-bar', '.anno-pop', '.anno-cursor'].forEach((sel) => {
+  ;['.anno-notes-panel', '.anno-bar', '.anno-pop', '.anno-name-tip', '.anno-cursor'].forEach((sel) => {
     assert.ok(pin < zIndexOf(sel), `.anno-pin(${pin}) MUST 低于 ${sel}(${zIndexOf(sel)})，否则会遮住框架自己的 UI`)
   })
+  assert.ok(zIndexOf('.anno-pop') < zIndexOf('.anno-name-tip') && zIndexOf('.anno-name-tip') < zIndexOf('.anno-cursor'),
+    '顶部姓名警示气泡 MUST 高于普通弹窗且低于拾取光标')
   // 屏目录：盖过图钉、低于批注弹层；不低于设计说明面板，也就不低于产出方浮层的层级上限
   const nav = zIndexOf('.anno-nav')
   assert.ok(pin < nav && nav < zIndexOf('.anno-pop'), `.anno-nav(${nav}) MUST 高于图钉(${pin})、低于 .anno-pop(${zIndexOf('.anno-pop')})`)
@@ -683,21 +685,36 @@ test('已处理外观：用户批注、AI 说明与全局反馈同口径，用�
   assert.match(render, /it\.mark \|\| String\(i \+ 1\)/, '图钉显示标记，旧批注显示序号')
 })
 
-test('署名必填：名字合法性、提交按钮随名字禁用、第一次要写时弹提示并聚焦', () => {
+test('署名必填：名字合法性、提交按钮弱化且可点提醒、独立警示气泡与弹窗就地提示', () => {
   const { nameValid } = liveFns(['nameValid', 'isAiName'])
   for (const bad of ['', '   ', 'a'.repeat(21), '张\u0001三', null, 'AI', ' ai ', 'Ai', 'ＡＩ']) assert.equal(nameValid(bad), false, JSON.stringify(bad))
   for (const ok of ['张', '王工', ' 王工 ', 'a'.repeat(20), '😀'.repeat(20)]) assert.equal(nameValid(ok), true, JSON.stringify(ok))
   assert.match(template, /class="anno-name"[^>]*placeholder="你的名字（必填）"/, '名字输入框常驻工具栏')
-  assert.match(cut(template, 'function askName(', '\n    function '), /先在工具栏填上你的名字，批注会署这个名字[\s\S]*nameInput\.focus\(\)/, '提示加聚焦')
-  assert.match(cut(template, 'function submitState(', '\n    function '), /b\.disabled = !nameOk\(\)/, '名字为空时提交按钮不可用')
-  // 每个提交按钮都带 data-submit，每个提交处理都先核对名字
+  assert.match(template, /nameTip\.className = "anno-name-tip"/, '使用独立警示气泡节点 nameTip')
+  assert.match(template, /nameTip\.setAttribute\("data-anno-rt", ""\)/, '独立警示气泡带 data-anno-rt 以便序列化剥离')
+  assert.match(cut(template, 'function askName(', '\n    function '), /placeNameTip\(\)[\s\S]*nameInput\.focus\(\)/, '提示气泡加聚焦')
+  assert.doesNotMatch(cut(template, 'function askName(', '\n    function '), /tip\.textContent/, 'askName MUST NOT 再复用图钉普通 tip')
+  assert.match(cut(template, 'function submitState(', '\n    function '), /b\.setAttribute\("aria-disabled", String\(!ok\)\)/, '名字为空时提交按钮标 aria-disabled')
+  assert.doesNotMatch(cut(template, 'function submitState(', '\n    function '), /b\.disabled = !nameOk\(\)/, '旧的原生 disabled 逻辑 MUST 删除')
+  assert.match(cut(template, 'function nameWarnHtml(', '\n    function '), /请在顶部填写批注人姓名启用批注[\s\S]*data-act="focus-name"/, '弹窗就地警示条含明确文案与去填写入口')
+  // 每个提交按钮都带 data-submit，每个写入弹窗都有就地警示条与提交前核对名字
   const subs = template.match(/data-role="(?:ok|add|reply)"[^>]*data-submit/g) || []
   assert.ok(subs.length >= 4, '新建批注、全局反馈、说明回复、对话追加四处提交都带 data-submit（实测 ' + subs.length + '）')
   for (const fn of ['openThread', 'openNote', 'openGlobal', 'newNote']) {
-    assert.match(cut(template, 'function ' + fn + '(', fn === 'newNote' ? '/* ---------- 启动' : '\n    function '), /if \(!nameOk\(\)\) \{ askName\(\); return; \}/, fn + ' 的提交 MUST 先核对名字')
+    const body = cut(template, 'function ' + fn + '(', fn === 'newNote' ? '/* ---------- 屏目录' : '\n    function ')
+    assert.match(body, /nameWarnHtml\(\)/, fn + ' MUST 渲染就地警示条')
+    assert.match(body, /if \(!ensureNameForSubmit\(\)\) return;/, fn + ' 的提交 MUST 先经 ensureNameForSubmit 核对名字')
   }
   assert.match(cut(template, 'bar.addEventListener("click"', '/* ---------- 署名'), /if \(!picking && !nameOk\(\)\) \{ askName\(\); return; \}/, '进入拾取前核对名字')
   assert.match(template, /nameInput\.addEventListener\("change", confirmName\)/, '确认名字走 change')
+  // 样式契约：aria-disabled 不再吞点击，减少动效下关闭抖动，打印隐藏警示气泡
+  const css = read(prdRoot, 'assets', 'templates', 'ui-prototype-framework', 'anno.css')
+  assert.match(css, /\.anno-btn\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*not-allowed/, '弱化提交按钮保留禁用手势且不拦截点击')
+  assert.doesNotMatch(css, /\.anno-btn\[aria-disabled="true"\]\s*\{[^}]*pointer-events:\s*none/, 'aria-disabled MUST NOT 设 pointer-events: none')
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.anno-name\[data-anno-alert\][\s\S]*animation:\s*none/, '减少动效下关闭抖动动画')
+  assert.match(css, /\.anno-name-warn \.anno-name-warn__go\s*\{[^}]*border-color:\s*var\(--destructive\)/, '去填写按钮 MUST 用高于 .anno-btn--outline 的特异性声明警示配色')
+  assert.match(css, /\.anno-name-warn \.anno-name-warn__go:hover\s*\{[^}]*background:\s*var\(--destructive\)/, '去填写按钮 hover MUST 用高于 .anno-btn--outline:hover 的特异性')
+  assert.match(css, /@media print\s*\{[^}]*\.anno-name-tip/, '打印时隐藏顶部姓名警示气泡')
 })
 
 const EXPECT_NAMES = ['王五', '张伟', '张三A', '张三B', '张', '张A']
@@ -873,11 +890,11 @@ test('在别人的批注下追加评论：评论署当前名字（本机带 from
   const persisted = []
   const person = { id: 'p-li', prefix: '李', next: 1 }
   const store = { items: [{ id: 'u1', uid: 'bbbbbbbb-1', text: '王工的批注', at: '2026-12-04T05:00:00.000Z', from: { person: 'p-wang' }, thread: [] }], global: [], deleted: [], people: [] }
-  const fns = ['nextId', 'stampLocal', 'openThread']
+  const fns = ['nextId', 'stampLocal', 'nameWarnHtml', 'openThread']
   const body = fns.map((n) => cut(template, 'function ' + n + '(', n === 'stampLocal' ? '\n    nameInput.addEventListener' : '\n    function ')).join('\n')
-  const open = new Function('store', 'pop', 'LOCAL', 'persist', 'localPerson', 'clientId', 'nextMark', 'nameOk', 'askName', 'newUid', 'esc', 'whoOf', 'rowButtons', 'isPending', 'ico', 'submitState', 'place', 'tombstone', 'removeItem',
+  const open = new Function('store', 'pop', 'LOCAL', 'persist', 'localPerson', 'clientId', 'nextMark', 'nameOk', 'ensureNameForSubmit', 'newUid', 'esc', 'whoOf', 'rowButtons', 'isPending', 'ico', 'submitState', 'place', 'tombstone', 'removeItem',
     body + '\nreturn openThread')(
-    store, pop, true, () => persisted.push(1), () => person, () => 'cccccccc', () => '李1', () => true, () => { throw new Error('名字已填') }, () => 'cccccccc-9',
+    store, pop, true, () => persisted.push(1), () => person, () => 'cccccccc', () => '李1', () => true, () => true, () => 'cccccccc-9',
     (x) => String(x), () => '', () => '', () => true, () => '', () => {}, () => {}, () => {}, () => {})
   open('items', 'u1', {})
   const ta = pops.get('[data-role="text"]')
@@ -904,11 +921,11 @@ test('自己批注的原话：点「修改」进入改原话、点「删除」�
     querySelectorAll(sel) { const a = sel.match(/^\[(data-m(?:edit|del))\]$/); if (!a) return []; made[a[1]] = btns(a[1]); return made[a[1]] } }
   const persisted = []
   const mk = () => ({ items: [{ id: 'u1', uid: 'cccccccc-1', text: '原话', at: '2026-12-04T05:00:00.000Z', thread: [{ id: 'me1', uid: 'cccccccc-2', by: 'user', text: '补一句', at: '2026-12-04T05:01:00.000Z' }] }], global: [], deleted: [], people: [] })
-  const fns = ['nextId', 'stampLocal', 'rowButtons', 'openThread']
+  const fns = ['nextId', 'stampLocal', 'rowButtons', 'nameWarnHtml', 'openThread']
   const body = fns.map((n) => cut(template, 'function ' + n + '(', n === 'stampLocal' ? '\n    nameInput.addEventListener' : '\n    function ')).join('\n')
-  const boot = (store) => new Function('store', 'pop', 'LOCAL', 'persist', 'localPerson', 'clientId', 'nextMark', 'nameOk', 'askName', 'newUid', 'esc', 'whoOf', 'canEdit', 'isPending', 'ico', 'submitState', 'place', 'tombstone', 'removeItem',
+  const boot = (store) => new Function('store', 'pop', 'LOCAL', 'persist', 'localPerson', 'clientId', 'nextMark', 'nameOk', 'ensureNameForSubmit', 'newUid', 'esc', 'whoOf', 'canEdit', 'isPending', 'ico', 'submitState', 'place', 'tombstone', 'removeItem',
     body + '\nreturn openThread')(
-    store, pop, true, () => persisted.push(1), () => null, () => 'cccccccc', () => '', () => true, () => {}, () => 'cccccccc-9',
+    store, pop, true, () => persisted.push(1), () => null, () => 'cccccccc', () => '', () => true, () => true, () => 'cccccccc-9',
     (x) => String(x), () => '', () => true, () => true, () => '', () => {}, () => {}, () => {},
     (list, id) => { store[list] = store[list].filter((x) => x.id !== id) })
 
@@ -2765,4 +2782,536 @@ test('单屏下页头的原型标题与副标题收起，只作用于屏幕显�
   const screen = cut(css, '@media screen {', '\n    }')
   assert.match(screen, /\[data-anno-single\] \.prototype-meta \{ display: none !important; \}/, '单屏下页头收起，写在 @media screen 里（打印恒按分屏）')
   assert.equal(css.split('.prototype-meta').length - 1, 1, '只有单屏这一条规则碰页头：分屏照常显示')
+})
+
+// ---------------------------------------------------------------------------
+// 未填批注人姓名时的醒目提醒（真跑整段 anno.js，覆盖 AC-001 ~ AC-007）
+// spec：docs/spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md
+// ---------------------------------------------------------------------------
+
+function bootReminderPage({ protocol = 'file:', storage = {}, initialData = null, routes = () => ({ status: 404 }) } = {}) {
+  const ls = new Map(Object.entries(storage))
+  const timers = new Map()
+  const fetchLog = []
+  let nextTimer = 1
+  let now = 0
+  let activeElement = null
+
+  class DomEl {
+    constructor(tag = 'div') {
+      this.tagName = tag.toUpperCase()
+      this.localName = tag.toLowerCase()
+      this.nodeType = 1
+      this.parentElement = null
+      this.children = []
+      this.attrs = new Map()
+      this.listeners = { capture: new Map(), bubble: new Map() }
+      this.onclick = null
+      this.value = ''
+      this._textContent = ''
+      this.placeholder = ''
+      this._innerHTML = ''
+      this.offsetWidth = 120
+      this.offsetHeight = 32
+      this.style = {
+        _props: new Map(),
+        setProperty(k, v) { this._props.set(k, v) },
+        getPropertyValue(k) { return this._props.get(k) || '' },
+      }
+      this.classList = {
+        add: (...cs) => {
+          const cur = new Set((this.className || '').split(/\s+/).filter(Boolean))
+          cs.forEach((c) => cur.add(c))
+          this.className = [...cur].join(' ')
+        },
+        remove: (...cs) => {
+          const cur = new Set((this.className || '').split(/\s+/).filter(Boolean))
+          cs.forEach((c) => cur.delete(c))
+          this.className = [...cur].join(' ')
+        },
+        toggle: (c, force) => {
+          const cur = new Set((this.className || '').split(/\s+/).filter(Boolean))
+          const on = force === undefined ? !cur.has(c) : !!force
+          if (on) cur.add(c); else cur.delete(c)
+          this.className = [...cur].join(' ')
+        },
+        contains: (c) => (this.className || '').split(/\s+/).includes(c),
+      }
+    }
+    get hidden() { return this.attrs.has('hidden') }
+    set hidden(v) { if (v) this.attrs.set('hidden', ''); else this.attrs.delete('hidden') }
+    get className() { return this.attrs.get('class') || '' }
+    set className(v) { if (v) this.attrs.set('class', String(v)); else this.attrs.delete('class') }
+    get id() { return this.attrs.get('id') || '' }
+    set id(v) { this.attrs.set('id', String(v)) }
+    get attributes() { return [...this.attrs.entries()].map(([name, value]) => ({ name, value })) }
+    get firstChild() { return this.children[0] || null }
+    get textContent() {
+      return this.children.length ? this.children.map((c) => c.textContent).join('') : this._textContent
+    }
+    set textContent(v) {
+      this._textContent = String(v)
+      this.children = []
+    }
+    get innerHTML() { return this._innerHTML }
+    set innerHTML(html) {
+      this._innerHTML = String(html)
+      this._textContent = ''
+      this.children = []
+      parseInto(this, this._innerHTML)
+    }
+    get outerHTML() {
+      const attrs = [...this.attrs.entries()].map(([k, v]) => (v === '' ? ` ${k}` : ` ${k}="${v}"`)).join('')
+      const inner = this.children.length ? this.children.map((c) => c.outerHTML).join('') : this.textContent
+      return `<${this.localName}${attrs}>${inner}</${this.localName}>`
+    }
+    setAttribute(k, v) { this.attrs.set(String(k), String(v)) }
+    getAttribute(k) { return this.attrs.has(String(k)) ? this.attrs.get(String(k)) : null }
+    hasAttribute(k) { return this.attrs.has(String(k)) }
+    removeAttribute(k) { this.attrs.delete(String(k)) }
+    appendChild(child) {
+      if (child.parentElement) child.remove()
+      child.parentElement = this
+      this.children.push(child)
+      return child
+    }
+    insertBefore(child, ref) {
+      if (child.parentElement) child.remove()
+      child.parentElement = this
+      const i = ref ? this.children.indexOf(ref) : -1
+      if (i >= 0) this.children.splice(i, 0, child)
+      else this.children.push(child)
+      return child
+    }
+    remove() {
+      if (!this.parentElement) return
+      const i = this.parentElement.children.indexOf(this)
+      if (i >= 0) this.parentElement.children.splice(i, 1)
+      this.parentElement = null
+    }
+    focus() { activeElement = this }
+    blur() { if (activeElement === this) activeElement = null; this.dispatch('change') }
+    getBoundingClientRect() { return { left: 800, right: 930, top: 8, bottom: 40, width: 130, height: 32 } }
+    addEventListener(type, fn, cap) {
+      const bag = cap ? this.listeners.capture : this.listeners.bubble
+      if (!bag.has(type)) bag.set(type, [])
+      bag.get(type).push(fn)
+    }
+    matches(sel) {
+      return sel.split(',').map((s) => s.trim()).filter(Boolean).some((part) => {
+        if (part.startsWith(':scope > ')) part = part.slice(9).trim()
+        const segs = part.split(/\s+/)
+        if (segs.length > 1) {
+          if (!this.matches(segs[segs.length - 1])) return false
+          let cur = this.parentElement
+          while (cur) {
+            if (cur.matches(segs.slice(0, -1).join(' '))) return true
+            cur = cur.parentElement
+          }
+          return false
+        }
+        const mTag = part.match(/^[a-zA-Z][\w-]*/)
+        if (mTag && this.localName !== mTag[0].toLowerCase()) return false
+        for (const m of part.matchAll(/#([a-zA-Z0-9_-]+)/g)) {
+          if (this.id !== m[1]) return false
+        }
+        for (const m of part.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+          if (!this.classList.contains(m[1])) return false
+        }
+        for (const m of part.matchAll(/\[([^\]=~^]+)(?:([~^]?=)"([^"]*)")?\]/g)) {
+          const [, k, op, val] = m
+          if (!op) { if (!this.hasAttribute(k)) return false }
+          else if (op === '=') { if (this.getAttribute(k) !== val) return false }
+          else if (op === '~=') { if (!(this.getAttribute(k) || '').split(/\s+/).includes(val)) return false }
+          else if (op === '^=') { if (!(this.getAttribute(k) || '').startsWith(val)) return false }
+        }
+        return true
+      })
+    }
+    closest(sel) {
+      for (let n = this; n; n = n.parentElement) if (n.matches(sel)) return n
+      return null
+    }
+    querySelectorAll(sel) {
+      const out = []
+      const direct = sel.startsWith(':scope > ')
+      const sub = direct ? sel.slice(9).trim() : sel
+      const walk = (node) => {
+        for (const c of node.children) {
+          if (c.matches(sub)) out.push(c)
+          if (!direct) walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+    cloneNode(deep) {
+      const c = new DomEl(this.localName)
+      this.attrs.forEach((v, k) => c.attrs.set(k, v))
+      c._textContent = this._textContent
+      c.value = this.value
+      if (deep) this.children.forEach((ch) => c.appendChild(ch.cloneNode(true)))
+      return c
+    }
+    dispatch(type, extra = {}) {
+      const path = []
+      for (let n = this; n; n = n.parentElement) path.unshift(n)
+      const ev = {
+        type, target: this, stopped: false, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true },
+        stopPropagation() { this.stopped = true },
+        ...extra,
+      }
+      for (const n of path) {
+        for (const fn of (n.listeners.capture.get(type) || [])) fn.call(n, ev)
+        if (ev.stopped) return ev
+      }
+      for (let i = path.length - 1; i >= 0; i -= 1) {
+        const n = path[i]
+        if (type === 'click' && typeof n.onclick === 'function') n.onclick.call(n, ev)
+        for (const fn of (n.listeners.bubble.get(type) || [])) fn.call(n, ev)
+        if (ev.stopped) return ev
+      }
+      return ev
+    }
+  }
+
+  function parseInto(root, html) {
+    const voidTags = new Set(['input', 'br', 'hr', 'img', 'meta', 'link', 'use'])
+    const stack = [root]
+    const re = /<\/([a-zA-Z0-9-]+)>|<([a-zA-Z0-9-]+)((?:\s+[^<>]*?)?)(\/?)>/g
+    let last = 0
+    let m
+    while ((m = re.exec(html))) {
+      const cur = stack[stack.length - 1]
+      if (m.index > last) cur._textContent += html.slice(last, m.index)
+      last = re.lastIndex
+      if (m[1]) {
+        if (stack.length > 1) stack.pop()
+      } else {
+        const tag = m[2].toLowerCase()
+        const rawAttrs = m[3] || ''
+        const selfClose = !!m[4] || voidTags.has(tag)
+        const el = new DomEl(tag)
+        for (const a of rawAttrs.matchAll(/([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)) {
+          el.setAttribute(a[1], a[2] ?? a[3] ?? '')
+        }
+        cur.appendChild(el)
+        if (!selfClose) stack.push(el)
+      }
+    }
+    if (last < html.length) stack[stack.length - 1]._textContent += html.slice(last)
+  }
+
+  const docEl = new DomEl('html')
+  const head = docEl.appendChild(new DomEl('head'))
+  const body = docEl.appendChild(new DomEl('body'))
+  const canvas = body.appendChild(new DomEl('div'))
+  canvas.className = 'devices'
+  canvas.setAttribute('data-anno-canvas', '')
+  const wrap = canvas.appendChild(new DomEl('div'))
+  wrap.className = 'device-wrap'
+  const devName = wrap.appendChild(new DomEl('div'))
+  devName.className = 'device-name'
+  devName.textContent = '首页'
+  const screen = wrap.appendChild(new DomEl('div'))
+  screen.className = 'screen'
+  const noteHost = screen.appendChild(new DomEl('button'))
+  noteHost.textContent = '提交订单'
+  noteHost.setAttribute('data-anno', '点此提交')
+  noteHost.setAttribute('data-anno-kind', 'question')
+  const userHost = screen.appendChild(new DomEl('button'))
+  userHost.textContent = '取消'
+  userHost.setAttribute('data-anno-user', 'u1')
+  const plainHost = screen.appendChild(new DomEl('button'))
+  plainHost.textContent = '新建批注目标'
+  const bizSubmit = screen.appendChild(new DomEl('button'))
+  bizSubmit.textContent = '原型业务提交按钮'
+  bizSubmit.setAttribute('data-submit', '')
+  const slot = body.appendChild(new DomEl('script'))
+  slot.id = 'anno-data'
+  slot.setAttribute('type', 'application/json')
+  slot.textContent = JSON.stringify(initialData || dataShape({
+    people: [{ id: 'p1', name: '王工', prefix: '王', clients: ['11111111'], next: 2 }],
+    items: [{ id: 'u1', uid: '11111111-1', mark: '王1', screen: '首页', tag: 'button', label: '取消', text: '颜色太浅', at: NOW_ISO, from: { person: 'p1', client: '11111111' }, thread: [] }],
+  }))
+  const blankArea = body.appendChild(new DomEl('div'))
+  blankArea.className = 'stage-blank'
+
+  const doc = {
+    documentElement: docEl,
+    head,
+    body,
+    visibilityState: 'visible',
+    getElementById: (id) => docEl.querySelector('#' + id),
+    querySelector: (sel) => docEl.querySelector(sel),
+    querySelectorAll: (sel) => docEl.querySelectorAll(sel),
+    createElement: (tag) => new DomEl(tag),
+    addEventListener: (t, f, cap) => docEl.addEventListener(t, f, cap),
+  }
+  const win = {
+    localStorage: { getItem: (k) => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, String(v)), removeItem: (k) => ls.delete(k) },
+    addEventListener: () => {},
+    setTimeout: (f, ms) => { const id = nextTimer++; timers.set(id, { f, due: now + ms }); return id },
+    clearTimeout: (id) => { timers.delete(id) },
+    setInterval: () => 0,
+    crypto: globalThis.crypto,
+    innerWidth: 1200,
+    innerHeight: 800,
+    getComputedStyle: () => ({ position: 'static' }),
+  }
+  const fetch = (url, opts = {}) => {
+    const req = { url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null }
+    fetchLog.push(req)
+    const r = routes(req, fetchLog)
+    return Promise.resolve({ status: r.status, ok: r.status >= 200 && r.status < 300, json: () => Promise.resolve(r.body) })
+  }
+  class FakeBlob { constructor(parts, o) { this.parts = parts; this.type = o && o.type } }
+
+  vm.runInNewContext(pageSrc, {
+    window: win, document: doc, location: { pathname: '/b.html', protocol },
+    fetch, navigator: { sendBeacon: () => true }, Blob: FakeBlob, URL: { createObjectURL: () => '', revokeObjectURL: () => {} },
+    TextEncoder, Uint32Array, AbortController, Promise, JSON, Math, Date, Array, Object, String, Number, RegExp, Error,
+    parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
+  })
+
+  const tick = (ms) => {
+    const target = now + ms
+    while (true) {
+      let pick = null
+      for (const [id, t] of timers.entries()) if (t.due <= target && (!pick || t.due < pick.t.due)) pick = { id, t }
+      if (!pick) break
+      now = pick.t.due
+      timers.delete(pick.id)
+      pick.t.f()
+    }
+    now = target
+  }
+
+  return {
+    docEl, body, slot, noteHost, userHost, plainHost, bizSubmit, blankArea, fetchLog, tick,
+    bar: () => body.querySelector('.anno-bar'),
+    nameInput: () => body.querySelector('.anno-name'),
+    nameTip: () => body.querySelector('.anno-name-tip'),
+    tip: () => body.querySelector('.anno-pop--tip'),
+    pop: () => body.querySelectorAll('.anno-pop').find((n) => !n.classList.contains('anno-pop--tip')),
+    focused: () => activeElement,
+    data: () => JSON.parse(slot.textContent),
+    pressEsc: () => docEl.dispatch('keydown', { key: 'Escape' }),
+    flush: async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r)) },
+  }
+}
+
+test('未填名字提醒（AC-001~003）：顶栏常驻待填态、点加注释弹独立警示气泡不被图钉 hover 冲掉、定时重入与多途径收起', () => {
+  const p = bootReminderPage()
+  // AC-001：初始未填名带 data-anno-empty
+  assert.equal(p.nameInput().hasAttribute('data-anno-empty'), true, '初始未填名字时顶栏姓名框 MUST 带待填警示态')
+  assert.equal(p.nameTip().hidden, true, '初始未触发时警示气泡隐藏')
+
+  // AC-002：点「＋加注释」不进拾取、弹独立警示气泡、输入框聚焦并高亮抖动
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.docEl.hasAttribute('data-anno-picking'), false, '未填名字不得进入拾取模式')
+  assert.equal(p.nameTip().hidden, false, '独立警示气泡 MUST 显示')
+  assert.equal(p.tip().hidden, true, '不得复用普通悬浮 tip')
+  assert.equal(p.focused(), p.nameInput(), '焦点 MUST 移至顶栏姓名输入框')
+  assert.equal(p.nameInput().hasAttribute('data-anno-alert'), true, '姓名框 MUST 带强调态')
+
+  // 鼠标滑过图钉触发普通 tip，不冲掉独立 nameTip
+  const pin = p.noteHost.querySelector('.anno-pin')
+  pin.dispatch('mouseover')
+  assert.equal(p.tip().hidden, false, '图钉普通悬浮提示正常显示')
+  assert.equal(p.nameTip().hidden, false, '滑过图钉 MUST NOT 冲掉顶部姓名警示气泡')
+  pin.dispatch('mouseout')
+  assert.equal(p.tip().hidden, true)
+  assert.equal(p.nameTip().hidden, false, '离开图钉后顶部姓名警示气泡仍保持可见')
+
+  // AC-003：连续触发重置 6 秒计时
+  p.tick(4000)
+  assert.equal(p.nameTip().hidden, false, '未满 6 秒不收起')
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  p.tick(3000)
+  assert.equal(p.nameTip().hidden, false, '重入后重新计满 6 秒，旧定时器 MUST 被取消')
+  p.tick(3000)
+  assert.equal(p.nameTip().hidden, true, '重入满 6 秒后自动收起')
+
+  // Esc 收起
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  p.pressEsc()
+  assert.equal(p.nameTip().hidden, true, '按 Esc 立即收起警示气泡')
+  assert.equal(p.nameInput().hasAttribute('data-anno-alert'), false, '按 Esc 同步清除强调态')
+
+  // 点击空白处、图钉与原型业务区的 [data-submit] 按钮均立即收起警示气泡与强调态
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  p.blankArea.dispatch('click')
+  assert.equal(p.nameTip().hidden, true, '点击空白处立即收起警示气泡')
+
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  assert.equal(p.nameTip().hidden, true, '点击图钉打开说明弹窗时 MUST 立即收起顶部警示气泡')
+  assert.equal(p.nameInput().hasAttribute('data-anno-alert'), false, '点击图钉同步清除顶栏强调态')
+
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  p.bizSubmit.dispatch('click')
+  assert.equal(p.nameTip().hidden, true, '点击原型业务区带 data-submit 的按钮 MUST 收起警示气泡，不误判为弹窗提交按钮')
+
+  // 填完合法名字后待填态与气泡一并清除
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  p.nameInput().value = '张三'
+  p.nameInput().dispatch('change')
+  assert.equal(p.nameInput().hasAttribute('data-anno-empty'), false, '填完合法名字后移除待填警示态')
+  assert.equal(p.nameTip().hidden, true, '填完合法名字后立即隐藏警示气泡')
+})
+
+test('未填名字提醒（AC-004~006）：弹窗就地警示条文案、去填写不丢草稿、弱化提交按钮点击提醒与顺手确认、重名/非法拦截', async () => {
+  const p = bootReminderPage()
+
+  // 1) 点开 AI 说明气泡：就地显示警示条且不强行抢焦点到顶栏
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  const pop = p.pop()
+  assert.equal(pop.hidden, false)
+  const warn = pop.querySelector('[data-anno-name-warn]')
+  assert.ok(warn && warn.hidden === false, '说明回复弹窗 MUST 显示就地警示条')
+  assert.ok(warn.textContent.includes('请在顶部填写批注人姓名启用批注'), '警示条文案 MUST 精确匹配拍板要求')
+  assert.equal(p.focused(), pop.querySelector('[data-role="text"]'), '点开说明气泡不抢焦点，方便查看')
+  assert.equal(p.nameTip().hidden, true, '点开说明气泡不主动弹顶栏气泡')
+  assert.equal(pop.querySelector('[data-role="reply"]').getAttribute('aria-disabled'), 'true', '未填名提交按钮标 aria-disabled=true')
+
+  // 在弹窗里先写草稿，再点「去填写」：弹顶部强提醒、聚焦顶栏、弹窗不关且草稿不丢
+  const ta = pop.querySelector('[data-role="text"]')
+  ta.value = '这里需要确认文案'
+  pop.querySelector('[data-act="focus-name"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false, '点「去填写」弹顶部警示气泡')
+  assert.equal(p.focused(), p.nameInput(), '点「去填写」聚焦顶栏姓名框')
+  assert.equal(pop.hidden, false, '点「去填写」保持当前弹窗打开')
+  assert.equal(ta.value, '这里需要确认文案', '弹窗内已写草稿 MUST 保留')
+
+  // AC-005a：未填名直接点弱化态「回复」按钮：不写入，触发顶部提醒并让弹窗警示条闪动
+  p.pressEsc()
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  const ta2 = pop.querySelector('[data-role="text"]')
+  ta2.value = '未署名提交测试'
+  pop.querySelector('[data-role="reply"]').dispatch('click')
+  assert.equal(p.data().replies.length, 0, '未填名点击回复 MUST NOT 写入批注')
+  assert.equal(pop.hidden, false, '拦下提交时保持弹窗打开')
+  assert.equal(p.nameTip().hidden, false, '点击弱化提交按钮触发顶部警示气泡')
+  assert.equal(pop.querySelector('[data-anno-name-warn]').hasAttribute('data-anno-alert'), true, '弹窗警示条闪动强调')
+
+  // AC-005b：顶栏输入非法名 AI 但未回车，点「回复」：按原校验拒绝、不写入
+  p.nameInput().value = 'AI'
+  pop.querySelector('[data-role="reply"]').dispatch('click')
+  assert.equal(p.data().replies.length, 0, '非法名字 AI MUST NOT 写入批注')
+  assert.equal(p.nameInput().value, '', '非法名字被还原为空')
+  assert.ok(p.bar().querySelector('.anno-state__text').textContent.includes('不能用 AI 做名字'))
+
+  // AC-005c：顶栏输入重名「王工」但未回车，点「回复」：弹重名确认弹窗、不写入、不弹 nameTip 盖掉
+  p.blankArea.dispatch('click')
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  pop.querySelector('[data-role="text"]').value = '重名测试'
+  p.nameInput().value = '王工'
+  pop.querySelector('[data-role="reply"]').dispatch('click')
+  assert.equal(p.data().replies.length, 0, '重名未确认前 MUST NOT 写入批注')
+  assert.ok(pop.textContent.includes('已经有人叫王工，是你本人吗？'), '重名触发确认弹窗')
+  assert.equal(p.nameTip().hidden, true, '重名确认时不再弹 nameTip 干扰')
+
+  // 2) 点开用户批注气泡（openThread）：就地警示条显示且不抢焦点
+  p.userHost.querySelector('.anno-pin').dispatch('click')
+  assert.equal(pop.querySelector('[data-anno-name-warn]').hidden, false, '批注对话弹窗显示就地警示条')
+  assert.equal(p.focused(), pop.querySelector('[data-role="text"]'), '点开用户批注气泡不抢焦点')
+
+  // 3) 点「全局反馈」（openGlobal）：就地警示条显示且同时触发顶部强提醒
+  p.bar().querySelector('[data-act="global"]').dispatch('click')
+  assert.equal(pop.querySelector('[data-anno-name-warn]').hidden, false, '全局反馈弹窗显示就地警示条')
+  assert.equal(p.nameTip().hidden, false, '点全局反馈同步触发顶部强提醒')
+  assert.equal(p.focused(), p.nameInput(), '点全局反馈聚焦顶栏姓名框')
+
+  // AC-005d：顶栏输入合法且不重名的名字但未回车，直接点「添加」顺手确认并提交
+  pop.querySelector('[data-role="text"]').value = '整体布局很清晰'
+  p.nameInput().value = '李四'
+  pop.querySelector('[data-role="add"]').dispatch('click')
+  assert.equal(p.data().global.length, 1, '顶栏已打合法名未回车时，点提交顺手完成署名并写入')
+  assert.equal(p.data().global[0].text, '整体布局很清晰')
+  assert.equal(p.nameInput().hasAttribute('data-anno-empty'), false, '署名生效后移除待填态')
+  assert.equal(p.nameTip().hidden, true, '署名生效后隐藏警示气泡')
+
+  // 4) 新建批注弹窗（newNote）：先验证已填名态下警示条隐藏，再单测未填名态下同样显示就地警示条与拦截提交
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.docEl.hasAttribute('data-anno-picking'), true, '已填名后可进入拾取模式')
+  p.plainHost.dispatch('click')
+  assert.equal(pop.hidden, false, '点选普通元素打开 newNote 弹窗')
+  assert.ok(pop.querySelector('[data-anno-name-warn]'), 'newNote 弹窗 MUST 含就地警示条节点')
+  assert.equal(pop.querySelector('[data-anno-name-warn]').hidden, true, '已填名时 newNote 警示条隐藏')
+  assert.equal(pop.querySelector('[data-role="ok"]').getAttribute('aria-disabled'), 'false')
+  // 未填名态下的 newNote：通过切出函数验证同样渲染就地警示条且拦截提交
+  {
+    const calls = []
+    const subs = new Map()
+    const mk = () => ({ onclick: null, value: '草稿', hidden: false, innerHTML: '', focus() {}, querySelector: () => mk(), querySelectorAll: () => [] })
+    const fakePop = { ...mk(), querySelector(s) { if (!subs.has(s)) subs.set(s, mk()); return subs.get(s) }, querySelectorAll: () => [] }
+    const fakeEl = { tagName: 'BUTTON', closest: () => null, getAttribute: () => null }
+    const src = cut(template, 'function nameWarnHtml(', '\n    function ') + '\n' + cut(template, 'function newNote(', '/* ---------- 屏目录')
+    const runNew = new Function('pop', 'nameOk', 'ico', 'esc', 'screenOf', 'labelOf', 'submitState', 'ensureNameForSubmit', 'place', 'persist',
+      src + '\nreturn newNote')(
+      fakePop, () => false, () => '<svg></svg>', (x) => String(x), () => '首页', () => '按钮',
+      () => calls.push('submitState'), () => { calls.push('blocked'); return false }, () => {}, () => calls.push('persist'))
+    runNew(fakeEl)
+    assert.ok(fakePop.innerHTML.includes('请在顶部填写批注人姓名启用批注'), '未填名时 newNote MUST 渲染就地警示条')
+    assert.ok(!fakePop.innerHTML.includes('data-anno-name-warn hidden'), '未填名时 newNote 警示条 MUST 可见')
+    subs.get('[data-role="ok"]').onclick()
+    assert.deepEqual(calls, ['submitState', 'blocked'], '未填名点 newNote 保存 MUST 拦截且不持久化')
+  }
+  // 填完名字后再点开说明弹窗：警示条隐藏、提交按钮 aria-disabled=false
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  assert.equal(pop.querySelector('[data-anno-name-warn]').hidden, true, '已填名时弹窗警示条隐藏')
+  assert.equal(pop.querySelector('[data-role="reply"]').getAttribute('aria-disabled'), 'false')
+
+  // AC-006：服务端返回 400 name_required 触发独立警示气泡，且跨过首档 2000ms 退避窗口后仍不重试
+  const pSrv = bootReminderPage({
+    protocol: 'http:',
+    storage: withPending(),
+    routes: (req) => (req.url.startsWith('/__anno/status') ? statusOk() : { status: 400, body: { ok: false, error: 'name_required' } }),
+  })
+  await pSrv.flush()
+  pSrv.tick(1000)
+  await pSrv.flush()
+  assert.equal(pSrv.nameTip().hidden, false, '服务端回 400 name_required MUST 弹出独立警示气泡')
+  assert.equal(pSrv.focused(), pSrv.nameInput())
+  pSrv.tick(5000)
+  await pSrv.flush()
+  assert.equal(pSrv.fetchLog.filter((r) => r.method === 'POST').length, 1, '跨过 2000ms 退避首档后仍不重试')
+})
+
+test('未填名字提醒（AC-007）：序列化剥离新增运行时节点与属性，经 serve 打开旧原型同样获得新提醒', async () => {
+  const p = bootReminderPage()
+  // 先打开写入弹窗并点弱化提交按钮，确保四类运行时节点/属性在序列化前均真实存在于 DOM 中（防哑闸）
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  p.pop().querySelector('[data-role="reply"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  const before = p.docEl.outerHTML
+  assert.match(before, /anno-name-tip/, '前置检查：序列化前 DOM 真实存在独立警示气泡')
+  assert.match(before, /anno-name-warn/, '前置检查：序列化前 DOM 真实存在弹窗就地警示条')
+  assert.match(before, /data-anno-empty/, '前置检查：序列化前 DOM 真实存在待填态属性')
+  assert.match(before, /data-anno-alert/, '前置检查：序列化前 DOM 真实存在强调态属性')
+  // 切出 serialize 真跑，验证序列化结果不含任何新增运行时节点或状态属性
+  const { serialize } = new Function('document', cut(template, 'function serialize(', '\n    function ') + '\nreturn { serialize }')({
+    documentElement: p.docEl,
+  })
+  const out = serialize()
+  assert.doesNotMatch(out, /anno-name-tip/, '序列化结果 MUST 不含独立警示气泡节点')
+  assert.doesNotMatch(out, /anno-name-warn/, '序列化结果 MUST 不含弹窗警示条')
+  assert.doesNotMatch(out, /data-anno-empty/, '序列化结果 MUST 不含待填态属性')
+  assert.doesNotMatch(out, /data-anno-alert/, '序列化结果 MUST 不含强调态属性')
+
+  // 旧原型（批注框架两区为空壳）经 renderServedPage 发出时换上当前新框架
+  const { renderServedPage } = await import('../dw-system/skills/dw-prd/scripts/preview.mjs')
+  const oldProto = (await composeTemplate())
+    .replace(/<!-- ANNO-FRAMEWORK:CSS:BEGIN -->[\s\S]*?<!-- ANNO-FRAMEWORK:CSS:END -->/, '<!-- ANNO-FRAMEWORK:CSS:BEGIN -->\n<style></style>\n<!-- ANNO-FRAMEWORK:CSS:END -->')
+    .replace(/<!-- ANNO-FRAMEWORK:JS:BEGIN -->[\s\S]*?<!-- ANNO-FRAMEWORK:JS:END -->/, '<!-- ANNO-FRAMEWORK:JS:BEGIN -->\n<script></script>\n<!-- ANNO-FRAMEWORK:JS:END -->')
+  const served = await renderServedPage(oldProto)
+  assert.ok(served.includes('请在顶部填写批注人姓名启用批注'), 'serve 发出的旧原型页面 MUST 获得弹窗就地警示条')
+  assert.ok(served.includes('.anno-name-tip'), 'serve 发出的旧原型页面 MUST 获得独立高对比度警示气泡样式')
 })

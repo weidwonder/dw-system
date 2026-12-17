@@ -41,7 +41,25 @@
       font: inherit;
     }
 
+    .anno-name[data-anno-empty] {
+      border-color: var(--warning);
+      background: color-mix(in oklab, var(--warning) 14%, var(--background));
+    }
+
     .anno-name:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+
+    .anno-name[data-anno-alert] {
+      border-color: var(--destructive);
+      background: color-mix(in oklab, var(--destructive) 10%, var(--background));
+      box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 35%, transparent);
+      animation: anno-shake 0.36s ease-in-out;
+    }
+
+    @keyframes anno-shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-4px); }
+      40%, 80% { transform: translateX(4px); }
+    }
 
     /* 让 AI 调整：按钮加旁边的提示文字 */
     .anno-ask { display: flex; align-items: center; gap: 8px; }
@@ -226,6 +244,85 @@
     .anno-pop[hidden] { display: none !important; }
     .anno-pop--tip { width: auto; max-width: 280px; padding: 8px 12px; pointer-events: none; }
 
+    /* 顶部未填名字强提醒气泡：独立于图钉悬浮 tip，高对比度警示外观，层级高于普通批注弹窗、低于拾取光标 */
+    .anno-name-tip {
+      position: fixed;
+      z-index: 1005;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 320px;
+      padding: 10px 14px;
+      border: 1px solid color-mix(in oklab, var(--destructive) 85%, #000);
+      border-radius: var(--radius-lg);
+      background: var(--destructive);
+      color: var(--destructive-foreground);
+      box-shadow: var(--shadow-lg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.45;
+      pointer-events: none;
+    }
+
+    .anno-name-tip[hidden] { display: none !important; }
+    .anno-name-tip .icon { flex: none; width: 16px; height: 16px; }
+
+    .anno-name-tip::before {
+      content: "";
+      position: absolute;
+      top: -6px;
+      left: var(--tip-arrow, 50%);
+      width: 10px;
+      height: 10px;
+      transform: translateX(-50%) rotate(45deg);
+      border-top: 1px solid color-mix(in oklab, var(--destructive) 85%, #000);
+      border-left: 1px solid color-mix(in oklab, var(--destructive) 85%, #000);
+      background: var(--destructive);
+    }
+
+    /* 批注与回复弹窗内的就地未填姓名警示条 */
+    .anno-name-warn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--destructive);
+      border-left-width: 3px;
+      border-radius: var(--radius-md);
+      background: color-mix(in oklab, var(--destructive) 10%, var(--background));
+      color: var(--destructive);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+
+    .anno-name-warn .icon { flex: none; width: 15px; height: 15px; }
+    .anno-name-warn__text { flex: 1 1 auto; }
+
+    .anno-name-warn .anno-name-warn__go {
+      height: 24px !important;
+      padding: 0 8px !important;
+      border-color: var(--destructive);
+      color: var(--destructive);
+      font-size: 12px;
+    }
+
+    .anno-name-warn .anno-name-warn__go:hover {
+      background: var(--destructive);
+      color: var(--destructive-foreground);
+    }
+
+    .anno-name-warn[data-anno-alert] {
+      box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 30%, transparent);
+      animation: anno-shake 0.36s ease-in-out;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anno-name[data-anno-alert], .anno-name-warn[data-anno-alert] { animation: none; }
+    }
+
     .anno-pop__head {
       margin-bottom: 8px;
       color: var(--muted-foreground);
@@ -381,7 +478,7 @@
     /* 目录跳转的落点屏：短暂描边，约 1.5 秒后由 anno.js 去掉属性 */
     [data-anno-flash] { outline: 3px solid var(--ring); outline-offset: 6px; border-radius: var(--radius-lg); }
 
-    @media print { .anno-bar, .anno-pop, .anno-cursor, .anno-nav { display: none !important; } }
+    @media print { .anno-bar, .anno-pop, .anno-name-tip, .anno-cursor, .anno-nav { display: none !important; } }
 
     /* 单屏模式：根元素带 data-anno-single，正在演示的屏带 data-anno-cur（都由 anno.js 加、保存时去掉）。窗口放不下时的缩放
        由 anno.js 写进运行时样式节点。只作用于屏幕显示，打印恒按分屏。
@@ -437,7 +534,9 @@
 
     .anno-btn:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
     .anno-btn:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
-    .anno-btn:disabled, .anno-btn[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+    .anno-btn:disabled { opacity: 0.5; pointer-events: none; }
+    .anno-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+    .anno-btn[aria-disabled="true"]:hover { background: var(--primary); }
     .anno-btn .icon { width: 14px; height: 14px; }
 
     .anno-btn--outline { background: var(--background); color: var(--foreground); border-color: var(--border); }
