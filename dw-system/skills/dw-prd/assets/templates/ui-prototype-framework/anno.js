@@ -561,6 +561,19 @@
     var nameInput = bar.querySelector(".anno-name");
     var tip = mkPop("anno-pop anno-pop--tip");
     var pop = mkPop("anno-pop");
+    var nameTip = document.createElement("div");
+    nameTip.className = "anno-name-tip";
+    nameTip.setAttribute("data-anno-rt", "");
+    nameTip.setAttribute("role", "alert");
+    nameTip.hidden = true;
+    nameTip.innerHTML = ico("i-alert") + "<span>请先在顶部工具栏填写你的名字，批注会署这个名字</span>";
+    document.body.appendChild(nameTip);
+    var nameTipTimer = 0;
+    var nameAlertTimer = 0;
+    var warnAlertTimer = 0;
+    pop.addEventListener("click", function (e) {
+      if (e.target && e.target.closest && e.target.closest('[data-act="focus-name"]')) askName();
+    });
     var cursor = document.createElement("div");
     cursor.className = "anno-cursor";
     cursor.setAttribute("data-anno-rt", "");
@@ -717,18 +730,92 @@
       myName = v;
       nameInput.value = v;
       try { window.localStorage.setItem("prd-anno:name", v); } catch (e) { /* 忽略 */ }
+      submitState();
     }
 
-    // 第一次要写时提示并把焦点放到名字输入框；不填就写不了。
+    function hideNameTip() {
+      window.clearTimeout(nameTipTimer);
+      nameTipTimer = 0;
+      window.clearTimeout(nameAlertTimer);
+      nameAlertTimer = 0;
+      nameTip.hidden = true;
+      nameInput.removeAttribute("data-anno-alert");
+    }
+
+    function placeNameTip() {
+      place(nameTip, nameInput);
+      if (nameTip.style && typeof nameTip.style.setProperty === "function") {
+        var nr = nameInput.getBoundingClientRect();
+        var tr = nameTip.getBoundingClientRect();
+        var arrow = Math.max(14, Math.min(tr.width - 14, nr.left + nr.width / 2 - tr.left));
+        nameTip.style.setProperty("--tip-arrow", arrow + "px");
+      }
+    }
+
+    // 第一次要写时弹出独立高对比度警示气泡、高亮抖动并聚焦名字输入框；不填就写不了。
     function askName() {
-      tip.textContent = "先在工具栏填上你的名字，批注会署这个名字";
-      place(tip, nameInput);
-      window.setTimeout(function () { tip.hidden = true; }, 4000);
+      window.clearTimeout(nameTipTimer);
+      window.clearTimeout(nameAlertTimer);
+      nameInput.removeAttribute("data-anno-alert");
+      void nameInput.offsetWidth;
+      nameInput.setAttribute("data-anno-alert", "");
+      placeNameTip();
+      nameTipTimer = window.setTimeout(hideNameTip, 6000);
+      nameAlertTimer = window.setTimeout(function () {
+        nameAlertTimer = 0;
+        nameInput.removeAttribute("data-anno-alert");
+      }, 1800);
       nameInput.focus();
     }
 
+    function nameWarnHtml() {
+      return '<div class="anno-name-warn" data-anno-name-warn' + (nameOk() ? " hidden" : "") + ">" +
+        ico("i-alert") +
+        '<span class="anno-name-warn__text">请在顶部填写批注人姓名启用批注</span>' +
+        '<button type="button" class="anno-btn anno-btn--outline anno-name-warn__go" data-act="focus-name">去填写</button>' +
+        "</div>";
+    }
+
+    function pulseNameWarn() {
+      var w = pop.querySelector("[data-anno-name-warn]");
+      if (!w || w.hidden) return;
+      window.clearTimeout(warnAlertTimer);
+      w.removeAttribute("data-anno-alert");
+      void w.offsetWidth;
+      w.setAttribute("data-anno-alert", "");
+      warnAlertTimer = window.setTimeout(function () {
+        warnAlertTimer = 0;
+        w.removeAttribute("data-anno-alert");
+      }, 1800);
+    }
+
     function submitState() {
-      Array.prototype.forEach.call(pop.querySelectorAll("[data-submit]"), function (b) { b.disabled = !nameOk(); });
+      var ok = nameOk();
+      if (ok) {
+        nameInput.removeAttribute("data-anno-empty");
+        hideNameTip();
+      } else {
+        nameInput.setAttribute("data-anno-empty", "");
+      }
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-submit]"), function (b) {
+        b.setAttribute("aria-disabled", String(!ok));
+      });
+      Array.prototype.forEach.call(pop.querySelectorAll("[data-anno-name-warn]"), function (w) {
+        w.hidden = ok;
+        if (ok) w.removeAttribute("data-anno-alert");
+      });
+    }
+
+    function ensureNameForSubmit() {
+      if (nameOk()) return true;
+      if (String(nameInput.value || "").trim() !== myName) {
+        var res = confirmName();
+        if (nameOk()) return true;
+        if (res === "clash") return false;
+      }
+      askName();
+      pulseNameWarn();
+      return false;
     }
 
     function knownPeople() { return (!LOCAL && statusPeople) || store.people; }
@@ -736,11 +823,11 @@
     // 名字确认：与批注人名单里别人同名时先问是不是本人。
     function confirmName() {
       var v = nameInput.value.trim();
-      if (v === myName) { nameInput.value = myName; return; }
+      if (v === myName) { nameInput.value = myName; return "same"; }
       if (!nameValid(v)) {
         nameInput.value = myName;
         flash(isAiName(v) ? "不能用 AI 做名字，会和 AI 的回复混淆" : "名字要 1 到 20 个字符，不含控制字符");
-        return;
+        return "invalid";
       }
       var people = knownPeople();
       var clash = people.filter(function (p) {
@@ -748,7 +835,7 @@
         if (p.clients && p.clients.indexOf(clientId()) >= 0) return false;
         return !(serverMe && serverMe.name === v);
       })[0];
-      if (!clash) { applyName(v, false); return; }
+      if (!clash) { applyName(v, false); return "ok"; }
       pop.innerHTML =
         '<div class="anno-pop__head">名字重复</div>' +
         "<p style=\"margin:0 0 4px\">已经有人叫" + esc(v) + "，是你本人吗？</p>" +
@@ -762,6 +849,7 @@
         flash("名字已改为" + alt);
       };
       place(pop, nameInput);
+      return "clash";
     }
 
     function applyName(v, claim) {
@@ -806,6 +894,9 @@
       if (list === "items" || list === "global") rec.mark = nextMark(person, store);
     }
 
+    nameInput.addEventListener("input", function () {
+      nameInput.removeAttribute("data-anno-alert");
+    });
     nameInput.addEventListener("change", confirmName);
     nameInput.addEventListener("keydown", function (e) {
       if (e.key === "Enter") nameInput.blur();
@@ -1266,6 +1357,11 @@
         }
         return;
       }
+      if (!nameTip.hidden && !e.target.closest(".anno-name") && !e.target.closest('[data-act="pick"]') &&
+          !e.target.closest('[data-act="global"]') && !e.target.closest('[data-act="focus-name"]') &&
+          !e.target.closest("[data-submit]")) {
+        hideNameTip();
+      }
       if (!e.target.closest(".anno-pop") && !e.target.closest(".anno-bar")) pop.hidden = true;
     }, true);
 
@@ -1274,6 +1370,7 @@
       if (picking) setPicking(false);
       pop.hidden = true;
       tip.hidden = true;
+      hideNameTip();
     });
 
     function esc(s) {
@@ -1344,6 +1441,7 @@
         '<ul class="anno-list">' + rows + "</ul>" +
         '<p class="anno-editing" data-role="editing-hint" hidden>' + ico("i-edit") + "正在修改上面高亮的那条</p>" +
         '<textarea data-role="text" placeholder="追加评论"></textarea>' +
+        nameWarnHtml() +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
         '<button type="button" class="anno-btn anno-btn--outline" data-role="cancel-edit" hidden>放弃修改</button>' +
         '<button type="button" class="anno-btn" data-role="reply" data-submit>' + ico("i-message") + "追加</button></div>";
@@ -1364,7 +1462,7 @@
       }
       pop.querySelector('[data-role="reply"]').onclick = function () {
         var v = ta.value.trim();
-        if (!nameOk()) { askName(); return; }
+        if (!ensureNameForSubmit()) return;
         pop.hidden = true;
         if (!v) return;
         var at = new Date().toISOString();
@@ -1436,6 +1534,7 @@
         (rows ? '<ul class="anno-list">' + rows + "</ul>" : "") +
         '<p class="anno-editing" data-role="editing-hint" hidden>' + ico("i-edit") + '正在修改上面高亮的那条回复</p>' +
         '<textarea data-role="text" placeholder="' + (isQuestion ? "写下你的答复" : "对这条说明的意见") + '"></textarea>' +
+        nameWarnHtml() +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
         '<button type="button" class="anno-btn anno-btn--outline" data-role="cancel-edit" hidden>放弃修改</button>' +
         '<button type="button" class="anno-btn" data-role="reply" data-submit>' + ico("i-message") + "回复</button></div>";
@@ -1461,7 +1560,7 @@
       }
       pop.querySelector('[data-role="reply"]').onclick = function () {
         var v = ta.value.trim();
-        if (!nameOk()) { askName(); return; }
+        if (!ensureNameForSubmit()) return;
         pop.hidden = true;
         if (!v) return;
         var at = new Date().toISOString();
@@ -1533,6 +1632,7 @@
         '<div class="anno-pop__head">全局反馈（针对整份原型）</div>' +
         (rows ? '<ul class="anno-list">' + rows + "</ul>" : "") +
         '<textarea data-role="text" placeholder="写下对整份原型的意见"></textarea>' +
+        nameWarnHtml() +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">关闭</button>' +
         '<button type="button" class="anno-btn" data-role="add" data-submit>' + ico("i-plus") + "添加</button></div>" +
         (lostRows
@@ -1548,7 +1648,7 @@
       });
       pop.querySelector('[data-role="add"]').onclick = function () {
         var v = ta.value.trim();
-        if (!nameOk()) { askName(); return; }
+        if (!ensureNameForSubmit()) return;
         if (!v) return;
         var uid = newUid();
         var at = new Date().toISOString();
@@ -1686,13 +1786,14 @@
       pop.innerHTML =
         '<div class="anno-pop__head">' + esc(screenOf(el) || "本页") + " · " + esc(labelOf(el) || el.tagName.toLowerCase()) + (outer ? "（批注会挂在外层元素上）" : "") + "</div>" +
         '<textarea data-role="text" placeholder="对这个元素的意见"></textarea>' +
+        nameWarnHtml() +
         '<div class="anno-pop__row"><button type="button" class="anno-btn anno-btn--outline" data-role="close">取消</button>' +
         '<button type="button" class="anno-btn" data-role="ok" data-submit>保存</button></div>';
       var ta = pop.querySelector('[data-role="text"]');
       submitState();
       pop.querySelector('[data-role="ok"]').onclick = function () {
         var v = ta.value.trim();
-        if (!nameOk()) { askName(); return; }
+        if (!ensureNameForSubmit()) return;
         pop.hidden = true;
         if (!v) return;
         var uid = newUid();
@@ -2254,7 +2355,8 @@
     // 有打开的批注浮层（弹窗、提示）或在选元素：Esc 归它们。
     function ssPopOpen() {
       if (document.documentElement.hasAttribute("data-anno-picking")) return true;
-      return Array.prototype.some.call(document.querySelectorAll(".anno-pop"), function (p) { return !p.hidden; });
+      return Array.prototype.some.call(document.querySelectorAll(".anno-pop"), function (p) { return !p.hidden; }) ||
+        Array.prototype.some.call(document.querySelectorAll(".anno-name-tip"), function (p) { return !p.hidden; });
     }
 
     // 目录旁的按钮。text 是按钮上的字；给了 icon 时是图标按钮，text 只进 aria-label。图标与工具栏同一套 sprite（ico）；
