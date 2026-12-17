@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-10'
+last_confirmed: '2026-12-17'
 authority_refs:
   - 'dw-prd 原型容器的批注框架界面（anno.js 与 anno.css）：分屏 / 单屏切换'
   - 'dw-prd 原型的跳屏属性 data-goto、脚本跳屏接口 window.gotoScreen 与 preview.mjs check 的跳屏检查'
