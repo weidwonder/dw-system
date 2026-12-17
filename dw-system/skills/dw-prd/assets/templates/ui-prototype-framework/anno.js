@@ -856,7 +856,6 @@
       var changed = !!myName && myName !== v;
       storeName(v);
       if (claim) claimFlag = true;
-      submitState();
       if (LOCAL) {
         // 本机文件：页面自己改名单。没写过批注的人没有记录可改。
         var mine = store.people.filter(function (p) { return p.clients.indexOf(clientId()) >= 0; })[0];
@@ -1339,6 +1338,11 @@
 
     document.addEventListener("click", function (e) {
       if (!e.target || !e.target.closest) return;
+      if (!nameTip.hidden && !e.target.closest(".anno-bar .anno-name") && !e.target.closest('.anno-bar [data-act="pick"]') &&
+          !e.target.closest('.anno-bar [data-act="global"]') && !e.target.closest('.anno-pop [data-act="focus-name"]') &&
+          !e.target.closest(".anno-pop [data-submit]")) {
+        hideNameTip();
+      }
       var pin = e.target.closest(".anno-pin");
       if (pin) {
         var ref = pin.getAttribute("data-anno-ref");
@@ -1356,11 +1360,6 @@
           else { tip.textContent = want; place(tip, pin); }
         }
         return;
-      }
-      if (!nameTip.hidden && !e.target.closest(".anno-name") && !e.target.closest('[data-act="pick"]') &&
-          !e.target.closest('[data-act="global"]') && !e.target.closest('[data-act="focus-name"]') &&
-          !e.target.closest("[data-submit]")) {
-        hideNameTip();
       }
       if (!e.target.closest(".anno-pop") && !e.target.closest(".anno-bar")) pop.hidden = true;
     }, true);

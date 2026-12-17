@@ -301,7 +301,7 @@
     .anno-name-warn .icon { flex: none; width: 15px; height: 15px; }
     .anno-name-warn__text { flex: 1 1 auto; }
 
-    .anno-name-warn__go {
+    .anno-name-warn .anno-name-warn__go {
       height: 24px !important;
       padding: 0 8px !important;
       border-color: var(--destructive);
@@ -309,7 +309,7 @@
       font-size: 12px;
     }
 
-    .anno-name-warn__go:hover {
+    .anno-name-warn .anno-name-warn__go:hover {
       background: var(--destructive);
       color: var(--destructive-foreground);
     }

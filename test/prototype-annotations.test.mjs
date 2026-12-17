@@ -712,6 +712,8 @@ test('署名必填：名字合法性、提交按钮弱化且可点提醒、独�
   assert.match(css, /\.anno-btn\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*not-allowed/, '弱化提交按钮保留禁用手势且不拦截点击')
   assert.doesNotMatch(css, /\.anno-btn\[aria-disabled="true"\]\s*\{[^}]*pointer-events:\s*none/, 'aria-disabled MUST NOT 设 pointer-events: none')
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.anno-name\[data-anno-alert\][\s\S]*animation:\s*none/, '减少动效下关闭抖动动画')
+  assert.match(css, /\.anno-name-warn \.anno-name-warn__go\s*\{[^}]*border-color:\s*var\(--destructive\)/, '去填写按钮 MUST 用高于 .anno-btn--outline 的特异性声明警示配色')
+  assert.match(css, /\.anno-name-warn \.anno-name-warn__go:hover\s*\{[^}]*background:\s*var\(--destructive\)/, '去填写按钮 hover MUST 用高于 .anno-btn--outline:hover 的特异性')
   assert.match(css, /@media print\s*\{[^}]*\.anno-name-tip/, '打印时隐藏顶部姓名警示气泡')
 })
 
@@ -3024,6 +3026,9 @@ function bootReminderPage({ protocol = 'file:', storage = {}, initialData = null
   userHost.setAttribute('data-anno-user', 'u1')
   const plainHost = screen.appendChild(new DomEl('button'))
   plainHost.textContent = '新建批注目标'
+  const bizSubmit = screen.appendChild(new DomEl('button'))
+  bizSubmit.textContent = '原型业务提交按钮'
+  bizSubmit.setAttribute('data-submit', '')
   const slot = body.appendChild(new DomEl('script'))
   slot.id = 'anno-data'
   slot.setAttribute('type', 'application/json')
@@ -3085,7 +3090,7 @@ function bootReminderPage({ protocol = 'file:', storage = {}, initialData = null
   }
 
   return {
-    docEl, body, slot, noteHost, userHost, plainHost, blankArea, fetchLog, tick,
+    docEl, body, slot, noteHost, userHost, plainHost, bizSubmit, blankArea, fetchLog, tick,
     bar: () => body.querySelector('.anno-bar'),
     nameInput: () => body.querySelector('.anno-name'),
     nameTip: () => body.querySelector('.anno-name-tip'),
@@ -3137,11 +3142,22 @@ test('未填名字提醒（AC-001~003）：顶栏常驻待填态、点加注释�
   assert.equal(p.nameTip().hidden, true, '按 Esc 立即收起警示气泡')
   assert.equal(p.nameInput().hasAttribute('data-anno-alert'), false, '按 Esc 同步清除强调态')
 
-  // 点击空白处收起
+  // 点击空白处、图钉与原型业务区的 [data-submit] 按钮均立即收起警示气泡与强调态
   p.bar().querySelector('[data-act="pick"]').dispatch('click')
   assert.equal(p.nameTip().hidden, false)
   p.blankArea.dispatch('click')
   assert.equal(p.nameTip().hidden, true, '点击空白处立即收起警示气泡')
+
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  assert.equal(p.nameTip().hidden, true, '点击图钉打开说明弹窗时 MUST 立即收起顶部警示气泡')
+  assert.equal(p.nameInput().hasAttribute('data-anno-alert'), false, '点击图钉同步清除顶栏强调态')
+
+  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  assert.equal(p.nameTip().hidden, false)
+  p.bizSubmit.dispatch('click')
+  assert.equal(p.nameTip().hidden, true, '点击原型业务区带 data-submit 的按钮 MUST 收起警示气泡，不误判为弹窗提交按钮')
 
   // 填完合法名字后待填态与气泡一并清除
   p.bar().querySelector('[data-act="pick"]').dispatch('click')
@@ -3222,8 +3238,7 @@ test('未填名字提醒（AC-004~006）：弹窗就地警示条文案、去填�
   assert.equal(p.nameInput().hasAttribute('data-anno-empty'), false, '署名生效后移除待填态')
   assert.equal(p.nameTip().hidden, true, '署名生效后隐藏警示气泡')
 
-  // 4) 新建批注弹窗（newNote）：先署名进入拾取，再清掉 localStorage 并模拟未填名时打开，验证第 4 个弹窗同样有就地警示条
-  // （另在填完名字时验证新建批注的警示条默认隐藏）
+  // 4) 新建批注弹窗（newNote）：先验证已填名态下警示条隐藏，再单测未填名态下同样显示就地警示条与拦截提交
   p.bar().querySelector('[data-act="pick"]').dispatch('click')
   assert.equal(p.docEl.hasAttribute('data-anno-picking'), true, '已填名后可进入拾取模式')
   p.plainHost.dispatch('click')
@@ -3231,12 +3246,30 @@ test('未填名字提醒（AC-004~006）：弹窗就地警示条文案、去填�
   assert.ok(pop.querySelector('[data-anno-name-warn]'), 'newNote 弹窗 MUST 含就地警示条节点')
   assert.equal(pop.querySelector('[data-anno-name-warn]').hidden, true, '已填名时 newNote 警示条隐藏')
   assert.equal(pop.querySelector('[data-role="ok"]').getAttribute('aria-disabled'), 'false')
+  // 未填名态下的 newNote：通过切出函数验证同样渲染就地警示条且拦截提交
+  {
+    const calls = []
+    const subs = new Map()
+    const mk = () => ({ onclick: null, value: '草稿', hidden: false, innerHTML: '', focus() {}, querySelector: () => mk(), querySelectorAll: () => [] })
+    const fakePop = { ...mk(), querySelector(s) { if (!subs.has(s)) subs.set(s, mk()); return subs.get(s) }, querySelectorAll: () => [] }
+    const fakeEl = { tagName: 'BUTTON', closest: () => null, getAttribute: () => null }
+    const src = cut(template, 'function nameWarnHtml(', '\n    function ') + '\n' + cut(template, 'function newNote(', '/* ---------- 屏目录')
+    const runNew = new Function('pop', 'nameOk', 'ico', 'esc', 'screenOf', 'labelOf', 'submitState', 'ensureNameForSubmit', 'place', 'persist',
+      src + '\nreturn newNote')(
+      fakePop, () => false, () => '<svg></svg>', (x) => String(x), () => '首页', () => '按钮',
+      () => calls.push('submitState'), () => { calls.push('blocked'); return false }, () => {}, () => calls.push('persist'))
+    runNew(fakeEl)
+    assert.ok(fakePop.innerHTML.includes('请在顶部填写批注人姓名启用批注'), '未填名时 newNote MUST 渲染就地警示条')
+    assert.ok(!fakePop.innerHTML.includes('data-anno-name-warn hidden'), '未填名时 newNote 警示条 MUST 可见')
+    subs.get('[data-role="ok"]').onclick()
+    assert.deepEqual(calls, ['submitState', 'blocked'], '未填名点 newNote 保存 MUST 拦截且不持久化')
+  }
   // 填完名字后再点开说明弹窗：警示条隐藏、提交按钮 aria-disabled=false
   p.noteHost.querySelector('.anno-pin').dispatch('click')
   assert.equal(pop.querySelector('[data-anno-name-warn]').hidden, true, '已填名时弹窗警示条隐藏')
   assert.equal(pop.querySelector('[data-role="reply"]').getAttribute('aria-disabled'), 'false')
 
-  // AC-006：服务端返回 400 name_required 触发独立警示气泡且不重试
+  // AC-006：服务端返回 400 name_required 触发独立警示气泡，且跨过首档 2000ms 退避窗口后仍不重试
   const pSrv = bootReminderPage({
     protocol: 'http:',
     storage: withPending(),
@@ -3247,13 +3280,22 @@ test('未填名字提醒（AC-004~006）：弹窗就地警示条文案、去填�
   await pSrv.flush()
   assert.equal(pSrv.nameTip().hidden, false, '服务端回 400 name_required MUST 弹出独立警示气泡')
   assert.equal(pSrv.focused(), pSrv.nameInput())
-  assert.equal(pSrv.fetchLog.filter((r) => r.method === 'POST').length, 1, 'name_required 不重试')
+  pSrv.tick(5000)
+  await pSrv.flush()
+  assert.equal(pSrv.fetchLog.filter((r) => r.method === 'POST').length, 1, '跨过 2000ms 退避首档后仍不重试')
 })
 
 test('未填名字提醒（AC-007）：序列化剥离新增运行时节点与属性，经 serve 打开旧原型同样获得新提醒', async () => {
   const p = bootReminderPage()
-  p.bar().querySelector('[data-act="pick"]').dispatch('click')
+  // 先打开写入弹窗并点弱化提交按钮，确保四类运行时节点/属性在序列化前均真实存在于 DOM 中（防哑闸）
+  p.noteHost.querySelector('.anno-pin').dispatch('click')
+  p.pop().querySelector('[data-role="reply"]').dispatch('click')
   assert.equal(p.nameTip().hidden, false)
+  const before = p.docEl.outerHTML
+  assert.match(before, /anno-name-tip/, '前置检查：序列化前 DOM 真实存在独立警示气泡')
+  assert.match(before, /anno-name-warn/, '前置检查：序列化前 DOM 真实存在弹窗就地警示条')
+  assert.match(before, /data-anno-empty/, '前置检查：序列化前 DOM 真实存在待填态属性')
+  assert.match(before, /data-anno-alert/, '前置检查：序列化前 DOM 真实存在强调态属性')
   // 切出 serialize 真跑，验证序列化结果不含任何新增运行时节点或状态属性
   const { serialize } = new Function('document', cut(template, 'function serialize(', '\n    function ') + '\nreturn { serialize }')({
     documentElement: p.docEl,
