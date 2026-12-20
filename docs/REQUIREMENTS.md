@@ -99,7 +99,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 技术栈无关的主流程，从一份已有 PRD 走到测试完成、分支合并。`dw-workflow` 定顺序，每道门的判据在它自己的 skill 里。
 
 - **`merge-gate` 为 `pr` 时合并即发布**：完成与自动合并门兼作发布门，判据在 `dw-worktree` 的 `worktree开发纪律.md` §完成与自动合并门。
-- 每次唤起先走路由：探测项目根 `.codegraph/codegraph.db` 决定要不要用代码图谱 → 读两个入口的标记块取协作面 → 按入口的〈读取条件〉只读此刻用得上的那一份。读到 3.0 之前的旧名字标记块时停下，请用户重跑安装命令，MUST NOT 手工改写、MUST NOT 按旧块继续。**代码图谱只探测不发问**，探测不到时照常读源码、把大范围探索外包给子代理，不阻断流程。
+- 每次唤起先走路由：探测项目根 `.codegraph/codegraph.db` 决定要不要用代码图谱 → 读项目根 `AGENTS.md`（若已存在 `GEMINI.md` 一并读，以 `AGENTS.md` 为准）的标记块取协作面 → 按入口的〈读取条件〉只读此刻用得上的那一份。读到 3.0 之前的旧名字标记块时停下，请用户重跑安装命令，MUST NOT 手工改写、MUST NOT 按旧块继续。**代码图谱只探测不发问**，探测不到时照常读源码、把大范围探索外包给子代理，不阻断流程。
 - 首次调用触发**初始化**。只问除你之外还有没有人一起开发，并给一条合并方式建议供拍板。确认后先建并进入独立 worktree，再把答案写进工作区根的 `AGENTS.md`（若已存在 `GEMINI.md` 一并同步）标记块，此后不再问（`worktree开发纪律.md` §工作区隔离门）。代码事实层必备，代码图谱靠探测，这两项都不问。
 - **Step 0 Triage 分流**：先判是不是**微改**——不改变任何可观察行为的改动（错别字、措辞、注释、格式、规则命题不变的文档重组），拿不准按非微改处理。微改免兼容取舍确认门与 spec 过稿门、不写 Lean Change Spec，仍要建 worktree、做基础验证、在 CHANGELOG 写一条，代码评审门可登记积压（`00-流程总纲.md` §微改）。其余改动按 §Step 0 的判定问题过一遍，全否走一页 Lean Change Spec 直接实现，任一为是升级回完整流程。全否时再按一句判据：影响面说不清就升级出 Overview，跨仓需求一律升级（`00-流程总纲.md` §默认倾向）。
 - **Lean 路径读一页步骤顺序** `路径-lean.md`：它只定顺序与 Lean 特有的几条，每一步的判据在对应 skill 里，到那一步才读。走到一半命中升级条件时这一页当场失效，改走完整流程。
@@ -164,8 +164,8 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 - 把 skill 自带的 `ctx` 链接成**全局 `ctx` 命令**（`npm link`），随后实跑 `ctx --help` 并匹配签名串才报成功。链接失败、链完仍不在 PATH、PATH 上已有别人的同名 `ctx` 一律只降级为警告并打印 `node <skill>/scripts/ctx/src/cli.js <命令>` 兜底方式，**别人的同名命令绝不覆盖**；`--no-ctx-link` 跳过。Windows 上换项目重装时 `npm link` 会因全局命令目录里还留着上次那份 `ctx` 而报 `EEXIST`（unix 侧 npm 直接替换自己的符号链接，撞不出这条）：安装器捕获 npm 输出分辨出这一类，先判那个文件的归属——PATH 上跑得通且签名匹配，或 `npm root -g` 下的 `ctx` 包认得出是本体系的——确认是自己上次留下的才 `npm link --force` 覆盖成本次这份；判不出归属就不覆盖，改为打印该文件路径与删除方式。
 - 保持 [codegraph](https://github.com/colbymchenry/codegraph) 最新（缺失则 npm 全局安装，已有则用它自己的 `codegraph upgrade`；升级后 PATH 上那份仍落后于远端就退回 `npm install -g <包>@latest`，npm 也换不掉则告警本机装了多份副本），接线到 agent（默认项目级），并在 `.codegraph/` 不存在时建索引。整段任何失败只降级为警告，不影响已完成的 skill 安装；`--no-codegraph` 跳过。
 - 检查并安装用户级伴生 skill（当前两个：`agentic-principle` 与 `skill-principle`，装到 `--targets` 指定的用户级目录，默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`）：每次运行比对远端版本、更旧才更新；**没有 `metadata.version` 的 skill 按 `SKILL.md` 内容是否相同判**；本地是 symlink 或 git 工作区时只报告不覆盖；拉取失败降级为警告。`--no-companions`（同义 `--no-agentic`）跳过整段；`--companion-repo=<name>=<url>` 覆盖某个 skill 的来源仓库。
-- **升级 3.0 之前的安装时自动清理旧名字残留**：删除两个 skills 目录下的 `ai-dev-workflow`、`ai-prd` 与旧版本戳（符号链接只删链接本身）；把两个入口的旧标记块、`AGENTS.md` 的旧 Codex 约束块、`.gitignore` 的旧块改写成新名字，`collaboration` / `merge-gate` / `worktree-dir` 与 `docs/` 入库决定逐字带入、不再询问；只有旧 `mode` 的块由安装器推断协作面与合并方式并打印推断结果，新块不写 `mode`；全局 `ctx` 重链到 `dw-code-facts`。计划输出单列"旧版残留清理"一段，`--dry-run` 打印同样内容且磁盘无变化，第二次运行无残留、无改写。
-- 常用开关：`--dry-run` 预演不落盘、`--yes` 跳过交互确认、`--keep=<插件短名>` 保留某个插件并撤销此前写入的禁用与约束、`--no-plugins` 只装 skill、`--source-dir=<目录>` 用本地工作区源码（仅开发测试）。
+- **升级 3.0 之前的安装时自动清理旧名字残留**：删除目标 skills 目录（项目级为 `.agents/skills/`，全局为 `--targets` 所选目录）下的 `ai-dev-workflow`、`ai-prd` 与旧版本戳（符号链接只删链接本身）；把入口文件的旧标记块、`AGENTS.md` 的旧 Codex 约束块、`.gitignore` 的旧块改写成新名字，`collaboration` / `merge-gate` / `worktree-dir` 与 `docs/` 入库决定逐字带入、不再询问；只有旧 `mode` 的块由安装器推断协作面与合并方式并打印推断结果，新块不写 `mode`；全局 `ctx` 重链到 `dw-code-facts`。计划输出单列"旧版残留清理"一段，`--dry-run` 打印同样内容且磁盘无变化，第二次运行无残留、无改写。
+- 常用开关：`--dry-run` 预演不落盘、`--yes` 跳过交互确认、`--keep=<插件短名>` 保留某个插件并撤销此前写入的约束、`--no-plugins` 只装 skill、`--targets=<list|all>` 指定用户级工具目标、`--source-dir=<目录>` 用本地工作区源码（仅开发测试）。
 
 ### 文档治理与三层真相源
 
@@ -188,7 +188,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 **装进一个已有项目**：在目标项目根跑 `npx --yes git+https://github.com/weidwonder/dw-system.git .`。交互安装时，安装器可能先问 Codex 冲突技能怎么处理与 `docs/` 是否入库，再打印计划请你确认（`--yes` 一律取默认值、跳过这些提问），随后复制 skill、处理冲突插件、装伴生 skill、链 `ctx`、装 codegraph。装完后 Antigravity / Codex 等工具需**下次启动**才生效。想让本机所有项目共用一份，改跑 `npx --yes git+https://github.com/weidwonder/dw-system.git --global`（可用 `--targets` 选择工具）。
 
-**第一次唤起 workflow**。在项目里描述一个需求。如果没有标记块，skill 会问除你之外还有没有人一起开发，并给出一条合并方式建议供拍板。确认后先建并进入独立 worktree，再写两个入口的标记块，此后不再问。如果工作区尚无 `engineering-context/capability-registry.md`，运行 `ctx init` 建立代码事实层骨架。
+**第一次唤起 workflow**。在项目里描述一个需求。如果没有标记块，skill 会问除你之外还有没有人一起开发，并给出一条合并方式建议供拍板。确认后先建并进入独立 worktree，再写入 `AGENTS.md`（若项目已有 `GEMINI.md` 一并同步）的标记块，此后不再问。如果工作区尚无 `engineering-context/capability-registry.md`，运行 `ctx init` 建立代码事实层骨架。
 
 **做一次小改动**。描述需求后，如果 Triage 判定全否且影响面说得清，就走 Lean 一页。登记表有数据时先查卡片取事实，否则读源码，发现陷阱或跨模块约定时补卡，再写一页 Lean Change Spec。只改错别字、措辞、注释这类不改变可观察行为的微改，不写 Lean Change Spec、不过两道确认门，改完评审或登记积压后合并。兼容取舍与过稿由用户同批确认，命中大架构判据时另附业务语言摘要。实现后派子代理评审，完成文档归并，再按 `merge-gate` 自动合并和清理 worktree。待拍板的草稿及其引用材料按 `worktree开发纪律.md` §临时文件清理判据 保全。
 
@@ -229,9 +229,9 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 | 运行前提 | Node.js ≥20 + npm + Git；零第三方运行时依赖，无 build 步骤 |
 | 跨平台 | macOS / Linux / Windows 一致：全程 `node:path`、UTF-8、`os.tmpdir()`，无 bash-only 语法 |
 | 安装的原子性 | 源校验通过前不修改目标项目；失败时目标项目零改动，临时目录必清理 |
-| 幂等性 | 标记块、`.gitignore` 块、settings 合并重复安装不重复追加、不覆盖用户自己的键 |
+| 幂等性 | 标记块与 `.gitignore` 块重复安装不重复追加 |
 | 降级语义 | `ctx` 链接、codegraph、伴生 skill 三段的任何失败只降级为警告并给出兜底方式，不影响已完成的 skill 安装 |
-| 权限边界 | 冲突插件只在目标项目级禁用；用户级全局配置只有在用户明确选择时才改动 |
+| 权限边界 | 冲突技能只在目标项目 `AGENTS.md` 写入约束块；用户级全局配置只有在用户明确选择时才改动 |
 | 版本可回溯 | 每次版本变更合入 main 后打 annotated tag `v<版本>`，与 `dw-system/VERSION` 始终一致，供 `--ref=v<版本>` 锁版本安装 |
 | 上下文预算 | 唤起 skill 只读当次真正用得到的那一份；每个 skill 入口、单篇分册、注入标记块、仓库说明各有字节上限，超限先搬走、再压缩、最后才抬上限（上限值与实测以 `node --test test/doc-budgets.test.mjs` 的输出为准） |
 

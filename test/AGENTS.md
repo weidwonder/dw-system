@@ -44,7 +44,7 @@
 - `doc-budgets.test.mjs`：每份受管文本在 `doc-budgets.json` 的上限以内（单文件、类上限、索引单条行长、`AGENTS.md` 扣掉标记块）；清单点名的文件不存在、glob 零命中、清单出现判定逻辑不认识的顶层键也判红。红了按顺序处置：搬回它的家 → 压缩 → 经拍板人同意才抬上限并写理由。
 - `doc-index.test.mjs`：`docs/spec|plan|report` 每篇带 `lifecycle` 且取值在闭集内；`active` 的在 `index.md`，归档的在 `index-archive.md` 且不在现行索引；索引链接不断链。按文件路径匹配不按标题；`collectDocs()` MUST 保持递归。刻意不判"active 文档出现在归档索引"（那是指路不是收录）。
 - `gate-sync.test.mjs`：总纲门全景表的每个门名在 Lean 一页的 §顺序 表里字面在场；表行数与标题计数词一致。门名从总纲现场解析，不在测试里写死。红了通常是加了一道门没同步 Lean 一页。
-- `install-and-doc-governance.test.mjs`：安装器主干——Codex 约束块与全局卸载各失败路径目标零改动、`.gitignore` 标记块幂等、`--keep` 撤销旧约束、settings 损坏先中止、入口软链接三种情形、源获取与失败零改动、`docs` 入库决定只问一次；另守几条 skill 文本契约（三个文档目录、业务语言、worktree 全程）。
+- `install-and-doc-governance.test.mjs`：安装器主干——Codex 约束块与全局卸载各失败路径目标零改动、`.gitignore` 标记块幂等、`--keep` 撤销旧约束、已移除的 `--shared` 报错中止、入口软链接三种情形、源获取与失败零改动、`docs` 入库决定只问一次；另守几条 skill 文本契约（三个文档目录、业务语言、worktree 全程）。
 - `installer-legacy-upgrade.test.mjs`：旧名字安装升级——旧目录与旧戳删除、字段与入库决定逐字保留、新块不含 `mode`、二次运行零改写、`--dry-run` 字节不变、符号链接只删链接、旧名字只出现在 `LEGACY` 表内、ctx 归属判定认新旧两个 skill 路径段。
 - `installer-migration.test.mjs`：`VERSION` 是 x.y.z；`migrations/` 每份指南合法命名、含「需要的动作」、≤45 行；`VERSION` 不低于最高指南；无 stamp 的旧安装打印指南；全新安装写 stamp；同版本重装不提示。当前版本没有同名指南不算违规。
 - `npm-entrypoint.test.mjs`：`package.json` 的 `bin` / `files`、默认 ref 绑定自带 `VERSION`、显式 `--ref` 不回退、真打包到临时目录执行 `--help`。

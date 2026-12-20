@@ -19,9 +19,10 @@
 
 ### 不兼容
 
-- `install.mjs 项目级安装目录与入口文件` —— 旧：项目级将 skill 复制两份并在旧双入口间以旧入口优先同步标记块；新：项目级统一仅安装到 `.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用），入口以 `AGENTS.md` 为主，仅当目标项目已存在 `GEMINI.md` 时同步标记块与顶部提示块（不主动新建 `GEMINI.md`）；迁移：将旧入口中的项目级自定义规则合并至 `AGENTS.md`，删除不再使用的旧 skills 目录并重跑安装器（详见 `dw-system/migrations/5.0.0.md`）。
-- `install.mjs --global 与伴生 skill 全局目录` —— 旧：`--global` 与伴生 skill 默认写入旧用户级目录与 `~/.codex/skills/`；新：默认写入 Antigravity（`~/.gemini/config/skills/`）与 Codex（`~/.codex/skills/`），并新增 `--targets=<list|all>` 可扩展至 `zcode` / `opencode` / `workbuddy`；迁移：按所需工具重跑 `--global` 或 `--global --targets=all`。
-- `install.mjs --shared` —— 旧：传入 `--shared` 写入共享插件禁用配置文件；新：移除 `--shared` 选项及相关插件禁用/卸载逻辑（保留 Codex 冲突约束与 `--codex-conflicts` / `--keep` / `--no-plugins`），传入 `--shared` 以退出码 2 报错并提示迁移；迁移：从脚本或命令中删除 `--shared`。
+- `install.mjs 项目级与全局 skills 目录` —— 旧：项目级同时写入旧 skills 目录与 `.agents/skills/`，全局写入旧用户级目录与 `~/.codex/skills/`；新：项目级统一仅写入 `.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用），全局改为按 `--targets=<list|all>` 写入目标工具的用户级目录（默认 Antigravity `~/.gemini/config/skills/` 与 Codex `~/.codex/skills/`）；迁移：删除目标项目不再使用的旧 skills 目录并重跑安装器，全局用户按需清理旧用户级副本并重跑 `--global`（详见 `dw-system/migrations/5.0.0.md`）。
+- `install.mjs 规则入口文件（AGENTS.md / GEMINI.md）` —— 旧：项目级读写旧双入口文件并以旧入口优先收敛标记块；新：以 `AGENTS.md` 为唯一主入口，仅当目标项目已存在 `GEMINI.md` 时同步标记块与顶部提示块（不存在时不主动新建 `GEMINI.md`，两处不一致时以 `AGENTS.md` 为准）；迁移：将旧入口文件中的项目级自定义规则与标记块合并入 `AGENTS.md` 后重跑安装器。
+- `install.mjs --shared 与项目级插件禁用` —— 旧：默认写入项目级插件禁用 JSON 配置，传 `--shared` 改为写入提交进 git 的共享配置，全局模式卸载对应插件；新：移除 `--shared` 选项及该套插件禁用/卸载逻辑（保留 Codex 冲突约束与 `--codex-conflicts` / `--keep` / `--no-plugins`），传入 `--shared` 以退出码 2 报错并提示迁移；迁移：从命令与 CI 脚本中删除 `--shared`，并按需清理项目内旧 settings 文件。
+- `install.mjs 伴生 skill 默认安装目录` —— 旧：`agentic-principle` 与 `skill-principle` 默认安装至旧用户级目录与 `~/.codex/skills/`；新：按 `--targets` 安装至所选工具用户级目录（默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可扩展 `zcode` / `opencode` / `workbuddy`）；迁移：重跑安装器（可按需传 `--targets=all`），并自行清理旧用户级目录的遗留副本。
 
 ### 新增
 

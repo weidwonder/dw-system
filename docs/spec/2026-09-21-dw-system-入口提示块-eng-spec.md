@@ -10,6 +10,8 @@ authority_refs:
   - 'dw-workflow 标记块的既有行为：两入口都写、字段以 CLAUDE.md 为准（本次不动）'
 ---
 
+> **已归档（2026-12-20）｜lifecycle: superseded**：本文已被 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 取代。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
+
 # dw-system_技术 Spec — 入口文件的 dw-workflow 提示块
 
 > 本文按 RFC 2119 解释 MUST / MUST NOT / SHOULD / MAY。

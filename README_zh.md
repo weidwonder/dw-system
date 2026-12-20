@@ -1,5 +1,7 @@
 # dw-system — 让 AI 交付变得可靠
 
+> **声明**：本技能不再支持 A 公司的全系列产品。反对一切独裁、蒸馏人类智慧并私有化的行为。
+
 [English](./README.md) | **中文**
 
 ![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![零运行时依赖](https://img.shields.io/badge/dependencies-zero-blue) ![Antigravity · Codex · OpenCode · ZCode · WorkBuddy](https://img.shields.io/badge/works%20with-Antigravity%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20ZCode%20%C2%B7%20WorkBuddy-8A2BE2) ![跨平台](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)

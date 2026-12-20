@@ -11,6 +11,8 @@ authority_refs:
   - '注入标记块与 skill 文档里 skill 所在位置的说法覆盖全局安装'
 ---
 
+> **已归档（2026-12-20）｜lifecycle: superseded**：本文已被 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 取代。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
+
 # dw-system_技术 Spec — 全局安装（装到本机用户目录）
 
 ## 0. 阅读导引

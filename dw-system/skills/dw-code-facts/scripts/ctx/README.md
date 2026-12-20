@@ -23,7 +23,7 @@ cd <skill 根目录>/scripts/ctx && npm link      # 之后可直接 `ctx <命令
 npm rm -g ctx
 ```
 
-`<skill 根目录>` = `dw-code-facts` 的 `SKILL.md` 所在目录。项目级安装时位于 `.agents/skills/dw-code-facts/`，全局安装（`--global`）时位于所选工具的用户级 skills 目录（默认 `~/.gemini/config/skills/dw-code-facts/` 与 `~/.codex/skills/dw-code-facts/`）——用当前加载的那一份，**别写死其中一份**。
+`<skill 根目录>` = `dw-code-facts` 的 `SKILL.md` 所在目录。项目级安装时位于 `.agents/skills/dw-code-facts/`，全局安装（`--global`）时位于 `--targets` 所选工具的用户级 skills 目录（默认 `~/.gemini/config/skills/dw-code-facts/` 与 `~/.codex/skills/dw-code-facts/`，详见 `dw-code-facts/SKILL.md` §`ctx` 命令找不到时）——用当前加载的那一份，**别写死其中一份**。
 
 > **全局 `ctx` 指向最后一次安装的那份副本**（某个项目里的 `.agents/skills/`，或全局安装时首个目标目录里的那份；`npm link` 只有一个全局 bin）。这不影响使用：`ctx` 按**运行目录**去找 `engineering-context/`，所以一份命令服务所有项目。但它确实意味着多项目并存时，你敲的可能是别的项目里那份 ctx 的**代码**——版本差异导致行为可疑时，用上面的直接运行方式跑本项目这一份来对照。
 

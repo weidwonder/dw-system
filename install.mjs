@@ -186,7 +186,7 @@ function parseTargets(value) {
   for (const part of raw.split(',')) {
     const id = part.trim();
     if (!id) throw new Error(`--targets 包含空项（收到 "${value}"）；可选：${validIds} / all`);
-    if (id === 'all') return [...HARNESS_TARGETS];
+    if (id === 'all') throw new Error(`--targets 不能把 all 与其他项混写（收到 "${value}"）；请单独写 --targets=all 或只列目标名（${validIds}）`);
     const spec = HARNESS_TARGET_MAP.get(id);
     if (!spec) throw new Error(`--targets 包含未知目标 "${id}"；可选：${validIds} / all`);
     if (!seen.has(id)) {
@@ -1880,7 +1880,8 @@ async function main() {
   const globalInstall = readInstalledVersion(globalDirsAll, skills);
   if (globalInstall.stamped) {
     const stampedDirs = HARNESS_TARGETS
-      .filter(t => readVersionFile(path.join(homedir(), ...t.globalDir, VERSION_STAMP)))
+      .filter(t => [VERSION_STAMP, LEGACY.versionStamp]
+        .some(stamp => readVersionFile(path.join(homedir(), ...t.globalDir, stamp))))
       .map(t => `~/${t.globalDir.join('/')}`);
     console.log(`\n  本机另有全局安装 v${globalInstall.version}（${stampedDirs.join('、')}）：同名 skill 两份并存时哪份生效由对应工具决定，建议只保留一种`);
   }

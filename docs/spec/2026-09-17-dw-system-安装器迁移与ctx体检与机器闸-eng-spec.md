@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-12'
+last_confirmed: '2026-12-20'
 authority_refs:
   - '安装器的名字常量与旧名字残留清单（LEGACY）'
   - '安装器升级旧安装的卸载与改写顺序'
@@ -80,7 +80,7 @@ authority_refs:
 | FR-001 | 安装器的包内目录、默认仓库地址、包名与命令名、版本戳文件名、三处标记块的起止行、入库决定行前缀、`ctx` 归属的 skill 名、注入片段所在 skill，全部使用新名字（§2.1）。 |
 | FR-002 | 安装器 MUST 用一张 LEGACY 表集中登记全部旧名字（§2.1），旧名字 MUST NOT 散落在其它位置。 |
 | FR-003 | 已装版本按"新戳 → 旧戳 → 旧 skill 目录存在则 1.0.0 → 新 skill 目录存在则 1.0.0 → 全新安装"判定。 |
-| FR-004 | 升级时 MUST 删除两个 skills 目录下 LEGACY 登记的旧 skill 目录与旧戳；删除发生在用户确认之后、复制新 skill 之前。 |
+| FR-004 | 升级时 MUST 删除目标 skills 目录下 LEGACY 登记的旧 skill 目录与旧戳（5.0.0 起项目级仅维护 `.agents/skills/`，全局为 `--targets` 所选目录，见 `2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md`）；删除发生在用户确认之后、复制新 skill 之前。 |
 | FR-005 | 标记块：新块优先，无新块才读旧块；字段值原样带入；旧块里的 `mode` 只用于现有推断，新块 MUST NOT 含 `mode`；写入新块的同一次写入里删除该入口的旧块；打印改写前后的字段行对照。 |
 | FR-006 | Codex 冲突约束块：任何模式下都删除旧块；新块按现有模式逻辑写或不写。 |
 | FR-007 | `.gitignore` 块：入库决定按"新块 → 旧块"读取，读到即不发问；旧块删除；新块列新 skill 目录与新戳。 |
@@ -135,11 +135,11 @@ authority_refs:
   "files":   { "<仓库相对路径>": <字节上限> },
   "classes": [ { "glob": "<模式>", "max": <字节上限>, "note": "<一句话>" } ],
   "lines":   [ { "file": "<路径>", "entryPattern": "<正则>", "maxBytes": <单条上限> } ],
-  "blockExcluded": { "file": "CLAUDE.md", "start": "<!-- dw-workflow:start -->", "end": "<!-- dw-workflow:end -->" }
+  "blockExcluded": { "file": "AGENTS.md", "start": "<!-- dw-workflow:start -->", "end": "<!-- dw-workflow:end -->" }
 }
 ```
 
-`files` 优先于 `classes`；同一文件被多个 `classes` 命中取最先一条。清单顶层键是闭集，现行形态以 `docs/spec/2026-10-08-dw-system-执行层补强与体积闸收窄-eng-spec.md` 为准。
+`files` 优先于 `classes`；同一文件被多个 `classes` 命中取最先一条。清单顶层键是闭集，现行形态以 `docs/spec/2026-10-08-dw-system-执行层补强与体积闸收窄-eng-spec.md` 与 `2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md`（5.0.0 起 `blockExcluded.file` 为 `AGENTS.md`）为准。
 
 ## 3. 接口契约
 
@@ -190,7 +190,7 @@ authority_refs:
 
 1. 只读阶段（全部发生在任何写入之前，任何一步抛错都不留半截改动）：解析两个入口的新块与旧块 → 解析 `.gitignore` 新块与旧块 → 判定已装版本 → 扫描两个 skills 目录里的 LEGACY 目录与旧戳 → 汇成残留清单。
 2. 打印计划（含残留清单与迁移指南）→ `--dry-run` 到此结束。
-3. 确认后按序写入：删旧 skill 目录与旧戳 → 复制新 skill、写新戳 → `.gitignore`（同一次写入里删旧块、并入新块）→ Claude 设置 → Codex 约束（删旧块，再按模式处理新块）→ 标记块（每个入口同一次写入里删旧块、并入新块；两入口同一实体文件时只写一次）→ 伴生 skill → `ctx` → 代码图谱。
+3. 确认后按序写入：删旧 skill 目录与旧戳 → 复制新 skill、写新戳 → `.gitignore`（同一次写入里删旧块、并入新块）→ Codex 约束（删旧块，再按模式处理新块）→ 标记块（每个需同步入口同一次写入里删旧块、并入新块；两入口同一实体文件时只写一次）→ 伴生 skill → `ctx` → 代码图谱。（5.0.0 起已移除旧插件设置段，以 `2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 为准。）
 
 同一入口的"删旧块 + 并入新块"MUST 在内存里合成最终文本后一次写出，MUST NOT 分两次写文件。
 
@@ -232,7 +232,7 @@ new    = found − base ;  fixed = base − found
 ## 6. 安全 / 不变量
 
 ```
-Invariant 1: 安装器只删除 <目标>/.claude/skills/ 与 <目标>/.agents/skills/ 下、名字逐字等于 LEGACY 登记项的条目。
+Invariant 1: 安装器只删除目标 skills 目录（5.0.0 起项目级为 <目标>/.agents/skills/，全局为 --targets 所选目录）下、名字逐字等于 LEGACY 登记项的条目。
 - 强制机制：删除路径由"固定父目录 + LEGACY 常量"拼出，不接受任何外部输入；删除前校验解析后的路径仍以父目录为前缀。
 - 违反时：抛错中止。
 

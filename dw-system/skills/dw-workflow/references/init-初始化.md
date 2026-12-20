@@ -14,7 +14,7 @@
    ... collaboration="solo|team" merge-gate="direct|pr" worktree-dir="./.worktrees/" ...
    <!-- dw-workflow:end -->
    ```
-   - 任一入口的块内有 `collaboration`：不是初始化。读出字段走路由，按 §幂等规则 把同一标记块同步到另一入口，不再询问。
+   - 任一入口的块内有 `collaboration`：不是初始化。读出字段走路由，按 §幂等规则 收敛入口（必要时同步到另一入口，不主动新建 `GEMINI.md`），不再询问。
    - 入口路由表判为「3.0 之前版本写的块」：也不是初始化，按路由表那一行处置。
    - 两个入口都没有块：继续第 2 步。
 
@@ -54,7 +54,7 @@
 
 5a. **写顶部提示块**（与第 5 步同一次落盘）：把 `assets/config-snippets/hint.md` 的块内内容用 `<!-- dw-workflow:hint:start -->` / `<!-- dw-workflow:hint:end -->` 包住，写进入口文件最前面，原内容整体下移、一字不改。它只告诉下一个零上下文 agent 动手前先加载 `dw-workflow`，规则不在提示块里展开。片段读不到时本次不写提示块、不自拟正文，流程继续。
 
-   写进哪些入口，看第 5 步落盘之前项目根的状态：`AGENTS.md` 与 `GEMINI.md` 都在就都写；只有其中一个在就只写它；两个都不在只写 `AGENTS.md`。不为写提示块而创建第二个入口文件。两个入口解析到同一实体文件时只写一次。安装器维护已有标记块的项目时用 `install.mjs` 里同一套判据，两边 MUST NOT 各写一套。
+   写进哪些入口，看第 5 步落盘之前项目根的状态：`AGENTS.md` 与 `GEMINI.md` 都在就都写；只有其中一个在就只写它；两个都不在只写 `AGENTS.md`。落盘前仅有 `GEMINI.md` 时，被第 5 步新创建的 `AGENTS.md` 只带标记块；不为写提示块而创建第二个入口文件。两个入口解析到同一实体文件时只写一次。安装器维护已有标记块的项目时用 `install.mjs` 里同一套判据，两边 MUST NOT 各写一套。
 
 5b. **建代码事实层骨架**（幂等，在 worktree 内执行）：第 3 步查到项目根下没有 `engineering-context/capability-registry.md` 时，在 worktree 内的项目根跑：
 
@@ -73,7 +73,7 @@
 ## 幂等规则（重要）
 
 - 只更新标记块内的内容，不重复追加：标记块已存在就替换块内、保留块外一切；不存在才追加新块。
-- **两个入口收敛**：当 `AGENTS.md` 与 `GEMINI.md` 并存时，只有一个入口有标记块就同步到另一个；两边字段不一致时以 `AGENTS.md` 为准同步到 `GEMINI.md`。这与安装器 `install.mjs` 是同一套判据，两边 MUST NOT 各写一套。同步会改掉另一入口已有的显式 `collaboration` 或 `merge-gate` 值时，MUST 告诉用户被覆盖的是什么，否则他明确配过的设置被静默改掉而不自知：
+- **两个入口收敛**（与 `install.mjs` 同一套判据，两边 MUST NOT 各写一套）：① 仅有 `AGENTS.md`、无 `GEMINI.md` 时只维护 `AGENTS.md`，MUST NOT 新建 `GEMINI.md`；② 仅有 `GEMINI.md` 带标记块、无 `AGENTS.md` 时新建 `AGENTS.md` 并同步；③ 两者并存时仅一方有块则同步到另一方，两边字段不一致时以 `AGENTS.md` 为准同步到 `GEMINI.md`。同步会改掉另一入口已有的显式 `collaboration` 或 `merge-gate` 值时，MUST 告诉用户被覆盖的是什么，否则他明确配过的设置被静默改掉而不自知：
 
   > 另外，`GEMINI.md` 里原本写着「<原值的业务语言说法>」，已按 `AGENTS.md` 的声明统一成上面这两项。如果原来那个才是对的，现在说一声，我改回去。
 

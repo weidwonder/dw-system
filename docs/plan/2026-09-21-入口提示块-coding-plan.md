@@ -1,12 +1,14 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md'
+archived: '2026-12-20'
 last_confirmed: '2026-09-21'
 authority_refs:
   - 'install.mjs：WORKFLOW_HINT_START / WORKFLOW_HINT_END 与提示块写入点'
   - 'dw-workflow/assets/config-snippets/hint.md：提示块正文'
 ---
+
+> **已归档（2026-12-20）｜lifecycle: superseded**：本文已被 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 取代。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
 
 # 入口提示块 Coding Plan
 

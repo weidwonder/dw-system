@@ -160,13 +160,36 @@ test('全局安装支持 --targets=all 装入全部 5 个 harness 用户级目�
   })
 })
 
-test('全局安装传入未知 --targets 值时报错退出且零写入', () => {
-  withSandbox('targets-bad', ({ home, cwd }) => {
-    const result = runGlobal(home, cwd, '--yes', '--targets=agy,unknown-tool', ...safeFlags)
-    assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /--targets 包含未知目标/)
-    assert.equal(existsSync(path.join(home, '.gemini')), false)
+test('全局安装支持 --targets=zcode,opencode 仅装入指定子集且不触碰默认目录', () => {
+  withSandbox('targets-subset', ({ home, cwd }) => {
+    const result = runGlobal(home, cwd, '--yes', '--targets=zcode,opencode', ...safeFlags)
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    for (const dir of [
+      path.join(home, '.zcode', 'skills'),
+      path.join(home, '.config', 'opencode', 'skills'),
+    ]) {
+      assert.equal(readFileSync(path.join(dir, 'dw-system.version'), 'utf8').trim(), sourceVersion, dir)
+      assert.ok(existsSync(path.join(dir, 'dw-workflow', 'SKILL.md')), dir)
+    }
+    for (const untouched of [
+      path.join(home, '.gemini', 'config', 'skills'),
+      path.join(home, '.codex', 'skills'),
+      path.join(home, '.workbuddy', 'skills'),
+    ]) {
+      assert.equal(existsSync(untouched), false, `未指定的 ${untouched} 不应被写入`)
+    }
   })
+})
+
+test('全局安装传入未知或混写 --targets 值时报错退出、列出合法目标且零写入', () => {
+  for (const bad of ['agy,unknown-tool', 'all,unknown-tool', 'all,']) {
+    withSandbox('targets-bad', ({ home, cwd }) => {
+      const result = runGlobal(home, cwd, '--yes', `--targets=${bad}`, ...safeFlags)
+      assert.notEqual(result.status, 0, bad)
+      assert.match(result.stderr, /agy \/ codex \/ zcode \/ opencode \/ workbuddy/, bad)
+      assert.equal(existsSync(path.join(home, '.gemini')), false)
+    })
+  }
 })
 
 test('全局安装只清理 LEGACY 登记的旧目录与旧戳并保留他人 skill', () => {

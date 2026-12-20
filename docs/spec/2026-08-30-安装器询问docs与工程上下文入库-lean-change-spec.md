@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-09-17'
+last_confirmed: '2026-12-20'
 authority_refs:
   - '安装器在交互安装时问一次 docs/ 与 engineering-context/ 是否提交进 git'
   - '决定以 # dw-system:project-docs-in-git=yes|no 记在 .gitignore 标记块内，重装沿用不再问'
