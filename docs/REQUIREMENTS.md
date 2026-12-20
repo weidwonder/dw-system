@@ -1,6 +1,6 @@
 ---
 lifecycle: active
-last_confirmed: '2026-12-17'
+last_confirmed: '2026-12-20'
 authority_refs:
   - '交付单元：八个 dw-* skill + ctx CLI + 原型工具 + 安装器，装进目标项目的是 .claude/skills/ 与 .agents/skills/ 两份；--global 装进 ~/.claude/skills/ 与 ~/.codex/skills/'
   - '两条总纲：一个事实只有一个家；规范文本有体积上限，超限先搬走、再压缩、最后才抬上限'
@@ -26,6 +26,7 @@ authority_refs:
   - '不含可执行代码的纯 skill 改动 PRD 即 spec，跳过 Overview / 技术 spec / coding plan'
   - '代码评审门的两条通路：够小的改动可登记 Review-Deferred trailer 积压到下一次门，基点为可移动的 reviewed-through tag'
   - '配套测试不单独构成程序代码面，与 skill 文档面同时命中时只跑 skill 原则轴 + 规范轴'
+  - '写方案前必读目标仓库架构真相源与项目级架构红线（Step 1 / Lean 第 3 步），以及 A 规范轴核对架构边界与项目级架构红线的 P0/P1 分级'
 documentRole: 'primary-prd'
 sourceOfTruth: true
 ---
@@ -103,7 +104,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 - **Step 0 Triage 分流**：先判是不是**微改**——不改变任何可观察行为的改动（错别字、措辞、注释、格式、规则命题不变的文档重组），拿不准按非微改处理。微改免兼容取舍确认门与 spec 过稿门、不写 Lean Change Spec，仍要建 worktree、做基础验证、在 CHANGELOG 写一条，代码评审门可登记积压（`00-流程总纲.md` §微改）。其余改动按 §Step 0 的判定问题过一遍，全否走一页 Lean Change Spec 直接实现，任一为是升级回完整流程。全否时再按一句判据：影响面说不清就升级出 Overview，跨仓需求一律升级（`00-流程总纲.md` §默认倾向）。
 - **Lean 路径读一页步骤顺序** `路径-lean.md`：它只定顺序与 Lean 特有的几条，每一步的判据在对应 skill 里，到那一步才读。走到一半命中升级条件时这一页当场失效，改走完整流程。
 - **写方案与写代码都守设计原则** YAGNI / KISS / DRY / LoD：没有需求对应的抽象、开关、配置项不写；每个新引入的层或概念在 spec 里写出它解决的具体问题；定义与冲突时的取舍顺序在 `dw-workflow` 的 `实现纪律.md` §设计原则，spec 自检清单与评审门规范轴按它判。
-- **写方案前必读架构真相源与项目红线**：目标仓库存在 `docs/ARCHITECTURE.md` 或入口文件 `CLAUDE.md` / `AGENTS.md` 标记块外声明的项目级架构红线（或其指向的架构真相源）时，完整流程 Step 1 与 Lean 第 3 步在写 Overview / spec 前先读并遵守，冲突不静默绕过（`dw-workflow` 的 `步骤-1-7-设计与实现.md` §Step 1、`路径-lean.md` §顺序）；代码评审门的规范轴核对本次改动是否违背这些架构边界与红线，突破硬红线或边界违约报 P0，偏离一般架构约定报 P1，已在 spec 中获拍板人确认调整的边界除外（`dw-review-gate` 的 `评审轴.md` §评审轴）。
+- **写方案前必读架构真相源与项目级架构红线**：目标仓库存在架构真相源（`docs/ARCHITECTURE.md`，或从 `README` / `docs/index.md` ≤2 跳可达的架构节或文档）或项目根入口文件 `CLAUDE.md` / `AGENTS.md` 标记块外声明的项目级架构红线（或其指向的架构文档）时，完整流程 Step 1 与 Lean 第 3 步在写 Overview / spec 前先读并遵守，冲突不静默绕过，确需调整的经拍板人确认并落盘到 spec（或 Overview / 纯 skill 改动记入 PRD 或改动清单），准出门同步架构真相源及对应入口红线（`dw-workflow` 的 `步骤-1-7-设计与实现.md` §Step 1、`路径-lean.md` §顺序）；代码评审门的规范轴核对本次改动是否违背这些架构边界与红线，违背项目级架构硬红线或架构边界违约报 P0，偏离一般架构约定报 P1，已获拍板人确认调整的边界或红线除外（`dw-review-gate` 的 `评审轴.md` §评审轴）。
 - **完整路径**走 Overview → 技术 spec → coding plan → 编码 → 测试；含 AI/LLM 功能时叠加 `AI-LLM-overlay.md` 的运行期 AI 契约，判定为 Agentic 应用时另加载外部伴生 skill `agentic-principle`。
 - 门禁贯穿两条路径，**Lean 不豁免**（微改的豁免只有上面两道确认门），位置见 `00-流程总纲.md` 的流程总览图：
   - **工作区隔离门**（skill `dw-worktree`）。任何文件落盘前 MUST 先过隔离门，门前只允许在本任务目录写临时产物，详见 `worktree开发纪律.md` §工作区隔离门 与 `worktree开发纪律.md` §临时文件。

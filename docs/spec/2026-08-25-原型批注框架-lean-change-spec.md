@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-04'
+last_confirmed: '2026-12-20'
 authority_refs:
   - 'ui-prototype.html 的分区标记：THEME / DESIGN-SYSTEM / ICONS / ANNO-FRAMEWORK:CSS / ANNO-FRAMEWORK:JS / SCREENS / PROJECT-THEME / ANNOTATIONS（2026-08-27 起另加 SCREEN-SCRIPT 与 CUSTOM-JS 两个，见 2026-08-27-原型注解分层与文档日期前缀-eng-spec.md）'
   - '插槽的逐字原文（preview.mjs 的 SLOTS 探针）与容器实际文本的一致性'

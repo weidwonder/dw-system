@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-17'
+last_confirmed: '2026-12-20'
 authority_refs:
   - 'dw-prd 原型容器的批注框架界面（anno.js 与 anno.css）：未填写批注人姓名时的提醒交互与样式'
 ---

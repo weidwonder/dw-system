@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-26'
+last_confirmed: '2026-12-20'
 authority_refs:
   - 'test/doc-budgets.json 的清单形态（files / classes / lines / blockExcluded，不再有 totals）'
   - 'dw-review-gate 忠实轴的职责与偏离类型口径'

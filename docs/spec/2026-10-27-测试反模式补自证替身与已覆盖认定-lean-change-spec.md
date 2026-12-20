@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-27'
+last_confirmed: '2026-12-20'
 authority_refs:
   - 'dw-workflow test-spec.md 模板 §纪律：设计与落码时要避开的测试反模式'
   - 'dw-workflow 测试资产纪律.md §3：一个场景或一条需求什么情况下才算已覆盖'
