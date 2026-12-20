@@ -10,7 +10,7 @@
 
 ## 想做的功能
 
-- 2026-08-27 ｜ dw-workflow ｜ 目前流程默认由本工具自身派发子代理执行 Step 7 编码，未提供"改用其他 AI coding 工具（codex / claude code / grok 等）执行编码"的选项；想在流程起始（Triage 之前或路由阶段）询问用户本次编码由谁派发，若指定外部工具，则 Step 6 Coding Plan 产出后、正式编码前须先让该外部工具 review spec 与 coding plan、有卡点则打回主代理调整，通过后再执行编码，编码完成后仍回到主代理走既有「代码评审门」；需理清与已有 `codex:codex-rescue` / `grok-build:grok-delegate` 等伴生技能委派机制的关系，避免另起一套重复的委派通道
+- 2026-08-27 ｜ dw-workflow ｜ 目前流程默认由本工具自身派发子代理执行 Step 7 编码，未提供"改用其他 AI coding 工具（codex / agy / grok 等）执行编码"的选项；想在流程起始（Triage 之前或路由阶段）询问用户本次编码由谁派发，若指定外部工具，则 Step 6 Coding Plan 产出后、正式编码前须先让该外部工具 review spec 与 coding plan、有卡点则打回主代理调整，通过后再执行编码，编码完成后仍回到主代理走既有「代码评审门」；需理清与已有 `codex:codex-rescue` / `grok-build:grok-delegate` 等伴生技能委派机制的关系，避免另起一套重复的委派通道
 - 2026-09-03 ｜ 代码事实层 ｜ `engineering-context/probe-set.md` 六行全是模板占位，`ctx probe` 恒报 NO-PROBE（退出码 1）——B 类四道零上下文交接题（`requirement-reachable` / `architecture-reachable` / `implementation-usable` / `rationale-traceable`）从未填过，防腐门禁实际不在岗。存量缺口，2026-09-03 的评审门 D 文档轴报出
 - 2026-08-26 ｜ dw-prd ｜ 原型的**写侧** token 负载仍未收窄：`slot --set screens` 一次替换整个 `SCREENS` 区，多屏原型改一屏也要把全部屏重写一遍，没有「只改第 N 屏」的粒度。2026-08-27 的 `extract` 与框架外置解决的是**读侧**（读一份原型从 85KB 降到约 11KB）与容器的维护成本，**产物字节数不变、写侧未触及**——原条目里「按屏拆分产出、`slot` 之外再收窄写入粒度」那一半仍然待做
 - 2026-08-26 ｜ ctx ｜ `ctx probe` 的"按权威面自动触发重扫"CI hook 仍待接，现在只能在 CI 发布或里程碑节点显式跑一次
@@ -18,12 +18,12 @@
 ## 待澄清的问题
 
 - 2026-09-17 ｜ 跨模块 ｜ 架构真相源由谁承载待拍板（README 加〈架构与边界〉节，或由地图卡 `engineering-context/cards/dw-system.md` 承担）；拍板之前 `architecture-reachable` 与 `implementation-usable` 两道题没有可指的输入，从未真跑（`probe-set.md` 仍是占位行一事见〈想做的功能〉2026-09-03 那条）
-- 2026-08-26 ｜ 文档 ｜ 根 CLAUDE.md §版本管理 里"四条既有断言无条件要求当前 VERSION 有同名迁移指南"的记载与实际代码不符，那四条在 2.5.0 已改成条件式，需确认这段描述怎么收敛
+- 2026-08-26 ｜ 文档 ｜ 根 AGENTS.md §版本管理 里"四条既有断言无条件要求当前 VERSION 有同名迁移指南"的记载与实际代码不符，那四条在 2.5.0 已改成条件式，需确认这段描述怎么收敛
 
 ## 已知风险
 - 2026-09-17 ｜ 机器闸 ｜ Windows 主机（10.14.0.60）上四条依赖 `npm` 的测试稳定失败：`codegraph` 全局安装、`ctx-link` 的 npm link 与 EEXIST 两例、`npm-entrypoint` 的打包启动；2.17.0 基线在同一台机器上同样失败，与 3.0 无关。测试已按 win32 写了 `.cmd` shim，疑是非交互 ssh 会话里 `npm.cmd` 的解析与 PATH 差异，待在该机器的交互终端里复现定位
 
-- 2026-08-26 ｜ 安装器 ｜ 全局 `ctx` 命令指向最后一次安装的那个项目里的副本，该项目被删除或移动后全局命令会失效；目前兜底是文档里那条 `node <skill>/scripts/ctx/src/cli.js` 的调用方式。只用 `--global` 安装时全局 `ctx` 落在 `~/.claude/skills/`，不随项目删除失效；之后再做一次项目级安装又会改指向那个项目
+- 2026-08-26 ｜ 安装器 ｜ 全局 `ctx` 命令指向最后一次安装的那个项目里的副本，该项目被删除或移动后全局命令会失效；目前兜底是文档里那条 `node <skill>/scripts/ctx/src/cli.js` 的调用方式。只用 `--global` 安装时全局 `ctx` 落在首个选定全局目标目录，不随项目删除失效；之后再做一次项目级安装又会改指向那个项目
 - 2026-08-26 ｜ 安装器 ｜ codegraph 与两个伴生 skill（`agentic-principle` / `skill-principle`）是外部仓库，上游改名、改命令或下线会让安装器这两段静默降级为警告，使用者可能不知道自己没拿到检索加速面与伴生 skill
 
 ## 技术欠账

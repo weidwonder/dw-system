@@ -4,7 +4,7 @@
 // `dw-prose` 的完整命题规则判；本闸只保证"没有一份含规范词的规范文件无声消失"。逐节登记去向
 // 会把精简本身变成先改清单的维护负担，所以本闸不再逐节核对。
 //
-// 受管文件：skills 树下的 markdown 与仓库根 CLAUDE.md（见 SKILL_TREES）。
+// 受管文件：skills 树下的 markdown 与仓库根 AGENTS.md（见 SKILL_TREES）。
 // 去向清单：`docs/report/*规范去向清单.md` 里表头为 `| 原位置 | 去向 | 说明 |` 的表。
 //   原位置  `<路径>`（整份文件） | `<前缀>/**`（整棵子树） | `<路径> § <标题>`（小节行：可以写，本闸只解析不核对，也不算覆盖整份文件）
 //   去向    `<路径>` | `<路径> § <标题>` | `<前缀>/**` | `并入 <路径>[ § <标题>]` | `删除`（说明列 MUST 非空）
@@ -17,7 +17,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const SKILL_TREES = [/^ai-dev-system\/skills\/.+\.md$/, /^dw-system\/skills\/.+\.md$/, /^CLAUDE\.md$/]
+const SKILL_TREES = [/^ai-dev-system\/skills\/.+\.md$/, /^dw-system\/skills\/.+\.md$/, /^AGENTS\.md$/]
 const NORMATIVE = /\b(MUST|SHOULD)\b/
 
 const git = args =>

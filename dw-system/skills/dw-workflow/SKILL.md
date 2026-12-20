@@ -39,11 +39,11 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 ## 路由（每次唤起先做；只读、只对话，不落盘）
 
 1. **探测代码图谱**：项目根下 `.codegraph/codegraph.db` 存在（按项目根解释，不按 cwd）就记下，要做结构检索时读 `dw-code-facts` 的 `graph.md`。探测不到或失败按没有算，不阻断流程。本步 MUST NOT 探测 `engineering-context/`：它是必备资产，缺骨架在隔离门内补建。
-2. **读标记块**：项目根 `CLAUDE.md` 与 `AGENTS.md` 两个入口都读（以 `CLAUDE.md` 为准），取 `<!-- dw-workflow:start/end -->` 内的 `collaboration` / `merge-gate` / `worktree-dir`。
+2. **读标记块**：读项目根 `AGENTS.md`（若项目根已有 `GEMINI.md` 也一并读，以 `AGENTS.md` 为准），取 `<!-- dw-workflow:start/end -->` 内的 `collaboration` / `merge-gate` / `worktree-dir`。
 
    | 读到什么 | 怎么办 |
    |---|---|
-   | 有 `collaboration` | 直接用；另一入口缺块或不一致时按 `references/init-初始化.md` §幂等规则 补齐，并说一句被覆盖的是什么 |
+   | 有 `collaboration` | 直接用；另一需同步的入口缺块或不一致时按 `references/init-初始化.md` §幂等规则 收敛，并说一句被覆盖的是什么 |
    | 只有旧名字的块 `<!-- ai-dev-workflow:start -->` | 项目装的是 3.0 之前的版本。MUST 停下，请用户在项目根重跑安装命令（安装器自动迁移字段并清理旧残留），不要手工改写标记块或按旧块继续 |
    | 两个入口都无块 | 初始化：读 `references/init-初始化.md`，先跑 `references/环境冲突扫描.md` |
    | 有块但读不到 `collaboration`（被截断、误删） | 按 `references/init-初始化.md` §幂等规则 当块损坏重建，字段按初始化的提问重新确认 |

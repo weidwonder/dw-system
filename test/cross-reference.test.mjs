@@ -7,7 +7,7 @@
 //   ①`代码评审纪律.md` 指向 `SKILL.md` 的「触发提示」引用块——那个块早被删了；
 //   ②`00-流程总纲.md` 写「`路径-lean.md` §Lean 特有的提醒」——真实标题是 `## 15. Lean 特有的四个提醒`。
 // 两条都是**机械可判**的：目标文件在不在、目标标题有没有，一条 linter 就能查全量，而子代理
-// 只看它这次读到的那部分。判据见 CLAUDE.md §改动时注意「同一类问题被报到第二次，就该有一条
+// 只看它这次读到的那部分。判据见 AGENTS.md §改动规则「同一类问题被报到第二次，就该有一条
 // 机器闸接手」。
 //
 // ── 一、收哪些引用形态（宁可少收，MUST NOT 模糊匹配）────────────────────────────────
@@ -178,12 +178,12 @@ const relPosix = (abs) => path.relative(repoRoot, abs).split(path.sep).join('/')
 
 // 除 skill 目录外，**治理类活文档**也在扫描面内：它们描述 skill 的结构、给出"改这条链路
 // 要同改哪几处"的指引，读者会照着里面的 §小节名 跳。skill 里改了小节名而这里没跟上，得到的
-// 是一条指向不存在小节的死引用——2026-09-03 的评审门上，`CLAUDE.md` 的这类死引用被四条轴
+// 是一条指向不存在小节的死引用——仓库根入口文件的这类死引用此前曾被多条轴
 // 各自独立报了一次，正是"同一类问题被报到第二次就该有闸接手"的判据（`代码评审纪律.md` §门禁）。
 //
 // **`docs/spec` `docs/plan` `docs/report` 刻意不在扫描面内**：那些是带日期的历史快照，
 // 按 `文档治理.md` 的「存量不批量改名」保留写作当时的说法，把它们算进来会把历史记载判成缺陷。
-const GOVERNANCE_DOCS = ['CLAUDE.md', 'AGENTS.md', 'docs/index.md', 'docs/REQUIREMENTS.md', 'docs/TODO.md']
+const GOVERNANCE_DOCS = ['AGENTS.md', 'docs/index.md', 'docs/REQUIREMENTS.md', 'docs/TODO.md']
   .map((rel) => path.join(repoRoot, ...rel.split('/')))
   .filter((abs) => existsSync(abs))
 

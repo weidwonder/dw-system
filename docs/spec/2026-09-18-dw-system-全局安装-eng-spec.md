@@ -1,7 +1,7 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md'
+archived: '2026-12-20'
 last_confirmed: '2026-09-18'
 authority_refs:
   - '安装器命令行：新增 --global 及它与项目级选项的互斥规则'
@@ -10,6 +10,8 @@ authority_refs:
   - '全局安装下 ctx 全局链接指向用户级副本、codegraph 全局接线且不建索引'
   - '注入标记块与 skill 文档里 skill 所在位置的说法覆盖全局安装'
 ---
+
+> **已归档（2026-12-20）｜lifecycle: superseded**：本文已被 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 取代。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
 
 # dw-system_技术 Spec — 全局安装（装到本机用户目录）
 

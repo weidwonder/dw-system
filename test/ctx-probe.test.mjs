@@ -575,7 +575,7 @@ test('loadProbes 解析交接题型的探针行（含 authority_refs 列）', ()
 });
 
 test('ctx init 生成的 probe-set 骨架含全部六个机器可判题型（防 stub 漂移）', () => {
-  // 根 CLAUDE.md 的硬约定：assets/context-layer/probe-set.md 与 commands.js 的 PROBE_STUB 必须同步。
+  // 根 AGENTS.md 的硬约定：assets/context-layer/probe-set.md 与 commands.js 的 PROBE_STUB 必须同步。
   // 骨架里若漏了交接题型，用户按脚手架起步就永远拿不到零上下文交接门禁。
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-probe-stub-'));
   try {

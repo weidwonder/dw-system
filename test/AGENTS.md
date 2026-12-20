@@ -34,17 +34,17 @@
 - `codegraph.test.mjs`：安装器的 codegraph 段（未装→npm 装、有新版→`upgrade`、已最新跳过、盲升不谎报、升级未生效→退回 npm、npm 也换不掉→告警本机有多份副本、退回过 npm 不再退第二次、太旧退回 npm、已有索引不重建、`init` 没建成补 `index`、`--codegraph-location`、`--no-codegraph`、`--dry-run`、失败只警告）。全程假 CLI。
 - `companion-skill.test.mjs`：伴生 skill 装到用户级两个入口、不进目标项目；已最新跳过、有新版更新、symlink 与 git 工作区不覆盖、远端不可达降级、无版本号的按内容判；`COMPANION_SKILLS` 指向真实仓库与子目录。红了通常是改了 `COMPANION_SKILLS` 或参数名。
 - `counter-word.test.mjs`：受检计数词只出现在权威文件与豁免目录；权威映射有效；豁免路径真实存在。红了通常是往别处写回了数字。
-- `cross-reference.test.mjs`：skills 树与 `CLAUDE.md`、`AGENTS.md`、`docs/index.md`、`docs/REQUIREMENTS.md`、`docs/TODO.md` 里每条 `` `x.md` §y `` 的目标文件与小节都存在；另有一条守"抽取本身没有静默失效"；不带 `§` 的 `<skills 根>/…​.md` 纯文件指针另查目标文件存在。红了通常是改了标题或搬了文件没改引用方。MUST NOT 靠放宽 `STOP_CHARS` 或扩 `EXEMPT_TARGETS` 变绿。
+- `cross-reference.test.mjs`：skills 树与 `AGENTS.md`、`docs/index.md`、`docs/REQUIREMENTS.md`、`docs/TODO.md` 里每条 `` `x.md` §y `` 的目标文件与小节都存在；另有一条守"抽取本身没有静默失效"；不带 `§` 的 `<skills 根>/…​.md` 纯文件指针另查目标文件存在。红了通常是改了标题或搬了文件没改引用方。MUST NOT 靠放宽 `STOP_CHARS` 或扩 `EXEMPT_TARGETS` 变绿。
 - `ctx-cards.test.mjs`：`cards.js` 解析层——`loadCards`、`loadRegistry`（按表头名取列、最小三列、跳占位行、认中文表头「能力」、认 GFM 分隔行）、`diagnoseRegistry` 把各种"读不出数据行"分开报、`registryConflicts`、读不出文件不抛栈。
 - `ctx-cli.test.mjs`：命令层与 CLI——`discover` / `getCard` / `findScenes` / `listServices` / `initScaffold` 行为、`--help` 首行签名串、`--json` 经管道不截断、`--json` 带 `diagnosis`、目录不存在与登记表为空分开报、失败给中文提示不抛栈。
 - `ctx-link.test.mjs`：安装器的 ctx 全局链接段——实跑 `--help` 验证、link 失败只警告并给兜底、不顶掉别人的同名 `ctx`、EEXIST 三种归属处置、回显 npm 原文、`--no-ctx-link`、`--dry-run`。全程假 npm + 假 ctx。
 - `ctx-probe.test.mjs`：`probe.js`——探针解析、`classifyEntity` 判定矩阵、门禁自检、棘轮（新增失败 RED / 基线内 AMBER / 基线过期 RED）、blocking 与加权、四类交接题型、init 骨架不产生可跑探针。红了通常是改了废弃判定词表或 probe-set stub。
 - `ctx-semantic.test.mjs`：`semantic.js`——排序结果带 cite / freshness / 权威标记、废弃标记按行判不连坐、`--as-of` 过期降权、未声明新鲜度不假定新鲜、synonyms 扩展。
 - `doc-axis.test.mjs`：文档轴这条线——D 是文档轴 E 是 agent 架构轴、D 轴触发条件没被放回主会话判断、完成门只核对 D 轴报告、权威面清单只有一份、probe 定位只有一处权威定义、「待归并」例外与它修饰的判据同处。断言问的是"判据在它的家里"，不问在哪一份分册。
-- `doc-budgets.test.mjs`：每份受管文本在 `doc-budgets.json` 的上限以内（单文件、类上限、索引单条行长、`CLAUDE.md` 扣掉标记块）；清单点名的文件不存在、glob 零命中、清单出现判定逻辑不认识的顶层键也判红。红了按顺序处置：搬回它的家 → 压缩 → 经拍板人同意才抬上限并写理由。
+- `doc-budgets.test.mjs`：每份受管文本在 `doc-budgets.json` 的上限以内（单文件、类上限、索引单条行长、`AGENTS.md` 扣掉标记块）；清单点名的文件不存在、glob 零命中、清单出现判定逻辑不认识的顶层键也判红。红了按顺序处置：搬回它的家 → 压缩 → 经拍板人同意才抬上限并写理由。
 - `doc-index.test.mjs`：`docs/spec|plan|report` 每篇带 `lifecycle` 且取值在闭集内；`active` 的在 `index.md`，归档的在 `index-archive.md` 且不在现行索引；索引链接不断链。按文件路径匹配不按标题；`collectDocs()` MUST 保持递归。刻意不判"active 文档出现在归档索引"（那是指路不是收录）。
 - `gate-sync.test.mjs`：总纲门全景表的每个门名在 Lean 一页的 §顺序 表里字面在场；表行数与标题计数词一致。门名从总纲现场解析，不在测试里写死。红了通常是加了一道门没同步 Lean 一页。
-- `install-and-doc-governance.test.mjs`：安装器主干——Codex 约束块与全局卸载各失败路径目标零改动、`.gitignore` 标记块幂等、`--keep` 撤销旧约束、settings 损坏先中止、入口软链接三种情形、源获取与失败零改动、`docs` 入库决定只问一次；另守几条 skill 文本契约（三个文档目录、业务语言、worktree 全程）。
+- `install-and-doc-governance.test.mjs`：安装器主干——Codex 约束块与全局卸载各失败路径目标零改动、`.gitignore` 标记块幂等、`--keep` 撤销旧约束、已移除的 `--shared` 报错中止、入口软链接三种情形、源获取与失败零改动、`docs` 入库决定只问一次；另守几条 skill 文本契约（三个文档目录、业务语言、worktree 全程）。
 - `installer-legacy-upgrade.test.mjs`：旧名字安装升级——旧目录与旧戳删除、字段与入库决定逐字保留、新块不含 `mode`、二次运行零改写、`--dry-run` 字节不变、符号链接只删链接、旧名字只出现在 `LEGACY` 表内、ctx 归属判定认新旧两个 skill 路径段。
 - `installer-migration.test.mjs`：`VERSION` 是 x.y.z；`migrations/` 每份指南合法命名、含「需要的动作」、≤45 行；`VERSION` 不低于最高指南；无 stamp 的旧安装打印指南；全新安装写 stamp；同版本重装不提示。当前版本没有同名指南不算违规。
 - `npm-entrypoint.test.mjs`：`package.json` 的 `bin` / `files`、默认 ref 绑定自带 `VERSION`、显式 `--ref` 不回退、真打包到临时目录执行 `--help`。
@@ -59,9 +59,9 @@
 - `prototype-preview.test.mjs`：`preview.mjs` 本机服务与建稿类子命令的行为，真进程真端口不 mock——同步写回落盘且其余逐字节不变、坏请求与伪造 Host 被拒、`/save` 回 410、非原型文件只读、并发同步编号不撞、`slot` 保批注与锚点、丢锚点拒写与 `--agreed` 放行、`check` 各类结构问题、`extract`、已废除参数报错、`import` 引入无副作用、并发写临时文件名唯一。
 - `requirements-layering.test.mjs`：需求真相源只写现状、两层承载禁二级目录、拆分阈值只在权威处、归并落点表与"清单没变化不等于无需归并"、归并时机只在准出门、TODO 四类闭集与模板逐字一致、AI 不得自删条目、本仓库自己也有真相源与 TODO。
 - `review-backlog.test.mjs`：积压通路——阈值只在 `dw-review-gate` 一处、五个阈值取值与比较方向、单次与累计是两个范围、禁止积压三类且不看行数、积压三件事、只豁免评审门一道、结算后才移动 tag、tag 缺失是降级不是错误、旧措辞零残留；配套测试不单独构成 P 面的两条口径与反向条款；注入片段里没有字段声明形态。
-- `rule-destinations.test.mjs`：分支起点（与 `main` / `origin/main` 的 merge-base）里含 MUST / SHOULD 的 skills 树 markdown 与 `CLAUDE.md`，现在已不存在的（删除或改名），在 `docs/report/*规范去向清单.md` 的「原位置 | 去向 | 说明」表里要有一行以文件路径或 `<前缀>/**` 子树为原位置的交代（去向存在；`删除` 必须写理由）。粒度是整份文件，小节行照常解析但不核对，既有清单继续合法。取不到分支起点时本闸不生效，只打印一行提示。
+- `rule-destinations.test.mjs`：分支起点（与 `main` / `origin/main` 的 merge-base）里含 MUST / SHOULD 的 skills 树 markdown 与 `AGENTS.md`，现在已不存在的（删除或改名），在 `docs/report/*规范去向清单.md` 的「原位置 | 去向 | 说明」表里要有一行以文件路径或 `<前缀>/**` 子树为原位置的交代（去向存在；`删除` 必须写理由）。粒度是整份文件，小节行照常解析但不核对，既有清单继续合法。取不到分支起点时本闸不生效，只打印一行提示。
 - `template-contract.test.mjs`：模板 / README ↔ 解析器往返——原样新建的 card 不输出可信新鲜度、说明行不变废弃项、未填 spec 判 `authority_refs` 未填、probe-set 与 registry 模板表头与 `ctx init` stub 同构、test-coverage 模板行要么空骨架要么标示例、README 教的失败串与判级表与实现一致。
 - `worktree-cleanup.test.mjs`：清理判据的任务边界、待拍板材料、恢复副本与移除工作区前的连带检查；分发模板和项目入口均须指向同一判据。
-- `workflow-block.test.mjs`：标记块字段模型——新块幂等、`mode` 只映射协作维度、两条迁移路径正文差异只在协作语义、四种混合状态以 `CLAUDE.md` 为准、字段值非法报错中止零改动、读不出已知字段中止、stamp 落后于新字段格式时显式报告。
+- `workflow-block.test.mjs`：标记块字段模型——新块幂等、`mode` 只映射协作维度、两条迁移路径正文差异只在协作语义、四种混合状态以 `AGENTS.md` 为准（仅同步已存在的 `GEMINI.md`）、字段值非法报错中止零改动、读不出已知字段中止、stamp 落后于新字段格式时显式报告。
 - `ctx-domain-cards.test.mjs`：域卡读取（`get-card <仓库> <域>` 先读域卡文件、`discover` 与 `search-semantic` 覆盖域卡、`list-services` 只列地图卡）、`lint-cards` 七条规则各一个必红样本与基线的"只减不增"、probe 题型 `authority-unique`。红了通常是改了卡片固定小节名或体积上限没同步 `lint.js` 与两份卡片模板。
 - `single-home.test.mjs`：含 MUST / SHOULD 的句子归一化后出现在两个以上 skill 文件即判红；确需就地重复的关键一句登记在 `single-home.allow.json` 并写理由，白名单里已不再重复的条目同样判红。红了的处置是留家里那份、其余改成指针。

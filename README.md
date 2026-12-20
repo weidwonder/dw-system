@@ -1,10 +1,12 @@
 # dw-system — Ship With AI, Reliably
 
+> **Notice**: This skill suite no longer supports any products from Company A. We oppose all forms of authoritarianism and the distillation and privatization of human wisdom.
+
 **English** | [中文](./README_zh.md)
 
-![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![Zero runtime dependencies](https://img.shields.io/badge/dependencies-zero-blue) ![Claude Code · Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex-8A2BE2) ![Cross platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![Zero runtime dependencies](https://img.shields.io/badge/dependencies-zero-blue) ![Antigravity · Codex · OpenCode · ZCode · WorkBuddy](https://img.shields.io/badge/works%20with-Antigravity%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20ZCode%20%C2%B7%20WorkBuddy-8A2BE2) ![Cross platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-**Eight skills for Claude Code and Codex that turn a raw requirement into tasks a zero-context AI agent can execute dependably** — through Triage, top-level design, engineering specs, coding plans, coding, review, and tests. Prompting harder doesn't make AI coding reliable; engineering does.
+**Eight skills for Antigravity, Codex, OpenCode, ZCode, WorkBuddy, and other Agent Skills / `AGENTS.md`-compatible coding tools that turn a raw requirement into tasks a zero-context AI agent can execute dependably** — through Triage, top-level design, engineering specs, coding plans, coding, review, and tests. Prompting harder doesn't make AI coding reliable; engineering does.
 
 It is distilled from an AI-assisted development system **proven in real production across 50–60 brownfield repositories under bi-weekly, high-velocity iteration**. Each skill has one job and loads only when the workflow reaches its step.
 
@@ -19,13 +21,13 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 
 ## Quick Start
 
-1. **Install** with the command above. An interactive install may ask a question or two first ([which ones](./INSTALL.md#per-project-install)), then prints its plan and asks you to confirm before changing anything. Restart Claude Code / Codex afterwards — project settings and instructions take effect in the next session.
-2. **Describe a change** in Claude Code or Codex, for example:
+1. **Install** with the command above. An interactive install may ask a question or two first ([which ones](./INSTALL.md#per-project-install)), then prints its plan and asks you to confirm before changing anything. Restart your coding agent afterwards — project settings and instructions take effect in the next session.
+2. **Describe a change** in Antigravity, Codex, OpenCode, ZCode, or WorkBuddy, for example:
 
    > Use dw-workflow: add an "order source" column to the order CSV export.
 
    Mentioning "AI-assisted development", "dev workflow", "generate a spec" or "coding plan" triggers it too. No PRD yet? Say "write me a PRD for …" and `dw-prd` produces one, which then becomes the workflow's input.
-3. **Answer the one-time setup.** The first call asks one question — is anyone else developing this project with you — and, in the same batch, proposes how finished work goes back to main for you to confirm: merged locally, or pushed as a PR for the platform to merge. If it finds rules, skills or agents that conflict with this workflow, you decide how to handle each one in the same batch. The answers are written into `CLAUDE.md` and `AGENTS.md`, and you are not asked again.
+3. **Answer the one-time setup.** The first call asks one question — is anyone else developing this project with you — and, in the same batch, proposes how finished work goes back to main for you to confirm: merged locally, or pushed as a PR for the platform to merge. If it finds rules, skills or agents that conflict with this workflow, you decide how to handle each one in the same batch. The answers are written into `AGENTS.md` (and synced to `GEMINI.md` if present), and you are not asked again.
 
 What happens next, for that CSV example:
 
@@ -45,7 +47,7 @@ A larger or riskier change takes the full pipeline instead: PRD clarification �
 
 ## Why Teams Pick It
 
-- 🎯 **One-command install** into any project, for Claude Code and Codex at the same time. Setup asks one question and has you confirm one proposal, once; the code-fact layer is scaffolded for you, so there is no "tier" to pick.
+- 🎯 **One-command install** into any project, for Antigravity, Codex, OpenCode, ZCode, and WorkBuddy via the unified `.agents/skills/` layout (and `--targets` for global installs). Setup asks one question and has you confirm one proposal, once; the code-fact layer is scaffolded for you, so there is no "tier" to pick.
 - 🧠 **Engineering Context as the moat** — capability registry, fact cards split by business domain, end-to-end scene blueprints, a card health check (`ctx lint-cards`), a frozen probe set as an anti-rot gate. Every fact is cited (`path#anchor @confirmed-date`); **no cite = treated as hallucination**.
 - 🪶 **Zero runtime dependencies** — pure Node.js standard library + markdown. No build step, no lockfile drift, nothing to babysit.
 - 🔒 **Discipline built in, not bolted on** — a git worktree for every change, merging only after all gates pass, RFC 2119 spec writing with zero placeholders, and YAGNI / KISS / DRY / LoD for both designs and code.
@@ -77,7 +79,7 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 
 | Setting | How it is set | What it decides |
 |---|---|---|
-| **Collaboration surface** — is anyone else developing with you | Asked once at setup, stored in `CLAUDE.md` / `AGENTS.md` | Whether to align with repo owners before touching their repos, hold review meetings for changes spanning ≥3 repos, and who decides compatibility trade-offs |
+| **Collaboration surface** — is anyone else developing with you | Asked once at setup, stored in `AGENTS.md` (and `GEMINI.md` if present) | Whether to align with repo owners before touching their repos, hold review meetings for changes spanning ≥3 repos, and who decides compatibility trade-offs |
 | **Merge gate** — local merge or PR | Proposed at setup for you to confirm, stored in the same block | Local merge: the branch merges after all gates pass and you tag releases yourself. PR: the PR carries the version bump and CHANGELOG version section, so **a merge is a release** and the merge commit gets tagged |
 | **Code graph** — does the project have a local [codegraph](https://github.com/colbymchenry/codegraph) index | Detected on every run, never asked, never stored | Only how fast things are found (symbols, call chains, blast radius). It changes no process rule and never answers *which implementation to trust* — the cards do. Without it, heavy code exploration is handed to a sub-agent |
 
@@ -94,7 +96,7 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 ├── dw-system/
 │   ├── VERSION                 # current version; the installer fetches the matching tag
 │   ├── migrations/             # per-version migration guides, printed by the installer on upgrade
-│   └── skills/                 # eight skills shared by Claude Code and Codex; each = SKILL.md + references/ + assets/ + scripts/
+│   └── skills/                 # eight skills shared by Antigravity, Codex, OpenCode, ZCode, WorkBuddy; each = SKILL.md + references/ + assets/ + scripts/
 │       ├── dw-workflow/        # the two principles, routing & setup, Triage, step order of both paths, confirmation gates, spec writing, tests
 │       ├── dw-prd/             # PRD authoring from scratch: batched questions, three templates, HTML prototype (scripts/preview.mjs)
 │       ├── dw-worktree/        # workspace isolation gate and completion/merge gate
@@ -133,7 +135,7 @@ Full reference: [`dw-system/skills/dw-code-facts/scripts/ctx/README.md`](dw-syst
 ## Install Options
 
 ```bash
-# Per project (recommended): installs into .claude/skills/ (Claude Code) and .agents/skills/ (Codex)
+# Per project (recommended): installs into .agents/skills/ (Antigravity, Codex, OpenCode, ZCode, WorkBuddy)
 npx --yes git+https://github.com/weidwonder/dw-system.git .
 
 # Dry run — print the plan, write nothing
@@ -148,8 +150,11 @@ npx --yes git+https://github.com/weidwonder/dw-system.git#v<version> . --ref=v<v
 # Follow the development branch instead
 npx --yes git+https://github.com/weidwonder/dw-system.git . --ref=main
 
-# Machine-wide: ~/.claude/skills/ and ~/.codex/skills/, shared by every project; touches no project file
+# Machine-wide: defaults to ~/.gemini/config/skills/ (Antigravity) and ~/.codex/skills/ (Codex); touches no project file
 npx --yes git+https://github.com/weidwonder/dw-system.git --global
+
+# Machine-wide for all supported harnesses (agy, codex, zcode, opencode, workbuddy)
+npx --yes git+https://github.com/weidwonder/dw-system.git --global --targets=all
 
 # All flags
 npx --yes git+https://github.com/weidwonder/dw-system.git --help
@@ -164,15 +169,15 @@ By default the installer fetches the tag matching its own `dw-system/VERSION`, s
 | `--dry-run` | Print the plan without writing anything |
 | `--yes` | Skip the installer's confirmation |
 | `--global` | Install into the user-level skill directories instead of a project |
+| `--targets=<list\|all>` | Choose user-level harness targets (`agy,codex,zcode,opencode,workbuddy` or `all`; default `agy,codex`) |
 | `--ref=<tag or branch>` | Install a specific version (default: the installer's own version) |
-| `--shared` | Write plugin settings to `.claude/settings.json` (committed, applies to the whole team) instead of `.claude/settings.local.json` (git-ignored, only you) |
 | `--keep=<plugin>` / `--no-plugins` | Keep one conflicting plugin / leave plugin settings alone entirely |
 | `--docs-in-git=yes\|no` | Whether `docs/` and `engineering-context/` are committed to git (asked once otherwise; default `no`) |
 | `--no-companions` | Skip installing the companion skills `agentic-principle` and `skill-principle` |
 | `--no-ctx-link` | Don't link `ctx` as a global command |
 | `--no-codegraph` / `--codegraph-location=global` | Skip codegraph entirely / wire it for every project instead of just this one |
 
-**What the installer changes in your project** — every step, the conflicting plugins it switches off for this project only (four Claude Code plugins and Codex `superpowers@openai-api-curated`), global mode, notes for Codex users, and how to undo it — is in [INSTALL.md](./INSTALL.md).
+**What the installer changes in your project** — every step, the conflicting Codex skill (`superpowers@openai-api-curated`) it guards against for this project only, global multi-harness installs, notes for Antigravity and Codex users, and how to undo it — is in [INSTALL.md](./INSTALL.md).
 
 ---
 
@@ -186,4 +191,4 @@ By default the installer fetches the tag matching its own `dw-system/VERSION`, s
 
 ## License
 
-[MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) © 2026 weidwonder
+[MITNC-1.0](./LICENSE) (`LicenseRef-MITNC-1.0`) © 2026 weidwonder

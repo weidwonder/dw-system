@@ -2,7 +2,7 @@
 
 > **本文小节**：[安装 / 运行](#安装--运行) · [命令](#命令) · [跨平台说明](#跨平台说明) · [测试](#测试) · [CI / 脚本用法（--json）](#ci--脚本用法--json) · [card 格式约定（供解析）](#card-格式约定供解析) · [ctx init --minimal — 三行 registry 起步](#ctx-init---minimal--三行-registry-起步) · [ctx search-semantic "<query>" — 语义兜底检索](#ctx-search-semantic-query--语义兜底检索) · [ctx probe — Frozen Probe Set 防腐门禁](#ctx-probe--frozen-probe-set-防腐门禁)
 
-查代码事实的 CLI，**替代 MCP**：Claude Code 与 Codex 都能通过 shell 调用。Node.js ≥20，**零运行时依赖**，跨平台。读本地 `engineering-context/`（markdown card + capability-registry），每条事实附 cite。
+查代码事实的 CLI，**替代 MCP**：Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等都能通过 shell 调用。Node.js ≥20，**零运行时依赖**，跨平台。读本地 `engineering-context/`（markdown card + capability-registry），每条事实附 cite。
 
 **卡片层是必备资产**：装了本体系的项目一律维护 `engineering-context/`，没有"启不启用"的开关。`ctx init` 只建骨架，内容按任务**渐进补齐**——登记表有数据时先查卡片，没有就读源码；读到陷阱、跨模块约定或下次还会有人查的事实时补进卡片（判据见 `../../references/代码事实纪律.md` §4）。**registry 只有 `【】` 占位行、`ctx list-services` 为空是正常起步态**：这时直接读源码或用代码图谱，不告警，也不据此判定这层不要了。
 
@@ -23,9 +23,9 @@ cd <skill 根目录>/scripts/ctx && npm link      # 之后可直接 `ctx <命令
 npm rm -g ctx
 ```
 
-`<skill 根目录>` = `dw-code-facts` 的 `SKILL.md` 所在目录。安装后有两份逐字节相同的副本：项目级安装时 Claude Code 读 `.claude/skills/dw-code-facts/`、Codex 读 `.agents/skills/dw-code-facts/`，全局安装（`--global`）时是 `~/.claude/skills/dw-code-facts/` 与 `~/.codex/skills/dw-code-facts/`——任选一份，**别写死其中一份**。
+`<skill 根目录>` = `dw-code-facts` 的 `SKILL.md` 所在目录。项目级安装时位于 `.agents/skills/dw-code-facts/`，全局安装（`--global`）时位于 `--targets` 所选工具的用户级 skills 目录（默认 `~/.gemini/config/skills/dw-code-facts/` 与 `~/.codex/skills/dw-code-facts/`，详见 `dw-code-facts/SKILL.md` §`ctx` 命令找不到时）——用当前加载的那一份，**别写死其中一份**。
 
-> **全局 `ctx` 指向最后一次安装的那份副本**（某个项目里的，或全局安装的 `~/.claude/skills/` 那份；`npm link` 只有一个全局 bin）。这不影响使用：`ctx` 按**运行目录**去找 `engineering-context/`，所以一份命令服务所有项目。但它确实意味着多项目并存时，你敲的可能是别的项目里那份 ctx 的**代码**——版本差异导致行为可疑时，用上面的直接运行方式跑本项目这一份来对照。
+> **全局 `ctx` 指向最后一次安装的那份副本**（某个项目里的 `.agents/skills/`，或全局安装时首个目标目录里的那份；`npm link` 只有一个全局 bin）。这不影响使用：`ctx` 按**运行目录**去找 `engineering-context/`，所以一份命令服务所有项目。但它确实意味着多项目并存时，你敲的可能是别的项目里那份 ctx 的**代码**——版本差异导致行为可疑时，用上面的直接运行方式跑本项目这一份来对照。
 
 **版本口径**：`package.json` 的 `version` 不是 ctx 自己的版本号。ctx **随 skill 一起分发、不单独发布 npm 包**，它的版本就是分发包版本（`dw-system/VERSION`）；`package.json` 只为 `npm link` 提供 `name` 与 `bin` 两个字段而存在，这两个字段 MUST NOT 改（`install.mjs` 依赖它们）。要判断手上这份 ctx 有多新，看 skill 目录旁的 `dw-system.version` stamp，不要看 `package.json`。
 

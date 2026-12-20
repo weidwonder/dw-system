@@ -53,7 +53,7 @@ test('恢复副本是删除的前提，移除 worktree 前核对连带删除', (
 test('分发模板和本仓库入口都把清理路由到同一判据', () => {
   const snippet = readSkillFile('base.md')
   assert.ok(snippet.includes(reference))
-  for (const filename of ['AGENTS.md', 'CLAUDE.md']) {
+  for (const filename of ['AGENTS.md']) {
     const source = readFileSync(new URL(`../${filename}`, import.meta.url), 'utf8')
     const block = source.match(/<!-- dw-workflow:start -->([\s\S]*?)<!-- dw-workflow:end -->/)
     assert.ok(block, `${filename} 缺少标记块`)

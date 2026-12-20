@@ -1,7 +1,7 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md'
+archived: '2026-12-20'
 last_confirmed: '2026-09-21'
 authority_refs:
   - '入口文件里的 dw-workflow 提示块：起止标记、正文、位置'
@@ -9,6 +9,8 @@ authority_refs:
   - '提示块的两条写入路径：skill 初始化首次写；安装器只在该入口本次写标记块时一并写'
   - 'dw-workflow 标记块的既有行为：两入口都写、字段以 CLAUDE.md 为准（本次不动）'
 ---
+
+> **已归档（2026-12-20）｜lifecycle: superseded**：本文已被 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 取代。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
 
 # dw-system_技术 Spec — 入口文件的 dw-workflow 提示块
 

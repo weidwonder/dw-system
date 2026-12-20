@@ -20,7 +20,6 @@ orgin.bak/
 
 # 本地安装的第三方 skill 与 agent 工作目录 —— 仅本地参考，勿随本分发包提交
 /.agents/
-/.claude/
 /skills-lock.json
 .worktrees/
 

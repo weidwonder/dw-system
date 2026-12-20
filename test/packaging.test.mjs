@@ -13,7 +13,7 @@ test('ctx 的测试与 fixtures MUST NOT 住在 skill 目录里（否则随安�
   for (const leaked of ['test', 'tests', 'fixtures', '__tests__']) {
     assert.equal(
       fs.existsSync(path.join(ctxRoot, leaked)), false,
-      `scripts/ctx/${leaked}/ 又出现了：测试与 fixtures 的位置是仓库根 test/（见 CLAUDE.md §改动时注意）`,
+      `scripts/ctx/${leaked}/ 又出现了：测试与 fixtures 的位置是仓库根 test/（见 AGENTS.md §改动规则）`,
     );
   }
   const stray = fs.readdirSync(ctxRoot, { recursive: true })

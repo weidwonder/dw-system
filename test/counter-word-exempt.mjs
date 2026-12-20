@@ -9,7 +9,7 @@
 export const EXEMPT_FILES = []
 
 /**
- * 整目录豁免。`config-snippets/` 被注入目标项目的 CLAUDE.md / AGENTS.md，
+ * 整目录豁免。`config-snippets/` 被注入目标项目的 AGENTS.md / GEMINI.md，
  * 读它的 AI 不一定已经加载 skill，"按某文件某小节执行"在那一刻无法兑现。
  */
 export const EXEMPT_DIRS = ['dw-workflow/assets/config-snippets/']

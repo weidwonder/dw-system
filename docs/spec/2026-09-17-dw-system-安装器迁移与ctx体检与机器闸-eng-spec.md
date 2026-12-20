@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-10-12'
+last_confirmed: '2026-12-20'
 authority_refs:
   - '安装器的名字常量与旧名字残留清单（LEGACY）'
   - '安装器升级旧安装的卸载与改写顺序'
@@ -13,6 +13,8 @@ authority_refs:
 ---
 
 # dw-system 技术 Spec — 安装器迁移、ctx 卡片体检与机器闸
+
+> 演进注（2026-12-20）：v5.0.0 起项目级统一落盘 `.agents/skills/`、项目入口收敛为主入口 `AGENTS.md`（同步已有 `GEMINI.md`，不再维护 `.claude/skills/` 与 `CLAUDE.md`），涉及安装器目录与入口的部分以 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md` 为准。
 
 > 本文只覆盖 [变更 PRD](./2026-09-17-dw体系重组与两条总纲-PRD.md) 里动到可执行代码的部分：`install.mjs`、`ctx` CLI、`test/`。skill 文档的拆分、清理与更名以 PRD 为 spec，实现落点在 coding plan。
 > 本文按 RFC 2119 解释 MUST / MUST NOT / SHOULD / MAY。
