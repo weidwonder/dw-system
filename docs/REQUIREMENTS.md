@@ -12,7 +12,7 @@ authority_refs:
   - '初始化只问一个问题（除你之外还有没有人一起开发）+ 一条待拍板的 merge-gate 建议；代码图谱与代码事实层都不问'
   - 'engineering-context/ 代码事实层是必备资产，没有开关；ctx init 生成整套骨架'
   - 'ctx 的命令集与人类/--json 双输出，probe 的 RED/GATE-BROKEN 以退出码 1 结束'
-  - '本仓库以 MIT 许可证发布（仓库根 LICENSE、package.json 的 license 字段）；面向使用者的介绍在仓库根 README，安装说明在仓库根 INSTALL'
+  - '本仓库以 MIT + NO CLAUDE License（MITNC-1.0）发布（仓库根 LICENSE、package.json 的 license 字段为 SEE LICENSE IN LICENSE）；面向使用者的介绍在仓库根 README，安装说明在仓库根 INSTALL'
   - '项目级输出目录：spec → docs/spec/、plan → docs/plan/、report → docs/report/；docs/ 根只放两层真相源与 TODO.md'
   - 'worktree开发纪律.md#工作区隔离门 与 #临时文件：任何文件落盘前先过隔离门，只有本任务写入指定目录的临时产物例外'
   - '全部门禁通过后按 merge-gate 自动合并'
@@ -55,7 +55,7 @@ dw-system 是一个**AI 辅助开发方法论的分发包**，不是一个可运
 - **`preview.mjs`** —— `dw-prd` 的原型工具：建原型、取界面内容与批注、交付前自检、起本机预览服务、共享到局域网让同事批注、并回别人发来的批注、等页面唤起 AI。
 - **`install.mjs`** —— 一条命令把上面几样装进任意项目，同时给 Claude Code 与 Codex 两套目录，并清理旧版本留下的东西。
 
-以上全部以 MIT 许可证发布（仓库根 `LICENSE`）。面向使用者的介绍与上手路径在仓库根 `README.md` / `README_zh.md`，面向使用者的安装说明在 `INSTALL.md` / `INSTALL_zh.md`；安装器的行为规则以本文 §安装器 为准。
+以上全部以 MIT + NO CLAUDE License（`MITNC-1.0`，仓库根 `LICENSE`）发布。面向使用者的介绍与上手路径在仓库根 `README.md` / `README_zh.md`，面向使用者的安装说明在 `INSTALL.md` / `INSTALL_zh.md`；安装器的行为规则以本文 §安装器 为准。
 
 整套体系受**两条总纲**约束：**一个事实只有一个家，别处只放链接**；**规范文本有体积上限，超限先搬走、再压缩，最后才抬上限**。它们同时是体系教给目标项目的写法——需求真相源、卡片、spec 各有各的家，来历进决策记录。
 

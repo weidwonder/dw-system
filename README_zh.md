@@ -2,7 +2,7 @@
 
 [English](./README.md) | **中文**
 
-![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![零运行时依赖](https://img.shields.io/badge/dependencies-zero-blue) ![Claude Code · Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex-8A2BE2) ![跨平台](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) ![许可证：MIT](https://img.shields.io/badge/license-MIT-yellow)
+![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![零运行时依赖](https://img.shields.io/badge/dependencies-zero-blue) ![Claude Code · Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex-8A2BE2) ![跨平台](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 **给 Claude Code 与 Codex 用的八个 skill，把一个原始需求逐层降解成"零上下文的 AI agent 也能可靠执行"的任务**——从 Triage 分流、顶层设计、技术 spec、coding plan，到编码、评审与测试。让 AI coding 可靠的不是更用力的 prompt，而是工程化。
 
@@ -186,4 +186,4 @@ npx --yes git+https://github.com/weidwonder/dw-system.git --help
 
 ## 许可证
 
-[MIT](./LICENSE) © 2026 weidwonder
+[MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) © 2026 weidwonder

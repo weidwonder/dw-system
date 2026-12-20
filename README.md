@@ -2,7 +2,7 @@
 
 **English** | [中文](./README_zh.md)
 
-![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![Zero runtime dependencies](https://img.shields.io/badge/dependencies-zero-blue) ![Claude Code · Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex-8A2BE2) ![Cross platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) ![License: MIT](https://img.shields.io/badge/license-MIT-yellow)
+![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![Zero runtime dependencies](https://img.shields.io/badge/dependencies-zero-blue) ![Claude Code · Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex-8A2BE2) ![Cross platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 **Eight skills for Claude Code and Codex that turn a raw requirement into tasks a zero-context AI agent can execute dependably** — through Triage, top-level design, engineering specs, coding plans, coding, review, and tests. Prompting harder doesn't make AI coding reliable; engineering does.
 
@@ -186,4 +186,4 @@ By default the installer fetches the tag matching its own `dw-system/VERSION`, s
 
 ## License
 
-[MIT](./LICENSE) © 2026 weidwonder
+[MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) © 2026 weidwonder
