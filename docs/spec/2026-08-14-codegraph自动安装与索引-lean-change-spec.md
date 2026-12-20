@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-09-21'
 authority_refs:
   - 'install.mjs 的命令行选项：--no-codegraph / --codegraph-location=<local|global>'
   - '安装器写入目标项目 .gitignore 标记块的条目清单'
@@ -37,7 +37,7 @@ authority_refs:
 
 ## 影响范围 / 不做什么
 
-- 影响：安装器执行链的末段；目标项目的 `.gitignore`、`.codegraph/` 与 agent MCP 配置（由 codegraph 自己写；5.0.0 起不再维护旧单工具配置）；用户全局 npm 前缀目录（新增/更新 codegraph）。
+- 影响：安装器执行链的末段；目标项目的 `.gitignore`、`.codegraph/`、`.mcp.json` 与 `.claude/CLAUDE.md`（后两个由 codegraph 自己写）；用户全局 npm 前缀目录（新增/更新 codegraph）。
 - **不做**：不改任何 skill 的方法论 markdown。找权威事实仍以 card + cite 为准，codegraph 只是找现状代码的通道，本次不写进 `references/`，也不进 config-snippet。
   - **2026-08-18 补记（2.1.0，取代 2026-08-17 那条补记）**：`.codegraph/codegraph.db` 是**代码图谱**的探测依据，因此 codegraph 出现在 `references/capability/graph.md` 里，但只以"何时用它 / 它给什么 / 不可用怎么办"三句声明的形式出现（它是非硬依赖：命令不可用就回退子代理外包重探索，MUST NOT 阻断流程、MUST NOT 退回裸 grep）。**不进 config-snippet 这一条仍然成立**——有没有索引是探测结果，写进静态配置就会漂移。另有一条变了：代码图谱**不再与任何"权威口径"档位对称**——`engineering-context/` 卡片层 2.1.0 起无条件必备，只有图谱这一项仍靠探测。现行口径见 `2026-08-18-代码事实层强制化-eng-spec.md`。
 - **不做**：不把 codegraph 的内容搬进本仓库（与 `agentic-principle` 同样的外部工具边界）。
@@ -46,7 +46,7 @@ authority_refs:
 ## 兼容取舍（用户拍板，定稿前必填）
 
 - 安装器新增"向用户全局环境安装第三方 CLI"这一行为 —— 谁在依赖：所有跑安装器的人 —— 用户决定：接受，默认开启，用 `--no-codegraph` 可整段跳过 —— 确认于 2026-08-14。
-- agent 接线范围默认项目级 —— 谁在依赖：各工具用户（5.0.0 起改为 Antigravity / Codex 等多工具口径） —— 用户决定：项目级；**Codex CLI 没有项目级 MCP 配置**，项目级模式下它必然被跳过，安装器必须显式提示手动全局接线命令 —— 确认于 2026-08-14。
+- agent 接线范围默认项目级 —— 谁在依赖：Claude Code 与 Codex 用户 —— 用户决定：项目级；**Codex CLI 没有项目级 MCP 配置**，项目级模式下它必然被跳过，安装器必须显式提示手动全局接线命令 —— 确认于 2026-08-14。
 - 目标项目 `.gitignore` 标记块新增 `/.codegraph/` —— 谁在依赖：目标仓库 —— 用户决定：无条件写入（`--no-codegraph` 也写），保证两种跑法产出同一个标记块，不来回改写 —— 确认于 2026-08-14。
 
 ## 替换清单（本次淘汰了什么）
@@ -63,7 +63,7 @@ authority_refs:
 - [x] 目标项目已有 `.codegraph/` → 不重复建索引。
 - [x] `init` 只初始化没产出 `.codegraph/codegraph.db` → 补跑一次 `codegraph index`。
 - [x] `--codegraph-location=global` → 接线参数透传，且不打印 Codex 项目级缺口提示。
-- [x] 项目级接线成功 → 提示工具需重启（5.0.0 起为 Antigravity 等多工具口径）、Codex 未接线及其手动命令。
+- [x] 项目级接线成功 → 提示 Claude Code 需重启、Codex 未接线及其手动命令。
 - [x] `--no-codegraph` → 不调用 codegraph/npm，`.gitignore` 仍含 `/.codegraph/`。
 - [x] `--dry-run` → 只做只读检测（`--version`、`upgrade --check`），不装不接线不建索引。
 - [x] 装不上（npm 失败）→ 安装器退出码仍为 0，打印手动安装命令，skill 安装产物完好。

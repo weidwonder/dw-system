@@ -24,7 +24,7 @@ authority_refs:
 ### 不做什么
 
 - MUST NOT 修改 `LICENSE` 中的 `MITNC-1.0` 正文（其中的 `NO CLAUDE` / `Anthropic, PBC` / `Claude` 为法律排除条款，必须完整保留）。
-- MUST NOT 回改已归档或既有的历史文档（`docs/spec/` 既有文档、`docs/plan/`、`docs/report/` 既有报告、`docs/decisions/`、`dw-system/migrations/` 既有版本指南、`CHANGELOG.md` 已发布历史版本节）；因本次变更失准的现行 spec 按 `dw-doc-governance` 标为 `superseded` 并归档进 `docs/index-archive.md`。
+- MUST NOT 回改已归档或既有的历史文档正文（`docs/spec/` 既有文档、`docs/plan/`、`docs/report/` 既有报告、`docs/decisions/`、`dw-system/migrations/` 既有版本指南、`CHANGELOG.md` 已发布历史版本节）；因本次变更整体失准的现行文档按 `dw-doc-governance` 标为 `superseded` 归档，仍为 `active` 的局部受影响文档仅允许按《文档生命周期.md》§2–§3 追加非破坏性接替指针注记或更新指向已归档文档的实施依据链接，不改写历史原文与已勾选 `[x]` 记录。
 - 不在未确认工具路径前编造 `dsh` 的硬编码目录；`HARNESS_TARGETS` 保持数据表结构，后续补齐新 harness 只需追加一行。
 
 ## 2. 功能需求
