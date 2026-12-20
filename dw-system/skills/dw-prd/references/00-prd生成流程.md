@@ -61,7 +61,7 @@ Triage 判定问题（业务表达）：①是否改变智能能力给用户的�
 4. `ctx search-semantic "<自然语言>"`：`discover` 未命中时兜底。
 5. 命中的事实每条附 cite（`path#anchor @确认时间`），用它预填现状草稿再请用户确认。**无 card 依据的 cite 视为幻觉，MUST NOT 编造。**
 
-`ctx` 随姊妹 skill `dw-code-facts` 分发，本 skill 的 `scripts/` 下只有 `preview.mjs`。命令找不到时用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`；`<skills 根>` 是本 SKILL.md 所在目录的父目录，Claude Code 与 Codex、项目级与全局安装各有一份，写死其中一侧换环境就 ENOENT。两种调用都报错时一句话告知用户原因，直接进第 2 步，不阻断、不反复重试。
+`ctx` 随姊妹 skill `dw-code-facts` 分发，本 skill 的 `scripts/` 下只有 `preview.mjs`。命令找不到时用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`；`<skills 根>` 是本 SKILL.md 所在目录的父目录，项目级与各工具全局安装各有一份，写死其中一侧换环境就 ENOENT。两种调用都报错时一句话告知用户原因，直接进第 2 步，不阻断、不反复重试。
 
 **第 2 步：卡片没覆盖就读源码。** 零命中只说明这个模块的卡片还没建，MUST NOT 停下等资产补齐，也 MUST NOT 凭空写现状。项目根有 `.codegraph/codegraph.db` 时 SHOULD 先用代码图谱查符号、调用链与影响面；没有图谱或不可用时把重探索外包给子代理，主会话只收结论；探测失败按没有图谱处理并一句话告知。两种情况都不把未收窄的全仓 grep 结果灌进主上下文；收窄过的定位式检索不受限。这一步的每条事实 MUST 带 `文件:行`。图谱回答"找得到吗"，卡片回答"信哪个"：已有卡片覆盖的能力，写进 PRD 的事实以卡片加 cite 为准。
 

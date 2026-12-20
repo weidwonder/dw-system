@@ -89,7 +89,7 @@ function sandbox(state, fn) {
       mkdirSync(path.join(fake, 'globalroot'), { recursive: true })
       // legacy-symlink：3.0 之前的安装把 ctx 放在旧名字的 skill 下，升级后第一次 link 撞上的就是它。
       const owner = state.globalCtx === 'legacy-symlink' ? 'ai-dev-workflow' : 'dw-code-facts'
-      symlinkSync(path.join(fake, 'gone', '.claude', 'skills', owner, 'scripts', 'ctx'), pkg)
+      symlinkSync(path.join(fake, 'gone', '.agents', 'skills', owner, 'scripts', 'ctx'), pkg)
     } else {
       mkdirSync(path.join(pkg, 'src'), { recursive: true })
       writeFileSync(path.join(pkg, 'src', 'cli.js'),
@@ -123,7 +123,7 @@ function sandbox(state, fn) {
   }
 }
 
-const ctxPkgDir = target => path.join(target, '.claude', 'skills', 'dw-code-facts', 'scripts', 'ctx')
+const ctxPkgDir = target => path.join(target, '.agents', 'skills', 'dw-code-facts', 'scripts', 'ctx')
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 test('本机没有 ctx：在安装好的 ctx 目录里 npm link，并实跑 --help 验证', () => {
@@ -131,7 +131,7 @@ test('本机没有 ctx：在安装好的 ctx 目录里 npm link，并实跑 --he
     const r = run()
     assert.equal(r.status, 0, r.stderr || r.stdout)
     // 只断言 cwd 的尾部：macOS 的 tmpdir 是 /var→/private/var 的软链，子进程读到的是解析后的实路径。
-    assert.match(r.calls, new RegExp(`^npm link @ .*${esc(path.join('.claude', 'skills', 'dw-code-facts', 'scripts', 'ctx'))}$`, 'm'))
+    assert.match(r.calls, new RegExp(`^npm link @ .*${esc(path.join('.agents', 'skills', 'dw-code-facts', 'scripts', 'ctx'))}$`, 'm'))
     assert.match(r.calls, /^ctx --help$/m)
     assert.match(r.stdout, /✓ ctx 已全局可用（已实跑 ctx --help 验证）/)
   })
@@ -144,7 +144,7 @@ test('npm link 失败：只警告并给出 node 兜底调用方式，skill 安�
     assert.match(r.stdout, /⚠ npm link 失败/)
     assert.match(r.stdout, new RegExp(`node .*${esc(path.join('scripts', 'ctx', 'src', 'cli.js'))} <命令>`))
     // 主安装的产物必须完好
-    assert.ok(existsSync(path.join(target, '.claude', 'skills', 'dw-workflow', 'SKILL.md')))
+    assert.ok(existsSync(path.join(target, '.agents', 'skills', 'dw-workflow', 'SKILL.md')))
     assert.ok(existsSync(path.join(ctxPkgDir(target), 'src', 'cli.js')))
   })
 })

@@ -1,7 +1,7 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md'
+archived: '2026-12-20'
 last_confirmed: '2026-09-18'
 authority_refs:
   - '安装器命令行：新增 --global 及它与项目级选项的互斥规则'

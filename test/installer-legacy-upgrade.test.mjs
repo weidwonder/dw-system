@@ -1,5 +1,4 @@
 // 旧名字安装（ai-dev-system 1.x / 2.x）升级到 dw-system 的契约测试。
-// 契约：docs/spec/2026-09-17-dw-system-安装器迁移与ctx体检与机器闸-eng-spec.md FR-001–FR-009 / AC-002–AC-008。
 //
 // --no-agentic / --no-codegraph / --no-ctx-link 是硬规定：这三段会动跑测试这台机器的
 // 用户级 skills 目录、全局 npm 安装与全局 ctx 命令。
@@ -35,25 +34,24 @@ const legacyWorkflowBlock = fields =>
 
 /** 铺一个 2.17.0 形态的旧安装。 */
 function seedLegacy217(target, { docsInGit = 'yes' } = {}) {
-  for (const dir of ['.claude/skills', '.agents/skills']) {
-    for (const name of LEGACY_SKILLS) {
-      fs.mkdirSync(path.join(target, dir, name), { recursive: true })
-      fs.writeFileSync(path.join(target, dir, name, 'SKILL.md'), '---\nname: ' + name + '\n---\n')
-    }
-    fs.writeFileSync(path.join(target, dir, LEGACY_STAMP), '2.17.0\n')
-    fs.mkdirSync(path.join(target, dir, 'my-own-skill'), { recursive: true })
-    fs.writeFileSync(path.join(target, dir, 'my-own-skill', 'SKILL.md'), 'mine\n')
+  const dir = '.agents/skills'
+  for (const name of LEGACY_SKILLS) {
+    fs.mkdirSync(path.join(target, dir, name), { recursive: true })
+    fs.writeFileSync(path.join(target, dir, name, 'SKILL.md'), '---\nname: ' + name + '\n---\n')
   }
+  fs.writeFileSync(path.join(target, dir, LEGACY_STAMP), '2.17.0\n')
+  fs.mkdirSync(path.join(target, dir, 'my-own-skill'), { recursive: true })
+  fs.writeFileSync(path.join(target, dir, 'my-own-skill', 'SKILL.md'), 'mine\n')
   const block = legacyWorkflowBlock('mode="team" collaboration="team" merge-gate="pr" worktree-dir="../wt/"')
-  fs.writeFileSync(path.join(target, 'CLAUDE.md'), `# 项目说明\n\n前文\n\n${block}\n\n后文\n`)
   fs.writeFileSync(
     path.join(target, 'AGENTS.md'),
-    `# Agents\n\n${block}\n\n<!-- ai-dev-system:codex-conflicts:start -->\n## ai-dev-system: Codex 冲突技能约束\n旧约束\n<!-- ai-dev-system:codex-conflicts:end -->\n`,
+    `# 项目说明\n\n前文\n\n${block}\n\n后文\n\n<!-- ai-dev-system:codex-conflicts:start -->\n## ai-dev-system: Codex 冲突技能约束\n旧约束\n<!-- ai-dev-system:codex-conflicts:end -->\n`,
   )
+  fs.writeFileSync(path.join(target, 'GEMINI.md'), `# Gemini\n\n${block}\n`)
   fs.writeFileSync(
     path.join(target, '.gitignore'),
-    'node_modules/\n\n# ai-dev-system:gitignore:start\n/.claude/skills/ai-dev-workflow/\n/.claude/skills/ai-prd/\n'
-    + `/.claude/skills/${LEGACY_STAMP}\n/.codegraph/\n# ai-dev-system:project-docs-in-git=${docsInGit}\n# ai-dev-system:gitignore:end\n`,
+    'node_modules/\n\n# ai-dev-system:gitignore:start\n/.agents/skills/ai-dev-workflow/\n/.agents/skills/ai-prd/\n'
+    + `/.agents/skills/${LEGACY_STAMP}\n/.codegraph/\n# ai-dev-system:project-docs-in-git=${docsInGit}\n# ai-dev-system:gitignore:end\n`,
   )
 }
 
@@ -72,20 +70,22 @@ function snapshot(dir) {
 }
 
 const managedText = target =>
-  ['CLAUDE.md', 'AGENTS.md', '.gitignore'].map(f => fs.readFileSync(path.join(target, f), 'utf8')).join('\n')
+  ['AGENTS.md', 'GEMINI.md', '.gitignore']
+    .filter(f => fs.existsSync(path.join(target, f)))
+    .map(f => fs.readFileSync(path.join(target, f), 'utf8'))
+    .join('\n')
 
-test('全新安装：两个 skills 目录、两个入口、.gitignore 里没有任何旧名字（AC-002）', () => {
+test('全新安装：.agents/skills、入口、.gitignore 里没有任何旧名字（AC-002）', () => {
   withTarget('fresh', target => {
-    fs.writeFileSync(path.join(target, 'CLAUDE.md'),
+    fs.writeFileSync(path.join(target, 'AGENTS.md'),
       '<!-- dw-workflow:start -->\n> (collaboration="solo" merge-gate="direct" worktree-dir="./.worktrees/")\n<!-- dw-workflow:end -->\n')
     const r = install(target)
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.doesNotMatch(r.stdout, /旧版残留清理/)
-    for (const dir of ['.claude/skills', '.agents/skills']) {
-      const names = fs.readdirSync(path.join(target, dir))
-      assert.ok(names.includes('dw-system.version'))
-      for (const n of names) assert.ok(!LEGACY_TOKENS.some(t => n.includes(t)), `${dir}/${n}`)
-    }
+    const names = fs.readdirSync(path.join(target, '.agents/skills'))
+    assert.ok(names.includes('dw-system.version'))
+    for (const n of names) assert.ok(!LEGACY_TOKENS.some(t => n.includes(t)), `.agents/skills/${n}`)
+    assert.equal(fs.existsSync(path.join(target, 'GEMINI.md')), false, '不存在 GEMINI.md 时不得主动新建')
     for (const t of LEGACY_TOKENS) assert.ok(!managedText(target).includes(t), `入口或 .gitignore 里出现旧名字 ${t}`)
     assert.doesNotMatch(managedText(target), /mode="/)
   })
@@ -100,15 +100,14 @@ test('2.17.0 旧安装一次升级：旧目录与旧戳消失，字段与入库�
     assert.match(r.stdout, /旧：.*mode="team".*collaboration="team"/)
     assert.match(r.stdout, /新：collaboration="team" merge-gate="pr" worktree-dir="\.\.\/wt\/"/)
     assert.match(r.stdout, /已安装版本：v2\.17\.0/)
-    for (const dir of ['.claude/skills', '.agents/skills']) {
-      for (const name of LEGACY_SKILLS) assert.ok(!fs.existsSync(path.join(target, dir, name)), `${dir}/${name} 应被删除`)
-      assert.ok(!fs.existsSync(path.join(target, dir, LEGACY_STAMP)))
-      assert.ok(fs.existsSync(path.join(target, dir, 'dw-workflow', 'SKILL.md')))
-      assert.equal(fs.readFileSync(path.join(target, dir, 'my-own-skill', 'SKILL.md'), 'utf8'), 'mine\n', '旧名字之外的条目不得触碰')
-    }
-    const claude = fs.readFileSync(path.join(target, 'CLAUDE.md'), 'utf8')
-    assert.match(claude, /<!-- dw-workflow:start -->[\s\S]*collaboration="team"[\s\S]*merge-gate="pr"[\s\S]*worktree-dir="\.\.\/wt\/"[\s\S]*<!-- dw-workflow:end -->/)
-    assert.ok(claude.indexOf('前文') < claude.indexOf('dw-workflow:start') && claude.indexOf('dw-workflow:end') < claude.indexOf('后文'), '新块 MUST 落在旧块原来的位置')
+    const dir = '.agents/skills'
+    for (const name of LEGACY_SKILLS) assert.ok(!fs.existsSync(path.join(target, dir, name)), `${dir}/${name} 应被删除`)
+    assert.ok(!fs.existsSync(path.join(target, dir, LEGACY_STAMP)))
+    assert.ok(fs.existsSync(path.join(target, dir, 'dw-workflow', 'SKILL.md')))
+    assert.equal(fs.readFileSync(path.join(target, dir, 'my-own-skill', 'SKILL.md'), 'utf8'), 'mine\n', '旧名字之外的条目不得触碰')
+    const agents = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8')
+    assert.match(agents, /<!-- dw-workflow:start -->[\s\S]*collaboration="team"[\s\S]*merge-gate="pr"[\s\S]*worktree-dir="\.\.\/wt\/"[\s\S]*<!-- dw-workflow:end -->/)
+    assert.ok(agents.indexOf('前文') < agents.indexOf('dw-workflow:start') && agents.indexOf('dw-workflow:end') < agents.indexOf('后文'), '新块 MUST 落在旧块原来的位置')
     const gitignore = fs.readFileSync(path.join(target, '.gitignore'), 'utf8')
     assert.match(gitignore, /# dw-system:project-docs-in-git=yes/)
     assert.doesNotMatch(gitignore, /^\/docs\/$/m, '决定是 yes 时不得忽略 docs/')
@@ -137,7 +136,7 @@ test('--dry-run 打印残留清单且目标目录逐字节不变（AC-006）', (
     const r = install(target, '--dry-run')
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.match(r.stdout, /旧版残留清理/)
-    assert.match(r.stdout, /删除 \.claude[\\/]skills[\\/]ai-dev-workflow[\\/]/) // Windows 打印反斜杠
+    assert.match(r.stdout, /删除 \.agents[\\/]skills[\\/]ai-dev-workflow[\\/]/) // Windows 打印反斜杠
     assert.match(r.stdout, /\.gitignore/)
     assert.deepEqual(snapshot(target), before)
   })
@@ -146,30 +145,29 @@ test('--dry-run 打印残留清单且目标目录逐字节不变（AC-006）', (
 test('只有 mode 的 1.x 旧块：按既有推断规则带出协作面与合并方式（AC-004）', () => {
   for (const [mode, collaboration, mergeGate] of [['team', 'team', 'pr'], ['personal', 'solo', 'direct']]) {
     withTarget('v1-' + mode, target => {
-      fs.mkdirSync(path.join(target, '.claude', 'skills', 'ai-dev-workflow'), { recursive: true })
-      fs.writeFileSync(path.join(target, 'CLAUDE.md'),
+      fs.mkdirSync(path.join(target, '.agents', 'skills', 'ai-dev-workflow'), { recursive: true })
+      fs.writeFileSync(path.join(target, 'AGENTS.md'),
         `<!-- ai-dev-workflow:start -->\n> **本项目采用 ai-dev-workflow** (mode="${mode}")\n<!-- ai-dev-workflow:end -->\n`)
       const r = install(target)
       assert.equal(r.status, 0, r.stderr || r.stdout)
       assert.match(r.stdout, /已安装版本：v1\.0\.0/)
-      const claude = fs.readFileSync(path.join(target, 'CLAUDE.md'), 'utf8')
-      assert.match(claude, new RegExp(`collaboration="${collaboration}" merge-gate="${mergeGate}"`))
-      assert.doesNotMatch(claude, /mode="|ai-dev-workflow/)
-      assert.equal(fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8').includes('dw-workflow:start'), true)
+      const agents = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8')
+      assert.match(agents, new RegExp(`collaboration="${collaboration}" merge-gate="${mergeGate}"`))
+      assert.doesNotMatch(agents, /mode="|ai-dev-workflow/)
     })
   }
 })
 
 test('新旧标记块并存：以新块为准，旧块删除', () => {
   withTarget('both', target => {
-    fs.writeFileSync(path.join(target, 'CLAUDE.md'),
+    fs.writeFileSync(path.join(target, 'AGENTS.md'),
       legacyWorkflowBlock('mode="team" collaboration="team" merge-gate="pr" worktree-dir="./old/"')
       + '\n\n<!-- dw-workflow:start -->\n> (collaboration="solo" merge-gate="direct" worktree-dir="./new/")\n<!-- dw-workflow:end -->\n')
     const r = install(target)
     assert.equal(r.status, 0, r.stderr || r.stdout)
-    const claude = fs.readFileSync(path.join(target, 'CLAUDE.md'), 'utf8')
-    assert.match(claude, /collaboration="solo" merge-gate="direct" worktree-dir="\.\/new\/"/)
-    assert.doesNotMatch(claude, /ai-dev-workflow|\.\/old\//)
+    const agents = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8')
+    assert.match(agents, /collaboration="solo" merge-gate="direct" worktree-dir="\.\/new\/"/)
+    assert.doesNotMatch(agents, /ai-dev-workflow|\.\/old\//)
   })
 })
 
@@ -178,11 +176,11 @@ test('旧 skill 目录是符号链接时只删链接，不进入链接目标（A
     const outside = fs.mkdtempSync(path.join(tmpdir(), 'dw-legacy-outside-'))
     try {
       fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep\n')
-      fs.mkdirSync(path.join(target, '.claude', 'skills'), { recursive: true })
-      fs.symlinkSync(outside, path.join(target, '.claude', 'skills', 'ai-dev-workflow'), 'dir')
+      fs.mkdirSync(path.join(target, '.agents', 'skills'), { recursive: true })
+      fs.symlinkSync(outside, path.join(target, '.agents', 'skills', 'ai-dev-workflow'), 'dir')
       const r = install(target)
       assert.equal(r.status, 0, r.stderr || r.stdout)
-      assert.ok(!fs.existsSync(path.join(target, '.claude', 'skills', 'ai-dev-workflow')))
+      assert.ok(!fs.existsSync(path.join(target, '.agents', 'skills', 'ai-dev-workflow')))
       assert.equal(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'keep\n')
     } finally {
       fs.rmSync(outside, { recursive: true, force: true })
@@ -190,11 +188,11 @@ test('旧 skill 目录是符号链接时只删链接，不进入链接目标（A
   })
 })
 
-test('CLAUDE.md 是独立文件却带着旧 Codex 约束块：一次清掉，第二次运行不再列残留（FR-006 / FR-009）', () => {
-  withTarget('guard-in-claude', target => {
+test('GEMINI.md 独立存在且带着旧 Codex 约束块：一次清掉，第二次运行不再列残留', () => {
+  withTarget('guard-in-gemini', target => {
     seedLegacy217(target)
     const guard = '<!-- ai-dev-system:codex-conflicts:start -->\n旧约束\n<!-- ai-dev-system:codex-conflicts:end -->\n'
-    fs.appendFileSync(path.join(target, 'CLAUDE.md'), '\n' + guard)
+    fs.appendFileSync(path.join(target, 'GEMINI.md'), '\n' + guard)
     const first = install(target, '--no-plugins')
     assert.equal(first.status, 0, first.stderr || first.stdout)
     for (const t of LEGACY_TOKENS) assert.ok(!managedText(target).includes(t), `残留旧名字 ${t}`)
@@ -202,22 +200,22 @@ test('CLAUDE.md 是独立文件却带着旧 Codex 约束块：一次清掉，第
   })
 })
 
-test('块类残留每项一行"已改写"，删除项每项一行"已删除"（spec §7）', () => {
+test('块类残留每项一行"已改写"，删除项每项一行"已删除"', () => {
   withTarget('observability', target => {
     seedLegacy217(target)
     const r = install(target, '--no-plugins')
     assert.equal(r.status, 0, r.stderr || r.stdout)
-    assert.equal((r.stdout.match(/^✓ 已删除 /gm) || []).length, 6, '两个目录 × （两个旧 skill + 一个旧戳）')
-    // CLAUDE.md 的流程块、AGENTS.md 的流程块与约束块、.gitignore 的忽略块
+    assert.equal((r.stdout.match(/^✓ 已删除 /gm) || []).length, 3, '一个目录 × （两个旧 skill + 一个旧戳）')
+    // AGENTS.md 的流程块与约束块、GEMINI.md 的流程块、.gitignore 的忽略块
     assert.equal((r.stdout.match(/^✓ 已改写 /gm) || []).length, 4)
   })
 })
 
-test('旧名字的块字段齐全且不含 mode：块名照样改写，前后对照照样打印（FR-005）', () => {
+test('旧名字的块字段齐全且不含 mode：块名照样改写，前后对照照样打印', () => {
   withTarget('legacy-no-mode', target => {
     const block = legacyWorkflowBlock('collaboration="solo" merge-gate="direct" worktree-dir="./wt/"')
-    fs.writeFileSync(path.join(target, 'CLAUDE.md'), block + '\n')
     fs.writeFileSync(path.join(target, 'AGENTS.md'), block + '\n')
+    fs.writeFileSync(path.join(target, 'GEMINI.md'), block + '\n')
     const r = install(target)
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.match(r.stdout, /旧：.*collaboration="solo"/)
@@ -225,7 +223,7 @@ test('旧名字的块字段齐全且不含 mode：块名照样改写，前后对
   })
 })
 
-test('新旧 .gitignore 块并存且新块没有决定行：沿用旧块里的决定，不发问（FR-007）', () => {
+test('新旧 .gitignore 块并存且新块没有决定行：沿用旧块里的决定，不发问', () => {
   withTarget('docs-decision', target => {
     seedLegacy217(target, { docsInGit: 'no' })
     fs.appendFileSync(path.join(target, '.gitignore'), '\n# dw-system:gitignore:start\n/.codegraph/\n# dw-system:gitignore:end\n')
@@ -235,21 +233,21 @@ test('新旧 .gitignore 块并存且新块没有决定行：沿用旧块里的�
   })
 })
 
-test('两个入口字段不一致：按 CLAUDE.md 统一，并打印 AGENTS.md 原来的字段——不说的话用户不会有任何察觉', () => {
+test('两个入口字段不一致：按 AGENTS.md 统一，并打印 GEMINI.md 原来的字段', () => {
   withTarget('entry-mismatch', target => {
-    fs.writeFileSync(path.join(target, 'CLAUDE.md'), legacyWorkflowBlock('mode="personal"') + '\n')
-    fs.writeFileSync(path.join(target, 'AGENTS.md'),
+    fs.writeFileSync(path.join(target, 'AGENTS.md'), legacyWorkflowBlock('mode="personal"') + '\n')
+    fs.writeFileSync(path.join(target, 'GEMINI.md'),
       '<!-- dw-workflow:start -->\n> (collaboration="team" merge-gate="pr" worktree-dir="./wt/")\n<!-- dw-workflow:end -->\n')
     const r = install(target)
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.match(r.stdout, /两个入口的 dw-workflow 配置不一致/)
-    assert.match(r.stdout, /AGENTS\.md 原为：.*collaboration="team"/)
-    assert.match(fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8'), /collaboration="solo"/)
+    assert.match(r.stdout, /GEMINI\.md 原为：.*collaboration="team"/)
+    assert.match(fs.readFileSync(path.join(target, 'GEMINI.md'), 'utf8'), /collaboration="solo"/)
     assert.doesNotMatch(install(target).stdout, /配置不一致/, '统一之后第二次运行不再提示')
   })
 })
 
-test('安装器里旧名字只出现在 LEGACY 表内（FR-002）', () => {
+test('安装器里旧名字只出现在 LEGACY 表内', () => {
   const src = fs.readFileSync(installer, 'utf8')
   const start = src.indexOf('const LEGACY = Object.freeze({')
   assert.notEqual(start, -1, '找不到 LEGACY 表')
@@ -258,7 +256,7 @@ test('安装器里旧名字只出现在 LEGACY 表内（FR-002）', () => {
   for (const t of LEGACY_TOKENS) assert.ok(!outside.includes(t), `LEGACY 表之外出现旧名字 ${t}`)
 })
 
-test('全局 ctx 的归属判定同时认新旧两个 skill 路径段（AC-008）', () => {
+test('全局 ctx 的归属判定同时认新旧两个 skill 路径段', () => {
   const src = fs.readFileSync(installer, 'utf8')
   assert.match(src, /ctxSkills:\s*\[[^\]]*'ai-dev-workflow'/)
   assert.match(src, /\[CTX\.skill,\s*\.\.\.LEGACY\.ctxSkills\]/)

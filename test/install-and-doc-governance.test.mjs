@@ -49,7 +49,7 @@ test('installer writes the Codex guard and backfills the workflow mode', () => {
   const target = mkdtempSync(path.join(tmpdir(), 'dw-system-install-'))
   try {
     writeFileSync(
-      path.join(target, 'CLAUDE.md'),
+      path.join(target, 'GEMINI.md'),
       '# Fixture\n\n<!-- ai-dev-workflow:start -->\nmode="personal"\n<!-- ai-dev-workflow:end -->\n',
     )
 
@@ -118,7 +118,6 @@ test('Codex uninstall failure leaves the target project untouched', () => {
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /Codex 插件卸载失败/)
     assert.equal(existsSync(path.join(target, '.agents')), false)
-    assert.equal(existsSync(path.join(target, '.claude')), false)
     assert.equal(existsSync(path.join(target, 'AGENTS.md')), false)
   } finally {
     rmSync(target, { recursive: true, force: true })
@@ -140,7 +139,6 @@ test('invalid Codex plugin output aborts before target changes', () => {
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /缺少有效的 installed 数组/)
     assert.equal(existsSync(path.join(target, '.agents')), false)
-    assert.equal(existsSync(path.join(target, '.claude')), false)
   } finally {
     rmSync(target, { recursive: true, force: true })
     rmSync(binDir, { recursive: true, force: true })
@@ -158,7 +156,6 @@ test('missing Codex CLI aborts global uninstall before target changes', () => {
     })
     assert.notEqual(result.status, 0)
     assert.equal(existsSync(path.join(target, '.agents')), false)
-    assert.equal(existsSync(path.join(target, '.claude')), false)
     assert.equal(existsSync(path.join(target, 'AGENTS.md')), false)
   } finally {
     rmSync(target, { recursive: true, force: true })
@@ -198,11 +195,8 @@ test('installer appends installed skill ignore rules to .gitignore idempotently'
     const gitignore = read(target, '.gitignore')
     assert.match(gitignore, /node_modules\//)
     assert.match(gitignore, /# dw-system:gitignore:start/)
-    assert.match(gitignore, /\/\.claude\/skills\/dw-workflow\//)
-    assert.match(gitignore, /\/\.claude\/skills\/dw-prd\//)
     assert.match(gitignore, /\/\.agents\/skills\/dw-workflow\//)
     assert.match(gitignore, /\/\.agents\/skills\/dw-prd\//)
-    assert.match(gitignore, /\/\.claude\/skills\/dw-system\.version/)
     assert.match(gitignore, /\/\.agents\/skills\/dw-system\.version/)
 
     const rerun = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
@@ -212,7 +206,7 @@ test('installer appends installed skill ignore rules to .gitignore idempotently'
     assert.match(rerunGitignore, /node_modules\//)
 
     runGit(target, 'init', '-b', 'main')
-    const check = spawnSync('git', ['check-ignore', '.claude/skills/dw-workflow/SKILL.md'], {
+    const check = spawnSync('git', ['check-ignore', '.agents/skills/dw-workflow/SKILL.md'], {
       cwd: target,
       encoding: 'utf8',
     })
@@ -222,7 +216,7 @@ test('installer appends installed skill ignore rules to .gitignore idempotently'
   }
 })
 
-test('--keep=superpowers removes a guard and Claude disable left by a previous install', () => {
+test('--keep=superpowers removes a Codex guard left by a previous install', () => {
   const target = mkdtempSync(path.join(tmpdir(), 'dw-system-keep-'))
   try {
     const first = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
@@ -234,54 +228,47 @@ test('--keep=superpowers removes a guard and Claude disable left by a previous i
     })
     assert.equal(second.status, 0, second.stderr || second.stdout)
 
-    const settings = JSON.parse(read(target, '.claude', 'settings.local.json'))
-    assert.equal(settings.enabledPlugins['superpowers@claude-plugins-official'], undefined)
     assert.doesNotMatch(read(target, 'AGENTS.md'), /dw-system:codex-conflicts:start/)
   } finally {
     rmSync(target, { recursive: true, force: true })
   }
 })
 
-test('malformed Claude settings abort before installed skills are replaced', () => {
-  const target = mkdtempSync(path.join(tmpdir(), 'dw-system-invalid-settings-'))
+test('removed --shared flag exits non-zero and leaves target untouched', () => {
+  const target = mkdtempSync(path.join(tmpdir(), 'dw-system-removed-shared-'))
   try {
-    const sentinel = path.join(target, '.agents', 'skills', 'dw-workflow', 'sentinel.txt')
-    mkdirSync(path.dirname(sentinel), { recursive: true })
-    mkdirSync(path.join(target, '.claude'), { recursive: true })
-    writeFileSync(sentinel, 'preserve me')
-    writeFileSync(path.join(target, '.claude', 'settings.local.json'), '{ invalid json')
-
-    const result = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
+    const result = spawnSync(process.execPath, localInstallArgs(target, '--yes', '--shared'), { cwd: repoRoot, encoding: 'utf8' })
     assert.notEqual(result.status, 0)
-    assert.equal(readFileSync(sentinel, 'utf8'), 'preserve me')
+    assert.match(result.stderr, /--shared/)
+    assert.equal(existsSync(path.join(target, '.agents')), false)
   } finally {
     rmSync(target, { recursive: true, force: true })
   }
 })
 
-test('a valid AGENTS block wins when the CLAUDE block is malformed', () => {
+test('a valid GEMINI block wins when the AGENTS block is malformed', () => {
   const target = mkdtempSync(path.join(tmpdir(), 'dw-system-mode-fallback-'))
   try {
     writeFileSync(
-      path.join(target, 'CLAUDE.md'),
+      path.join(target, 'AGENTS.md'),
       '<!-- ai-dev-workflow:start -->\nmode="invalid"\n<!-- ai-dev-workflow:end -->\n',
     )
     writeFileSync(
-      path.join(target, 'AGENTS.md'),
+      path.join(target, 'GEMINI.md'),
       '<!-- ai-dev-workflow:start -->\nmode="personal"\n<!-- ai-dev-workflow:end -->\n',
     )
 
     const result = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr || result.stdout)
-    // CLAUDE 块读不出任何已知字段 → 由 AGENTS 的旧块接管，并迁移成协作字段
-    assert.match(read(target, 'CLAUDE.md'), /collaboration="solo"/)
+    // AGENTS 块读不出任何已知字段 → 由 GEMINI 的旧块接管，并迁移成协作字段
     assert.match(read(target, 'AGENTS.md'), /collaboration="solo"/)
+    assert.match(read(target, 'GEMINI.md'), /collaboration="solo"/)
   } finally {
     rmSync(target, { recursive: true, force: true })
   }
 })
 
-// CLAUDE.md / AGENTS.md 常被软链接到同一份指导文件。Windows 上无权限时创建软链接会失败，
+// AGENTS.md / GEMINI.md 常被软链接到同一份指导文件。Windows 上无权限时创建软链接会失败，
 // 这类环境跳过而不是让整组测试红。
 function trySymlink(linkTargetPath, linkPath, t) {
   try {
@@ -295,20 +282,20 @@ function trySymlink(linkTargetPath, linkPath, t) {
 
 const countMatches = (text, pattern) => (text.match(pattern) || []).length
 
-test('an AGENTS.md symlinked to CLAUDE.md keeps the link and is written only once', (t) => {
+test('a GEMINI.md symlinked to AGENTS.md keeps the link and is written only once', (t) => {
   const target = mkdtempSync(path.join(tmpdir(), 'dw-system-symlink-entry-'))
   try {
     writeFileSync(
-      path.join(target, 'CLAUDE.md'),
+      path.join(target, 'AGENTS.md'),
       '# Fixture\n\n<!-- ai-dev-workflow:start -->\nmode="personal"\n<!-- ai-dev-workflow:end -->\n\nkeep me\n',
     )
-    if (!trySymlink('CLAUDE.md', path.join(target, 'AGENTS.md'), t)) return
+    if (!trySymlink('AGENTS.md', path.join(target, 'GEMINI.md'), t)) return
 
     const result = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
 
     assert.equal(result.status, 0, result.stderr || result.stdout)
-    assert.equal(lstatSync(path.join(target, 'AGENTS.md')).isSymbolicLink(), true, 'the symlink must survive the install')
-    const shared = read(target, 'CLAUDE.md')
+    assert.equal(lstatSync(path.join(target, 'GEMINI.md')).isSymbolicLink(), true, 'the symlink must survive the install')
+    const shared = read(target, 'AGENTS.md')
     assert.equal(countMatches(shared, /dw-workflow:start/g), 1)
     assert.equal(countMatches(shared, /dw-system:codex-conflicts:start/g), 1)
     assert.match(shared, /keep me/)
@@ -324,14 +311,14 @@ test('both entries symlinked to one shared file receive a single set of blocks',
     mkdirSync(target)
     const shared = path.join(root, 'shared-guide.md')
     writeFileSync(shared, '# Shared\n\n<!-- ai-dev-workflow:start -->\nmode="team"\n<!-- ai-dev-workflow:end -->\n')
-    if (!trySymlink(path.join('..', 'shared-guide.md'), path.join(target, 'CLAUDE.md'), t)) return
     if (!trySymlink(path.join('..', 'shared-guide.md'), path.join(target, 'AGENTS.md'), t)) return
+    if (!trySymlink(path.join('..', 'shared-guide.md'), path.join(target, 'GEMINI.md'), t)) return
 
     const result = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
 
     assert.equal(result.status, 0, result.stderr || result.stdout)
-    assert.equal(lstatSync(path.join(target, 'CLAUDE.md')).isSymbolicLink(), true)
     assert.equal(lstatSync(path.join(target, 'AGENTS.md')).isSymbolicLink(), true)
+    assert.equal(lstatSync(path.join(target, 'GEMINI.md')).isSymbolicLink(), true)
     const guide = readFileSync(shared, 'utf8')
     assert.equal(countMatches(guide, /dw-workflow:start/g), 1)
     assert.equal(countMatches(guide, /dw-system:codex-conflicts:start/g), 1)
@@ -345,16 +332,16 @@ test('both entries symlinked to one shared file receive a single set of blocks',
 test('a broken symlink entry aborts before the target project is touched', (t) => {
   const target = mkdtempSync(path.join(tmpdir(), 'dw-system-broken-link-'))
   try {
-    writeFileSync(path.join(target, 'CLAUDE.md'), '# Fixture\n')
+    writeFileSync(path.join(target, 'GEMINI.md'), '# Fixture\n')
     if (!trySymlink(path.join('..', 'nowhere', 'shared.md'), path.join(target, 'AGENTS.md'), t)) return
 
     const result = spawnSync(process.execPath, localInstallArgs(target, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
 
     assert.notEqual(result.status, 0)
     assert.match(result.stdout + result.stderr, /软链接/)
-    assert.equal(existsSync(path.join(target, '.claude', 'skills')), false, 'no skill may be installed before the abort')
+    assert.equal(existsSync(path.join(target, '.agents', 'skills')), false, 'no skill may be installed before the abort')
     assert.equal(lstatSync(path.join(target, 'AGENTS.md')).isSymbolicLink(), true)
-    assert.equal(read(target, 'CLAUDE.md'), '# Fixture\n')
+    assert.equal(read(target, 'GEMINI.md'), '# Fixture\n')
   } finally {
     rmSync(target, { recursive: true, force: true })
   }
@@ -382,7 +369,6 @@ test('installer obtains skills from the selected Git repository and ref', () => 
     assert.equal(result.status, 0, result.stderr || result.stdout)
     assert.match(result.stdout, /安装源：.*main/)
     assert.equal(existsSync(path.join(target, '.agents', 'skills', 'remote-fixture', 'SKILL.md')), true)
-    assert.equal(existsSync(path.join(target, '.claude', 'skills', 'remote-fixture', 'SKILL.md')), true)
     assert.equal(existsSync(path.join(target, '.agents', 'skills', 'dw-workflow')), false)
   } finally {
     rmSync(source, { recursive: true, force: true })
@@ -405,7 +391,7 @@ test('source download failure leaves the target project unchanged', () => {
 
     assert.notEqual(result.status, 0)
     assert.equal(readFileSync(sentinel, 'utf8'), 'preserve me')
-    assert.equal(existsSync(path.join(target, '.claude')), false)
+    assert.equal(existsSync(path.join(target, '.agents', 'skills', 'dw-workflow')), false)
   } finally {
     rmSync(target, { recursive: true, force: true })
   }
@@ -459,9 +445,9 @@ test('the distribution repository uses tool-neutral document paths', () => {
   assert.equal(existsSync(path.join(repoRoot, 'docs', 'superpowers')), false)
 
   const readme = read(repoRoot, 'README.md')
-  const claude = read(repoRoot, 'CLAUDE.md')
+  const agents = read(repoRoot, 'AGENTS.md')
   assert.doesNotMatch(readme, /docs\/superpowers/)
-  assert.doesNotMatch(claude, /docs\/superpowers/)
+  assert.doesNotMatch(agents, /docs\/superpowers/)
   assert.match(readme, /superpowers@openai-api-curated/)
   assert.doesNotMatch(readme, /superpowers@openai-curated`/)
 })

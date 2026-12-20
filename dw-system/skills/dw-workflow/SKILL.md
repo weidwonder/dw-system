@@ -39,7 +39,7 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 ## 路由（每次唤起先做；只读、只对话，不落盘）
 
 1. **探测代码图谱**：项目根下 `.codegraph/codegraph.db` 存在（按项目根解释，不按 cwd）就记下，要做结构检索时读 `dw-code-facts` 的 `graph.md`。探测不到或失败按没有算，不阻断流程。本步 MUST NOT 探测 `engineering-context/`：它是必备资产，缺骨架在隔离门内补建。
-2. **读标记块**：项目根 `CLAUDE.md` 与 `AGENTS.md` 两个入口都读（以 `CLAUDE.md` 为准），取 `<!-- dw-workflow:start/end -->` 内的 `collaboration` / `merge-gate` / `worktree-dir`。
+2. **读标记块**：读项目根 `AGENTS.md`（若项目根已有 `GEMINI.md` 也一并读，以 `AGENTS.md` 为准），取 `<!-- dw-workflow:start/end -->` 内的 `collaboration` / `merge-gate` / `worktree-dir`。
 
    | 读到什么 | 怎么办 |
    |---|---|

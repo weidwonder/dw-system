@@ -1,4 +1,4 @@
-# 初始化：把协作面写入 CLAUDE.md / AGENTS.md
+# 初始化：把协作面写入 AGENTS.md（及已存在的 GEMINI.md）
 
 > 首次在某项目唤起 skill、两个入口文件都找不到标记块时执行。只问用户一个问题（协作面），再请他拍板一条合并方式建议，之后固化进标记块。代码事实层 `engineering-context/` 是必备资产，按第 5b 步直接建骨架，不问用户。项目有没有代码图谱由 `SKILL.md` §路由 每次运行时探测，不写进标记块，否则项目一长大这项配置就过期。按 RFC 2119 解释规范词。
 
@@ -8,7 +8,7 @@
 >
 > 用户只要求"初始化 / 配一下这个体系"、没有别的任务时，初始化本身就是本次任务，同样建任务分支与 worktree、走完合并门。
 
-1. **检测**：读项目根的 `CLAUDE.md` 与 `AGENTS.md`，查找标记块：
+1. **检测**：读项目根的 `AGENTS.md`（若项目根已有 `GEMINI.md` 也一并读），查找标记块：
    ```
    <!-- dw-workflow:start -->
    ... collaboration="solo|team" merge-gate="direct|pr" worktree-dir="./.worktrees/" ...
@@ -42,7 +42,7 @@
 
    不问这些：要不要建 `engineering-context`（必备资产，第 5b 步直接建）；有没有代码图谱（第 3 步探测得出）；`worktree-dir`（有默认值，用户主动要求换位置才改）；代码规模或行数（不是任何判据）。
 
-5. **注入**（幂等，在 worktree 内执行）：把 `assets/config-snippets/base.md` 的块内内容与 `assets/config-snippets/collab-<collaboration>.md` 的块内内容按序拼接，用一个标记块包裹，写进 worktree 内项目根的 `CLAUDE.md`（Claude Code 自动加载）与 `AGENTS.md`（Codex 自动加载）。属性行填实际值，MUST NOT 留 `solo|team` 这类占位：
+5. **注入**（幂等，在 worktree 内执行）：把 `assets/config-snippets/base.md` 的块内内容与 `assets/config-snippets/collab-<collaboration>.md` 的块内内容按序拼接，用一个标记块包裹，写进 worktree 内项目根的 `AGENTS.md`（Antigravity、Codex、OpenCode、ZCode 等通用入口）；若项目根已存在 `GEMINI.md`（Antigravity 规则入口），一并同步写入，不存在则不主动新建 `GEMINI.md`。属性行填实际值，MUST NOT 留 `solo|team` 这类占位：
 
    | 字段 | 写什么 |
    |---|---|
@@ -54,7 +54,7 @@
 
 5a. **写顶部提示块**（与第 5 步同一次落盘）：把 `assets/config-snippets/hint.md` 的块内内容用 `<!-- dw-workflow:hint:start -->` / `<!-- dw-workflow:hint:end -->` 包住，写进入口文件最前面，原内容整体下移、一字不改。它只告诉下一个零上下文 agent 动手前先加载 `dw-workflow`，规则不在提示块里展开。片段读不到时本次不写提示块、不自拟正文，流程继续。
 
-   写进哪些入口，看第 5 步落盘之前项目根的状态：两个入口都在就都写；只有一个在就只写它；两个都不在只写 `AGENTS.md`。被第 5 步新创建的入口只带标记块，不为写提示块而创建第二个入口文件。两个入口解析到同一实体文件时只写一次。安装器维护已有标记块的项目时用 `install.mjs` 里同一套判据，两边 MUST NOT 各写一套。
+   写进哪些入口，看第 5 步落盘之前项目根的状态：`AGENTS.md` 与 `GEMINI.md` 都在就都写；只有其中一个在就只写它；两个都不在只写 `AGENTS.md`。不为写提示块而创建第二个入口文件。两个入口解析到同一实体文件时只写一次。安装器维护已有标记块的项目时用 `install.mjs` 里同一套判据，两边 MUST NOT 各写一套。
 
 5b. **建代码事实层骨架**（幂等，在 worktree 内执行）：第 3 步查到项目根下没有 `engineering-context/capability-registry.md` 时，在 worktree 内的项目根跑：
 
@@ -73,9 +73,9 @@
 ## 幂等规则（重要）
 
 - 只更新标记块内的内容，不重复追加：标记块已存在就替换块内、保留块外一切；不存在才追加新块。
-- **两个入口收敛**：只有一个入口有标记块时补齐另一个；两边字段不一致时以 `CLAUDE.md` 为准同步到 `AGENTS.md`。这与安装器 `install.mjs` 是同一套判据，两边 MUST NOT 各写一套。同步会改掉另一入口已有的显式 `collaboration` 或 `merge-gate` 值时，MUST 告诉用户被覆盖的是什么，否则他明确配过的设置被静默改掉而不自知：
+- **两个入口收敛**：当 `AGENTS.md` 与 `GEMINI.md` 并存时，只有一个入口有标记块就同步到另一个；两边字段不一致时以 `AGENTS.md` 为准同步到 `GEMINI.md`。这与安装器 `install.mjs` 是同一套判据，两边 MUST NOT 各写一套。同步会改掉另一入口已有的显式 `collaboration` 或 `merge-gate` 值时，MUST 告诉用户被覆盖的是什么，否则他明确配过的设置被静默改掉而不自知：
 
-  > 另外，`AGENTS.md` 里原本写着「<原值的业务语言说法>」，已按 `CLAUDE.md` 的声明统一成上面这两项。如果原来那个才是对的，现在说一声，我改回去。
+  > 另外，`GEMINI.md` 里原本写着「<原值的业务语言说法>」，已按 `AGENTS.md` 的声明统一成上面这两项。如果原来那个才是对的，现在说一声，我改回去。
 
 - **顶部提示块**：`<!-- dw-workflow:hint:start -->` 与 `<!-- dw-workflow:hint:end -->` 在一份入口文件里各只出现一次；已存在就原位替换块内正文，不存在才插到文件最前面，落点按 §流程 第 5a 步。提示块与标记块是两个独立的块，提示块不放进标记块里。
 - **一份入口里只有一对标记**：`<!-- dw-workflow:start -->` 与 `<!-- dw-workflow:end -->` 各只出现一次。块内又出现一对（通常是把 `collab-*.md` 连标记一起抄了进来）即视为块已损坏，MUST 按 `base.md` 块内内容加 `collab-<collaboration>.md` 块内内容重建整块，字段值沿用能从损坏块读到的部分，读不到的按第 4 步重新确认。只删掉多出来的标记行不够：嵌套发生时，块尾的协作正文可能已在上一次写入时被截断。
@@ -84,7 +84,7 @@
 
 ## 入口是软链接时
 
-不少项目让 Claude Code 与 Codex 共用一份指导文件：把 `AGENTS.md` 软链接到 `CLAUDE.md`，或反过来，或两者都链到仓库外的共用文件。这是用户的刻意配置，任何写入都 MUST 保留链接。
+不少项目让 Antigravity 与 Codex 等工具共用一份指导文件：把 `GEMINI.md` 软链接到 `AGENTS.md`，或反过来，或两者都链到仓库外的共用文件。这是用户的刻意配置，任何写入都 MUST 保留链接。
 
 写之前对两个入口各判断一次是不是链接（`ls -l`、`readlink`、PowerShell 的 `Get-Item … | Select-Object LinkType,Target` 或 harness 的文件工具）：
 

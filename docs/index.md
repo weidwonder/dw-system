@@ -36,8 +36,7 @@
 - **[评审门积压通路与测试面收窄](./spec/2026-09-14-评审门积压通路与测试面收窄-eng-spec.md)** — 让评审门的派发量与触发频率都与改动的真实风险相称。
 - **[变更日志与依赖声明（多项目变更感知）](./spec/2026-09-16-变更日志与依赖声明-eng-spec.md)** — 2.17.0 的技术 spec：上游在每次合并前往仓库根 `CHANGELOG.md` 的 `## 未发布` 写条目。
 - **[dw-system 技术 spec：安装器迁移、ctx 卡片体检与机器闸](./spec/2026-09-17-dw-system-安装器迁移与ctx体检与机器闸-eng-spec.md)** — 3.0.0 动到可执行代码的部分：安装器名字表与旧残留迁移、`ctx` 域卡解析与 `lint-cards`、`authority-unique` 题型、三条新闸与退役名单。
-- **[全局安装](./spec/2026-09-18-dw-system-全局安装-eng-spec.md)** — 安装器 `--global`：装进 `~/.claude/skills/` 与 `~/.codex/skills/`、与项目级参数互斥、全局卸载冲突插件、`ctx` 与 codegraph 的全局落点。
-- **[入口顶部提示块](./spec/2026-09-21-dw-system-入口提示块-eng-spec.md)** — 在目标项目 `AGENTS.md` / `CLAUDE.md` 最前面写一段「动手前先加载 `dw-workflow`」：落点决策表、两条写入路径、与文末标记块的分工。
+- **[多 Harness 适配与入口收敛（v5.0.0）](./spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md)** — 项目级统一 `.agents/skills/` 与 `AGENTS.md`（同步已有 `GEMINI.md`），全局按 `--targets` 支持 Antigravity、Codex、ZCode、OpenCode、WorkBuddy。
 - **[依赖仓事实卡](./spec/2026-09-22-dw-system-依赖仓事实卡-eng-spec.md)** — 外部上游的事实落 `dependencies/<上游名>/<域>.md`：读取层的三个来源与 `origin` 字段、`get-card` 四级查找、检索输出的 `[依赖]` 标记、`lint-cards` 的扫描面与 cite 豁免。
 - **[codegraph 升级判定](./spec/2026-09-21-codegraph升级判定-lean-change-spec.md)** — 安装器不再用 `codegraph upgrade` 的退出码判升级成没成：改为比对升级后的实际版本，仍落后就退回 npm、再不行就告警本机有多份副本。
 - **[执行层补强与体积闸收窄](./spec/2026-10-08-dw-system-执行层补强与体积闸收窄-eng-spec.md)** — 体积闸只管单篇、未知清单键判红；忠实轴顺带查逻辑与被波及调用方、委派执行契约、交接补位置与验证状态、回归用 bisect 等九处规则补强。
@@ -71,6 +70,7 @@
 
 ## 进行中的报告（`docs/report/`）
 
+- **[dw 5.0 规范去向清单](./report/2026-12-20-dw-5.0-规范去向清单.md)** — 5.0.0 将原仓库根入口迁入 `AGENTS.md` 的去向登记；`test/rule-destinations.test.mjs` 核对。
 - **[dw 3.0 · 代码评审门报告与特性损失审计](./report/2026-09-17-dw-3.0-代码评审与特性损失审计.md)** — 五条评审轴的发现与处置，外加对照 2.17.0 逐项核对的特性损失审计。
 - **[dw 3.0 规范去向清单](./report/2026-09-17-dw-3.0-规范去向清单.md)** — 3.0.0 重组期间每个含规范词的小节搬到了哪；`test/rule-destinations.test.mjs` 逐行核对。
 - **[技能体系剪裁 · 代码评审门报告](./report/2026-11-30-技能体系剪裁-review-report.md)** — 剪裁分支五条评审轴的发现与处置、修复后的测试结果。

@@ -268,10 +268,10 @@ test('--codegraph-location=global：接线范围传给 codegraph，且不提示 
   })
 })
 
-test('项目级接线：明确提示 Claude Code 需重启、Codex 未接线', () => {
+test('项目级接线：明确提示 Antigravity 等工具需重启、Codex 未接线', () => {
   sandbox({}, ({ run }) => {
     const r = run()
-    assert.match(r.stdout, /Claude Code：重启后加载 codegraph MCP server/)
+    assert.match(r.stdout, /Antigravity 等工具：重启（或重新打开项目）后加载 codegraph MCP server/)
     assert.match(r.stdout, /Codex CLI 没有项目级 MCP 配置/)
     assert.match(r.stdout, /codegraph install --target=codex --location=global --yes/)
   })
@@ -308,7 +308,7 @@ test('codegraph 装不上：只警告并给手动命令，skill 安装仍然成�
     assert.match(r.stdout, /⚠ 安装失败，本次跳过接线与建索引/)
     assert.match(r.stdout, new RegExp(`手动安装：npm install -g ${PKG.replace('/', '\\/')}`))
     // 主安装的产物必须完好
-    assert.ok(existsSync(path.join(target, '.claude', 'skills', 'dw-workflow', 'SKILL.md')))
+    assert.ok(existsSync(path.join(target, '.agents', 'skills', 'dw-workflow', 'SKILL.md')))
     assert.ok(existsSync(path.join(target, '.agents', 'skills', 'dw-prd', 'SKILL.md')))
   })
 })

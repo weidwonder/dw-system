@@ -23,7 +23,7 @@ function runInstaller(target, extraArgs = []) {
 test('VERSION 与迁移指南文件契约', () => {
   assert.match(sourceVersion, /^\d+\.\d+\.\d+$/, 'dw-system/VERSION 必须是 x.y.z')
 
-  // 成文判据（CLAUDE.md §版本管理）是「**需要用户动作的**升级必须新增迁移指南」——
+  // 成文判据（AGENTS.md §版本与发布）是「**需要用户动作的**升级必须新增迁移指南」——
   // 不是「每个版本都必须有」。此前这里写成无条件断言，是因为历史上每次 bump 恰好都需要
   // 用户动作；2.5.0（渐进式披露）是第一个零手动动作的 bump，把这个隐含假设顶了出来。
   // 无条件要求会逼出比没有更糟的东西：一份「需要的动作：无」的空指南——安装器会把它
@@ -70,7 +70,7 @@ test('VERSION 与迁移指南文件契约', () => {
 test('旧安装（有 skill 无 stamp）升级时高亮打印迁移指南', () => {
   const target = mkdtempSync(path.join(tmpdir(), 'dw-system-legacy-'))
   try {
-    mkdirSync(path.join(target, '.claude', 'skills', 'dw-prd'), { recursive: true })
+    mkdirSync(path.join(target, '.agents', 'skills', 'dw-prd'), { recursive: true })
     const r = runInstaller(target, ['--dry-run'])
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.match(r.stdout, /已安装版本：v1\.0\.0/, '无 stamp 旧安装应按 1.0.0 处理')
@@ -92,7 +92,7 @@ test('全新安装不出现迁移提示，并在安装后写入版本 stamp', ()
 
     const real = runInstaller(target, ['--yes', '--no-plugins'])
     assert.equal(real.status, 0, real.stderr || real.stdout)
-    for (const dir of ['.claude', '.agents']) {
+    for (const dir of ['.agents']) {
       const stamp = path.join(target, dir, 'skills', 'dw-system.version')
       assert.equal(readFileSync(stamp, 'utf8').trim(), sourceVersion, `${dir} 下应写入版本 stamp`)
     }
@@ -110,7 +110,6 @@ test('已 stamp 同版本重装不出现迁移提示；手工做旧 stamp 触发
     assert.doesNotMatch(again.stdout, /迁移指南/)
     assert.match(again.stdout, new RegExp(`已安装版本：v${sourceVersion.replace(/\./g, '\\.')}`))
 
-    writeFileSync(path.join(target, '.claude', 'skills', 'dw-system.version'), '1.0.0\n')
     writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '1.0.0\n')
     const upgrade = runInstaller(target, ['--dry-run'])
     assert.match(upgrade.stdout, /版本升级 v1\.0\.0/)

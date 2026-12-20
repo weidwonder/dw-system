@@ -2,17 +2,17 @@
 lifecycle: active
 last_confirmed: '2026-12-20'
 authority_refs:
-  - '交付单元：八个 dw-* skill + ctx CLI + 原型工具 + 安装器，装进目标项目的是 .claude/skills/ 与 .agents/skills/ 两份；--global 装进 ~/.claude/skills/ 与 ~/.codex/skills/'
+  - '交付单元：八个 dw-* skill + ctx CLI + 原型工具 + 安装器，项目级统一装进 .agents/skills/；--global 按 --targets 装进用户级目录（默认 ~/.gemini/config/skills/ 与 ~/.codex/skills/，可扩展 zcode / opencode / workbuddy）'
   - '两条总纲：一个事实只有一个家；规范文本有体积上限，超限先搬走、再压缩、最后才抬上限'
   - '安装器升级时自动清理 3.0 之前的旧名字残留（旧 skill 目录、旧版本戳、三处旧标记块），字段与入库决定逐字带入'
   - '卡片按业务域分：地图卡 cards/<repo>.md + 域卡 cards/<repo>/<域>.md，ctx lint-cards 体检，基线只减不增'
   - '安装器默认 --ref 取自安装器自带的 dw-system/VERSION 对应的 tag；显式传的 --ref 取不到时硬失败，默认推出的 tag 取不到时告警回退 main'
-  - '安装器项目级安装只在目标项目级禁用冲突插件，不改用户级全局配置；--global 时直接从本机卸载冲突插件'
+  - '安装器项目级安装只在目标项目 AGENTS.md 写入冲突约束块，不改用户级全局配置；--global 时直接从本机卸载冲突插件'
   - '标记块 <!-- dw-workflow:start/end --> 的字段集：collaboration / merge-gate / worktree-dir，幂等只替换块内内容'
   - '初始化只问一个问题（除你之外还有没有人一起开发）+ 一条待拍板的 merge-gate 建议；代码图谱与代码事实层都不问'
   - 'engineering-context/ 代码事实层是必备资产，没有开关；ctx init 生成整套骨架'
   - 'ctx 的命令集与人类/--json 双输出，probe 的 RED/GATE-BROKEN 以退出码 1 结束'
-  - '本仓库以 MIT + NO CLAUDE License（MITNC-1.0）发布（仓库根 LICENSE、package.json 的 license 字段为 SEE LICENSE IN LICENSE）；面向使用者的介绍在仓库根 README，安装说明在仓库根 INSTALL'
+  - '本仓库以 MITNC-1.0 许可证发布（仓库根 LICENSE、package.json 的 license 字段为 SEE LICENSE IN LICENSE）；面向使用者的介绍在仓库根 README，安装说明在仓库根 INSTALL'
   - '项目级输出目录：spec → docs/spec/、plan → docs/plan/、report → docs/report/；docs/ 根只放两层真相源与 TODO.md'
   - 'worktree开发纪律.md#工作区隔离门 与 #临时文件：任何文件落盘前先过隔离门，只有本任务写入指定目录的临时产物例外'
   - '全部门禁通过后按 merge-gate 自动合并'
@@ -53,9 +53,9 @@ dw-system 是一个**AI 辅助开发方法论的分发包**，不是一个可运
   - `dw-prose` —— 规范文本、注释、卡片、提示词怎么写。
 - **`ctx`** —— 零第三方依赖的 Node.js CLI，读项目本地的 `engineering-context/` 代码事实层，回答"这件事的权威实现在哪、我该信哪一个"。
 - **`preview.mjs`** —— `dw-prd` 的原型工具：建原型、取界面内容与批注、交付前自检、起本机预览服务、共享到局域网让同事批注、并回别人发来的批注、等页面唤起 AI。
-- **`install.mjs`** —— 一条命令把上面几样装进任意项目，同时给 Claude Code 与 Codex 两套目录，并清理旧版本留下的东西。
+- **`install.mjs`** —— 一条命令把上面几样装进任意项目（统一落 `.agents/skills/`，支持 Antigravity、Codex、OpenCode、ZCode、WorkBuddy），并清理旧版本留下的东西。
 
-以上全部以 MIT + NO CLAUDE License（`MITNC-1.0`，仓库根 `LICENSE`）发布。面向使用者的介绍与上手路径在仓库根 `README.md` / `README_zh.md`，面向使用者的安装说明在 `INSTALL.md` / `INSTALL_zh.md`；安装器的行为规则以本文 §安装器 为准。
+以上全部以 `MITNC-1.0` 许可证发布（仓库根 `LICENSE`）。面向使用者的介绍与上手路径在仓库根 `README.md` / `README_zh.md`，面向使用者的安装说明在 `INSTALL.md` / `INSTALL_zh.md`；安装器的行为规则以本文 §安装器 为准。
 
 整套体系受**两条总纲**约束：**一个事实只有一个家，别处只放链接**；**规范文本有体积上限，超限先搬走、再压缩，最后才抬上限**。它们同时是体系教给目标项目的写法——需求真相源、卡片、spec 各有各的家，来历进决策记录。
 
@@ -73,7 +73,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 把一段零散描述、一个 Issue 或脑子里的想法，降解成非目标够硬、验收可判定的 PRD。
 
-- 每次唤起先只读项目根 `CLAUDE.md`（优先）或 `AGENTS.md` 的标记块取协作面，**MUST NOT 写配置、MUST NOT 问用户配置怎么写**；没有标记块按 solo 走。
+- 每次唤起先只读项目根 `AGENTS.md`（优先）或 `GEMINI.md`（如存在）的标记块取协作面，**MUST NOT 写配置、MUST NOT 问用户配置怎么写**；没有标记块按 solo 走。
 - 按需求形态分流选模板：小改动或单点 Issue → `lite-issue-prd.md`；brownfield 变更或新功能 → `change-prd.md`（默认）；整品或从 0 定义产品 → `product-prd.md`（配套 `requirements-module.md` 子模块模板与 `todo.md`）。
 - 以**批量提问**推进，不做一问一答：分批澄清立项 / 现状与边界 / 细节 / 准出，每批有明确退出条件，逐项勾验全过才进下一批。需求高度模糊时先走盘问模式收敛方向。
 - 变更 PRD 与整品 PRD 在立项批写一张目标用户卡（行业和细分场景、岗位和资历、使用频率和环境、现在的痛点、他判断好用的标准、典型使用场景），并定产品价值类型（生产力、情绪价值或两者都有），两项齐了才进下一批，追问后仍不齐转盘问模式；需求真相源已写目标用户的先整理成卡片草稿请用户确认。轻量 Issue PRD 不问，沿用需求真相源的说明。AI 对领域的判断列成领域假设交用户确认，PRD 逐条记下状态，未确认的不作原型依据。涉及界面时，原型简要说明里先写一段"目标用户的一天"，核心路径从中取；生成原型时扮演目标用户，示例数据、术语、信息量与操作顺序按这类用户的习惯，设计说明写明扮演的是哪一类用户。
@@ -100,11 +100,11 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 - **`merge-gate` 为 `pr` 时合并即发布**：完成与自动合并门兼作发布门，判据在 `dw-worktree` 的 `worktree开发纪律.md` §完成与自动合并门。
 - 每次唤起先走路由：探测项目根 `.codegraph/codegraph.db` 决定要不要用代码图谱 → 读两个入口的标记块取协作面 → 按入口的〈读取条件〉只读此刻用得上的那一份。读到 3.0 之前的旧名字标记块时停下，请用户重跑安装命令，MUST NOT 手工改写、MUST NOT 按旧块继续。**代码图谱只探测不发问**，探测不到时照常读源码、把大范围探索外包给子代理，不阻断流程。
-- 首次调用触发**初始化**。只问除你之外还有没有人一起开发，并给一条合并方式建议供拍板。确认后先建并进入独立 worktree，再把答案写进工作区根的 `CLAUDE.md` 与 `AGENTS.md` 标记块，此后不再问（`worktree开发纪律.md` §工作区隔离门）。代码事实层必备，代码图谱靠探测，这两项都不问。
+- 首次调用触发**初始化**。只问除你之外还有没有人一起开发，并给一条合并方式建议供拍板。确认后先建并进入独立 worktree，再把答案写进工作区根的 `AGENTS.md`（若已存在 `GEMINI.md` 一并同步）标记块，此后不再问（`worktree开发纪律.md` §工作区隔离门）。代码事实层必备，代码图谱靠探测，这两项都不问。
 - **Step 0 Triage 分流**：先判是不是**微改**——不改变任何可观察行为的改动（错别字、措辞、注释、格式、规则命题不变的文档重组），拿不准按非微改处理。微改免兼容取舍确认门与 spec 过稿门、不写 Lean Change Spec，仍要建 worktree、做基础验证、在 CHANGELOG 写一条，代码评审门可登记积压（`00-流程总纲.md` §微改）。其余改动按 §Step 0 的判定问题过一遍，全否走一页 Lean Change Spec 直接实现，任一为是升级回完整流程。全否时再按一句判据：影响面说不清就升级出 Overview，跨仓需求一律升级（`00-流程总纲.md` §默认倾向）。
 - **Lean 路径读一页步骤顺序** `路径-lean.md`：它只定顺序与 Lean 特有的几条，每一步的判据在对应 skill 里，到那一步才读。走到一半命中升级条件时这一页当场失效，改走完整流程。
 - **写方案与写代码都守设计原则** YAGNI / KISS / DRY / LoD：没有需求对应的抽象、开关、配置项不写；每个新引入的层或概念在 spec 里写出它解决的具体问题；定义与冲突时的取舍顺序在 `dw-workflow` 的 `实现纪律.md` §设计原则，spec 自检清单与评审门规范轴按它判。
-- **写方案前必读架构真相源与项目级架构红线**：目标仓库存在架构真相源（`docs/ARCHITECTURE.md`，或从 `README` / `docs/index.md` ≤2 跳可达的架构节或文档）或项目根入口文件 `CLAUDE.md` / `AGENTS.md` 标记块外声明的项目级架构红线（或其指向的架构文档）时，完整流程 Step 1 与 Lean 第 3 步在写 Overview / spec 前先读并遵守，冲突不静默绕过，确需调整的经拍板人确认并落盘到 spec（或 Overview / 纯 skill 改动记入 PRD 或改动清单），准出门同步架构真相源及对应入口红线（`dw-workflow` 的 `步骤-1-7-设计与实现.md` §Step 1、`路径-lean.md` §顺序）；代码评审门的规范轴核对本次改动是否违背这些架构边界与红线，违背项目级架构硬红线或架构边界违约报 P0，偏离一般架构约定报 P1，已获拍板人确认调整的边界或红线除外（`dw-review-gate` 的 `评审轴.md` §评审轴）。
+- **写方案前必读架构真相源与项目级架构红线**：目标仓库存在架构真相源（`docs/ARCHITECTURE.md`，或从 `README` / `docs/index.md` ≤2 跳可达的架构节或文档）或项目根入口文件 `AGENTS.md` / `GEMINI.md` 标记块外声明的项目级架构红线（或其指向的架构文档）时，完整流程 Step 1 与 Lean 第 3 步在写 Overview / spec 前先读并遵守，冲突不静默绕过，确需调整的经拍板人确认并落盘到 spec（或 Overview / 纯 skill 改动记入 PRD 或改动清单），准出门同步架构真相源及对应入口红线（`dw-workflow` 的 `步骤-1-7-设计与实现.md` §Step 1、`路径-lean.md` §顺序）；代码评审门的规范轴核对本次改动是否违背这些架构边界与红线，违背项目级架构硬红线或架构边界违约报 P0，偏离一般架构约定报 P1，已获拍板人确认调整的边界或红线除外（`dw-review-gate` 的 `评审轴.md` §评审轴）。
 - **完整路径**走 Overview → 技术 spec → coding plan → 编码 → 测试；含 AI/LLM 功能时叠加 `AI-LLM-overlay.md` 的运行期 AI 契约，判定为 Agentic 应用时另加载外部伴生 skill `agentic-principle`。
 - 门禁贯穿两条路径，**Lean 不豁免**（微改的豁免只有上面两道确认门），位置见 `00-流程总纲.md` 的流程总览图：
   - **工作区隔离门**（skill `dw-worktree`）。任何文件落盘前 MUST 先过隔离门，门前只允许在本任务目录写临时产物，详见 `worktree开发纪律.md` §工作区隔离门 与 `worktree开发纪律.md` §临时文件。
@@ -157,13 +157,13 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 - 先把 `--repo` / `--ref` 指定的版本拉到系统临时目录并确认其中有有效 skill，**之后才读取并修改目标项目**；下载或校验失败时目标项目零改动，临时目录在成功、取消、预演与异常场景都会清理。
 - 默认 `--ref` 是安装器自带的 `dw-system/VERSION` 对应的 tag，npx 拉到哪个版本的安装器就装哪个版本的 skill。两条不对称的失败语义：**默认推出的 tag 取不到时告警并回退 `main`**；**用户显式传的 `--ref` 取不到时硬失败**，MUST NOT 回退成别的版本。
-- 把该版本的**全部** skill 复制进 `<项目>/.claude/skills/`（Claude Code）与 `<项目>/.agents/skills/`（Codex），并在目标项目 `.gitignore` 幂等追加标记块，逐条忽略已装 skill 目录与版本 stamp。
-- **全局安装**（`--global`，不接目标目录）：把全部 skill 与版本戳装进本机 `~/.claude/skills/` 与 `~/.codex/skills/`，所有项目共用；不读写任何项目文件（标记块留给 skill 首次在项目里唤起时写），迁移指南与旧名字残留清理的口径与项目级相同。冲突插件改为**从本机直接卸载**：Claude Code 按完整插件标识且只卸 user scope 的安装，Codex 卸 `superpowers`；`--keep=` 保留、`--no-plugins` 跳过；CLI 不在 PATH 时只打印手动命令，读清单或卸载失败则在复制任何 skill 之前中止。全局 `ctx` 链接到 `~/.claude/skills/` 那份，codegraph 全局接线但不建索引。只对项目有意义的参数（目标目录、`--shared`、`--docs-in-git`、`--codex-conflicts`、`--codegraph-location=local`）一律报错。项目级安装检测到本机已有全局版本戳时提示两份并存。
-- 在**目标项目级** settings 里把会截胡本流程的 Claude Code 插件设为 `false`（`superpowers` / `everything-claude-code` / `oh-my-claudecode` / `general-task`），只影响本项目、不动用户级全局配置；默认写 `.claude/settings.local.json`，`--shared` 才写 `.claude/settings.json`；合并时不覆盖 `enabledPlugins` 里的其他键。Codex 侧默认在项目 `AGENTS.md` 写入 `dw-system:codex-conflicts` 约束块，交互安装可明确选择全局卸载。
-- 任一入口已有 `<!-- dw-workflow:start/end -->` 标记块（含 3.0 之前的旧名字块）时，把它幂等同步到 `CLAUDE.md` 与 `AGENTS.md`：**只替换块内内容，绝不重复追加**；两个入口以 `CLAUDE.md` 为准，另一个自动补齐。两个入口都没有标记块时安装器不写，首次写块由 skill 初始化完成。两个入口允许是软链接，安装器逐层解析到实体文件再写入、保留链接本身，断链在复制任何 skill 之前就报错退出。
+- 把该版本的**全部** skill 复制进 `<项目>/.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用），并在目标项目 `.gitignore` 幂等追加标记块，逐条忽略已装 skill 目录与版本 stamp。
+- **全局安装**（`--global`，不接目标目录）：按 `--targets=<list|all>` 把全部 skill 与版本戳装进所选工具的用户级 skills 目录（默认 `agy,codex`，即 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可扩展 `zcode` / `opencode` / `workbuddy`），所有项目共用；不读写任何项目文件（标记块留给 skill 首次在项目里唤起时写），迁移指南与旧名字残留清理的口径与项目级相同。冲突插件改为**从本机直接卸载**（Codex 卸 `superpowers`）；`--keep=` 保留、`--no-plugins` 跳过；CLI 不在 PATH 时只打印手动命令，读清单或卸载失败则在复制任何 skill 之前中止。全局 `ctx` 链接到首个选定目标目录的副本，codegraph 全局接线但不建索引。只对项目有意义的参数（目标目录、`--docs-in-git`、`--codex-conflicts`、`--codegraph-location=local`）一律报错。项目级安装检测到本机已有全局版本戳时提示两份并存。
+- Codex 冲突处理默认在项目 `AGENTS.md` 写入 `dw-system:codex-conflicts` 约束块，只影响本项目、不动用户级全局配置；交互安装或 `--codex-conflicts=uninstall` 可明确选择全局卸载。
+- `AGENTS.md` 或已存在的 `GEMINI.md` 已有 `<!-- dw-workflow:start/end -->` 标记块（含 3.0 之前的旧名字块）时，幂等同步到 `AGENTS.md`（若 `GEMINI.md` 已存在则一并同步，不主动新建 `GEMINI.md`）：**只替换块内内容，绝不重复追加**；两个入口并存且不一致时以 `AGENTS.md` 为准。两个入口都没有标记块时安装器不写，首次写块由 skill 初始化完成。入口允许是软链接，安装器逐层解析到实体文件再写入、保留链接本身，断链在复制任何 skill 之前就报错退出。
 - 把 skill 自带的 `ctx` 链接成**全局 `ctx` 命令**（`npm link`），随后实跑 `ctx --help` 并匹配签名串才报成功。链接失败、链完仍不在 PATH、PATH 上已有别人的同名 `ctx` 一律只降级为警告并打印 `node <skill>/scripts/ctx/src/cli.js <命令>` 兜底方式，**别人的同名命令绝不覆盖**；`--no-ctx-link` 跳过。Windows 上换项目重装时 `npm link` 会因全局命令目录里还留着上次那份 `ctx` 而报 `EEXIST`（unix 侧 npm 直接替换自己的符号链接，撞不出这条）：安装器捕获 npm 输出分辨出这一类，先判那个文件的归属——PATH 上跑得通且签名匹配，或 `npm root -g` 下的 `ctx` 包认得出是本体系的——确认是自己上次留下的才 `npm link --force` 覆盖成本次这份；判不出归属就不覆盖，改为打印该文件路径与删除方式。
 - 保持 [codegraph](https://github.com/colbymchenry/codegraph) 最新（缺失则 npm 全局安装，已有则用它自己的 `codegraph upgrade`；升级后 PATH 上那份仍落后于远端就退回 `npm install -g <包>@latest`，npm 也换不掉则告警本机装了多份副本），接线到 agent（默认项目级），并在 `.codegraph/` 不存在时建索引。整段任何失败只降级为警告，不影响已完成的 skill 安装；`--no-codegraph` 跳过。
-- 检查并安装用户级伴生 skill（当前两个：`agentic-principle` 与 `skill-principle`，装到 `~/.claude/skills/` 与 `~/.codex/skills/`）：每次运行比对远端版本、更旧才更新；**没有 `metadata.version` 的 skill 按 `SKILL.md` 内容是否相同判**；本地是 symlink 或 git 工作区时只报告不覆盖；拉取失败降级为警告。`--no-companions`（同义 `--no-agentic`）跳过整段；`--companion-repo=<name>=<url>` 覆盖某个 skill 的来源仓库。
+- 检查并安装用户级伴生 skill（当前两个：`agentic-principle` 与 `skill-principle`，装到 `--targets` 指定的用户级目录，默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`）：每次运行比对远端版本、更旧才更新；**没有 `metadata.version` 的 skill 按 `SKILL.md` 内容是否相同判**；本地是 symlink 或 git 工作区时只报告不覆盖；拉取失败降级为警告。`--no-companions`（同义 `--no-agentic`）跳过整段；`--companion-repo=<name>=<url>` 覆盖某个 skill 的来源仓库。
 - **升级 3.0 之前的安装时自动清理旧名字残留**：删除两个 skills 目录下的 `ai-dev-workflow`、`ai-prd` 与旧版本戳（符号链接只删链接本身）；把两个入口的旧标记块、`AGENTS.md` 的旧 Codex 约束块、`.gitignore` 的旧块改写成新名字，`collaboration` / `merge-gate` / `worktree-dir` 与 `docs/` 入库决定逐字带入、不再询问；只有旧 `mode` 的块由安装器推断协作面与合并方式并打印推断结果，新块不写 `mode`；全局 `ctx` 重链到 `dw-code-facts`。计划输出单列"旧版残留清理"一段，`--dry-run` 打印同样内容且磁盘无变化，第二次运行无残留、无改写。
 - 常用开关：`--dry-run` 预演不落盘、`--yes` 跳过交互确认、`--keep=<插件短名>` 保留某个插件并撤销此前写入的禁用与约束、`--no-plugins` 只装 skill、`--source-dir=<目录>` 用本地工作区源码（仅开发测试）。
 
@@ -186,7 +186,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 ## 用户怎么用
 
-**装进一个已有项目**：在目标项目根跑 `npx --yes git+https://github.com/weidwonder/dw-system.git .`。交互安装时，安装器可能先问 Codex 冲突技能怎么处理与 `docs/` 是否入库，再打印计划请你确认（`--yes` 一律取默认值、跳过这些提问），随后复制 skill、处理冲突插件、装伴生 skill、链 `ctx`、装 codegraph。装完后 Claude Code / Codex 需**下次启动**才生效。想让本机所有项目共用一份，改跑 `npx --yes git+https://github.com/weidwonder/dw-system.git --global`。
+**装进一个已有项目**：在目标项目根跑 `npx --yes git+https://github.com/weidwonder/dw-system.git .`。交互安装时，安装器可能先问 Codex 冲突技能怎么处理与 `docs/` 是否入库，再打印计划请你确认（`--yes` 一律取默认值、跳过这些提问），随后复制 skill、处理冲突插件、装伴生 skill、链 `ctx`、装 codegraph。装完后 Antigravity / Codex 等工具需**下次启动**才生效。想让本机所有项目共用一份，改跑 `npx --yes git+https://github.com/weidwonder/dw-system.git --global`（可用 `--targets` 选择工具）。
 
 **第一次唤起 workflow**。在项目里描述一个需求。如果没有标记块，skill 会问除你之外还有没有人一起开发，并给出一条合并方式建议供拍板。确认后先建并进入独立 worktree，再写两个入口的标记块，此后不再问。如果工作区尚无 `engineering-context/capability-registry.md`，运行 `ctx init` 建立代码事实层骨架。
 

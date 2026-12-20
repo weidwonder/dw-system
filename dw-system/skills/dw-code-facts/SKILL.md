@@ -24,7 +24,7 @@ CLI 随本 skill 落盘：
 node <本 skill 根目录>/scripts/ctx/src/cli.js <命令>
 ```
 
-`<本 skill 根目录>` 是本文件所在目录，即注入块里的 `<skills 根>/dw-code-facts/`：项目级安装时 Claude Code 下是 `.claude/skills/dw-code-facts/`、Codex 下是 `.agents/skills/dw-code-facts/`，全局安装时是 `~/.claude/skills/dw-code-facts/`、`~/.codex/skills/dw-code-facts/`。几份内容一致，用你加载 skill 的那一侧，不写死其中一份（写死的路径在另一侧或另一种安装方式下是错的）。恢复全局命令：`cd <本 skill 根目录>/scripts/ctx && npm link`。命令清单与输出格式见 `scripts/ctx/README.md`。
+`<本 skill 根目录>` 是本文件所在目录，即注入块里的 `<skills 根>/dw-code-facts/`：项目级安装时是 `.agents/skills/dw-code-facts/`，全局安装时位于所选工具的用户级 skills 目录（默认 `~/.gemini/config/skills/dw-code-facts/`、`~/.codex/skills/dw-code-facts/`，或经 `--targets` 安装的其他工具目录）。各份内容一致，用你加载 skill 的那一侧，不写死其中一份（写死的路径在另一侧或另一种安装方式下是错的）。恢复全局命令：`cd <本 skill 根目录>/scripts/ctx && npm link`。命令清单与输出格式见 `scripts/ctx/README.md`。
 
 ## 读取条件
 

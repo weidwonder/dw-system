@@ -1,7 +1,7 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md'
+archived: '2026-12-20'
 last_confirmed: '2026-09-21'
 authority_refs:
   - '入口文件里的 dw-workflow 提示块：起止标记、正文、位置'

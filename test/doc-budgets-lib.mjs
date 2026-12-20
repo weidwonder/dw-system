@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const MANIFEST_KEYS = new Set(['files', 'classes', 'lines', 'blockExcluded'])
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.worktrees', '.claude', '.agents', '.codegraph'])
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.worktrees', '.agents', '.codegraph'])
 
 /** 仓库相对路径（`/` 分隔）的全量文件清单。 */
 export function listFiles(root) {

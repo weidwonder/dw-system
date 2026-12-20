@@ -81,27 +81,41 @@ function sandbox(fn) {
   }
 }
 
-const userSkill = (home, tool, name = 'agentic-principle') => path.join(home, tool, 'skills', name)
-const claudeSkill = (home, name) => userSkill(home, '.claude', name)
+const agySkill = (home, name = 'agentic-principle') => path.join(home, '.gemini', 'config', 'skills', name)
 // Codex 的【用户级】入口是 ~/.codex/skills/；~/.agents/skills/ 只是它的项目级形态，
 // 用户级不存在，v1.6.0 曾误装到那里（见 legacySkill）。
-const codexSkill = (home, name) => userSkill(home, '.codex', name)
-const legacySkill = (home, name) => userSkill(home, '.agents', name)
+const codexSkill = (home, name = 'agentic-principle') => path.join(home, '.codex', 'skills', name)
+const legacySkill = (home, name = 'agentic-principle') => path.join(home, '.agents', 'skills', name)
 
-test('伴生 skill 装到用户级的 Claude 与 Codex 两个入口，不进目标项目', () => {
+test('伴生 skill 装到用户级的 Antigravity 与 Codex 两个默认入口，不进目标项目', () => {
   sandbox(({ home, target, args }) => {
     const r = runInstaller(target, home, args)
     assert.equal(r.status, 0, r.stderr || r.stdout)
-    for (const dir of [claudeSkill(home), codexSkill(home)]) {
+    for (const dir of [agySkill(home), codexSkill(home)]) {
       assert.ok(existsSync(path.join(dir, 'SKILL.md')), `${dir} 应已安装`)
       assert.match(readFileSync(path.join(dir, 'SKILL.md'), 'utf8'), /version: '0\.3\.0'/)
     }
     // ~/.agents/ 不是 Codex 的用户级入口，绝不能再往那里写
     assert.equal(existsSync(legacySkill(home)), false)
     // 伴生 skill 是用户级依赖，不该混进目标项目，也不该被写进项目 .gitignore
-    assert.equal(existsSync(path.join(target, '.claude', 'skills', 'agentic-principle')), false)
     assert.equal(existsSync(path.join(target, '.agents', 'skills', 'agentic-principle')), false)
     assert.doesNotMatch(readFileSync(path.join(target, '.gitignore'), 'utf8'), /agentic-principle/)
+  })
+})
+
+test('--targets=zcode,opencode,workbuddy 可将伴生 skill 装到指定工具的用户级目录', () => {
+  sandbox(({ home, target, args }) => {
+    const r = runInstaller(target, home, [...args, '--targets=zcode,opencode,workbuddy'])
+    assert.equal(r.status, 0, r.stderr || r.stdout)
+    for (const dir of [
+      path.join(home, '.zcode', 'skills', 'agentic-principle'),
+      path.join(home, '.config', 'opencode', 'skills', 'agentic-principle'),
+      path.join(home, '.workbuddy', 'skills', 'agentic-principle'),
+    ]) {
+      assert.ok(existsSync(path.join(dir, 'SKILL.md')), `${dir} 应已安装`)
+    }
+    assert.equal(existsSync(agySkill(home)), false)
+    assert.equal(existsSync(codexSkill(home)), false)
   })
 })
 
@@ -139,7 +153,7 @@ test('远端有新版本时自动更新', () => {
     const r = runInstaller(target, home, args)
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.match(r.stdout, /v0\.3\.0 → 已更新为 v0\.4\.0/)
-    assert.match(readFileSync(path.join(claudeSkill(home), 'SKILL.md'), 'utf8'), /version: '0\.4\.0'/)
+    assert.match(readFileSync(path.join(agySkill(home), 'SKILL.md'), 'utf8'), /version: '0\.4\.0'/)
   })
 })
 
@@ -148,8 +162,8 @@ test('目标是 symlink（本地开发态）时只报告版本，绝不覆盖', 
     const dev = mkdtempSync(path.join(tmpdir(), 'companion-dev-'))
     try {
       writeFileSync(path.join(dev, 'SKILL.md'), skillMd(COMPANIONS.agentic, '0.1.0'))
-      mkdirSync(path.dirname(claudeSkill(home)), { recursive: true })
-      symlinkSync(dev, claudeSkill(home))
+      mkdirSync(path.dirname(agySkill(home)), { recursive: true })
+      symlinkSync(dev, agySkill(home))
 
       const r = runInstaller(target, home, args)
       assert.equal(r.status, 0, r.stderr || r.stdout)
@@ -165,7 +179,7 @@ test('目标是 symlink（本地开发态）时只报告版本，绝不覆盖', 
 
 test('目标是 git 工作区时同样不覆盖', () => {
   sandbox(({ home, target, args }) => {
-    const dir = claudeSkill(home)
+    const dir = agySkill(home)
     mkdirSync(dir, { recursive: true })
     writeFileSync(path.join(dir, 'SKILL.md'), skillMd(COMPANIONS.agentic, '0.1.0'))
     git(dir, 'init', '-b', 'main')
@@ -193,7 +207,7 @@ test('伴生仓库不可达时降级为警告，主安装照常完成', () => {
     assert.match(r.stdout, /本地未安装。它的用途：/)
     assert.ok(!/它是 Agentic 需求的必需依赖/.test(r.stdout), '拉取失败文案仍写死单个 skill 的语义')
     // 主安装的产物必须完好
-    assert.ok(existsSync(path.join(target, '.claude', 'skills', 'dw-workflow', 'SKILL.md')))
+    assert.ok(existsSync(path.join(target, '.agents', 'skills', 'dw-workflow', 'SKILL.md')))
     assert.match(r.stdout, /完成。下一步：/)
   })
 })
@@ -205,7 +219,7 @@ test('--no-companions 完全跳过，两个伴生 skill 都不产生用户级写
     assert.match(r.stdout, /跳过伴生 skill 检查/)
     // 它是**总闸**：逐个 skill 检查，漏掉哪个都说明总闸退化成了单个 skill 的开关。
     for (const { name } of Object.values(COMPANIONS)) {
-      assert.equal(existsSync(claudeSkill(home, name)), false, `${name} 不该被安装`)
+      assert.equal(existsSync(agySkill(home, name)), false, `${name} 不该被安装`)
       assert.equal(existsSync(codexSkill(home, name)), false, `${name} 不该被安装`)
     }
   })
@@ -218,7 +232,7 @@ test('--no-agentic 仍是 --no-companions 的同义词（旧调用方不该突�
     assert.match(r.stdout, /跳过伴生 skill 检查/)
     // 别名也是总闸：逐个 skill 断言，只查一个就区分不出"总闸"和"单个 skill 的开关"。
     for (const { name } of Object.values(COMPANIONS)) {
-      assert.equal(existsSync(claudeSkill(home, name)), false, `${name} 不该被安装`)
+      assert.equal(existsSync(agySkill(home, name)), false, `${name} 不该被安装`)
       assert.equal(existsSync(codexSkill(home, name)), false, `${name} 不该被安装`)
     }
   })
@@ -229,7 +243,7 @@ test('两个伴生 skill 都装上，各自取自己的子目录', () => {
     const r = runInstaller(target, home, args)
     assert.equal(r.status, 0, r.stderr || r.stdout)
     for (const spec of Object.values(COMPANIONS)) {
-      for (const dir of [claudeSkill(home, spec.name), codexSkill(home, spec.name)]) {
+      for (const dir of [agySkill(home, spec.name), codexSkill(home, spec.name)]) {
         assert.ok(existsSync(path.join(dir, 'SKILL.md')), `${dir} 应已安装`)
         assert.match(readFileSync(path.join(dir, 'SKILL.md'), 'utf8'), new RegExp(`name: ${spec.name}`))
       }
@@ -242,7 +256,7 @@ test('无版本号的伴生 skill：内容没变则跳过，内容变了才更�
   sandbox(({ home, target, args, spRemote }) => {
     const spec = COMPANIONS.skill
     runInstaller(target, home, args)
-    assert.ok(existsSync(path.join(claudeSkill(home, spec.name), 'SKILL.md')))
+    assert.ok(existsSync(path.join(agySkill(home, spec.name), 'SKILL.md')))
 
     const second = runInstaller(target, home, args)
     assert.equal(second.status, 0, second.stderr || second.stdout)
@@ -254,7 +268,7 @@ test('无版本号的伴生 skill：内容没变则跳过，内容变了才更�
     const third = runInstaller(target, home, args)
     const spBlock3 = third.stdout.slice(third.stdout.indexOf(`伴生 skill ${spec.name}`))
     assert.match(spBlock3, /已更新为/, '内容变了却没更新')
-    assert.match(readFileSync(path.join(claudeSkill(home, spec.name), 'SKILL.md'), 'utf8'), /changed-body/)
+    assert.match(readFileSync(path.join(agySkill(home, spec.name), 'SKILL.md'), 'utf8'), /changed-body/)
   })
 })
 
@@ -287,7 +301,7 @@ test('--dry-run 只预告伴生 skill 的动作，不落盘', () => {
     const r = runInstaller(target, home, [...args, '--dry-run'])
     assert.equal(r.status, 0, r.stderr || r.stdout)
     assert.match(r.stdout, /\[--dry-run\] 将安装\/更新为 v0\.3\.0/)
-    assert.equal(existsSync(claudeSkill(home)), false)
+    assert.equal(existsSync(agySkill(home)), false)
   })
 })
 

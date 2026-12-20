@@ -2,33 +2,31 @@
 // dw-system 安装器（跨平台，需要 Node.js 与 Git）
 //
 // 作用：
-//   1) 从 GitHub 获取指定版本，把所有 skill 复制进
-//      <目标项目>/.claude/skills/ 和 <目标项目>/.agents/skills/
-//      分别完成 Claude Code 与 Codex 的项目级安装
-//   2) 在【本项目】级配置里禁用与本流程冲突的 Claude Code 插件（覆盖用户级启用，
-//      只影响本项目；其他项目照常启用）。
-//   3) 为 Codex 写入项目级 AGENTS.md 覆盖指令，或按用户选择通过 Codex CLI 全局卸载冲突插件。
-//   4) 在目标项目 .gitignore 幂等追加所有已安装 skill 目录与版本 stamp，
+//   1) 从 GitHub 获取指定版本，把所有 skill 复制进 <目标项目>/.agents/skills/
+//      （Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等通用项目级 skills 目录），
+//      或按 --global 与 --targets 安装到用户级全局目录。
+//   2) 为 Codex 写入项目级 AGENTS.md 覆盖指令，或按用户选择通过 Codex CLI 全局卸载冲突插件。
+//   3) 在目标项目 .gitignore 幂等追加所有已安装 skill 目录与版本 stamp，
 //      避免本体系随目标仓库提交；并询问一次 docs/ 与 engineering-context/
 //      要不要提交进 git（默认不提交，即写进同一个标记块），结果记在块内、只问一次。
-//   5) 把 skill 自带的 ctx CLI 全局链接成 `ctx` 命令（失败降级为 node 兜底调用提示）。
-//   6) 检查 codegraph（外部代码知识图谱 CLI）是否为最新，缺失则装、更旧则升，
+//   4) 把 skill 自带的 ctx CLI 全局链接成 `ctx` 命令（失败降级为 node 兜底调用提示）。
+//   5) 检查 codegraph（外部代码知识图谱 CLI）是否为最新，缺失则装、更旧则升，
 //      接线到 agent 并对目标项目建立索引。
 //
 // 用法：
 //   node install.mjs [目标目录] [选项]   （或 ./install.mjs [目标目录]）
 //
 // 选项：
+//   --global           装到用户级全局 skills 目录（跨项目共享）
+//   --targets=<list>   指定全局目标工具（逗号分隔或 all，默认 agy,codex）
 //   --yes, -y          跳过交互确认
-//   --shared           写入 .claude/settings.json（提交进 git，全仓协作者共享）
-//                      默认写 .claude/settings.local.json（gitignored，仅影响你）
-//   --keep=<key>       保留插件，并撤销安装器此前写入的禁用/约束；可多次
+//   --keep=<key>       保留插件，并撤销安装器此前写入的约束；可多次
 //   --no-plugins       只装 skill，不改任何冲突插件/技能设置
-//   --repo=<url>        安装源 Git 仓库（默认官方 GitHub 仓库）
-//   --ref=<name>        安装版本：分支或标签（默认取安装器自带 VERSION 对应的 tag）
-//   --source-dir=<dir>  使用本地仓库源码（仅用于开发和测试）
-//   --no-ctx-link       跳过把 skill 自带的 ctx CLI 链接成全局命令
-//   --no-codegraph      跳过 codegraph 的检查、安装、接线与建索引
+//   --repo=<url>       安装源 Git 仓库（默认官方 GitHub 仓库）
+//   --ref=<name>       安装版本：分支或标签（默认取安装器自带 VERSION 对应的 tag）
+//   --source-dir=<dir> 使用本地仓库源码（仅用于开发和测试）
+//   --no-ctx-link      跳过把 skill 自带的 ctx CLI 链接成全局命令
+//   --no-codegraph     跳过 codegraph 的检查、安装、接线与建索引
 //   --docs-in-git=<yes|no>
 //                      docs/ 与 engineering-context/ 是否提交进 git（不传则问一次，默认 no）
 //   --codegraph-location=<local|global>
@@ -37,9 +35,6 @@
 //   -h, --help         显示帮助
 //
 // 依据：
-//   Claude Code 官方 settings 文档：
-//   settings 优先级 Managed > Local(.claude/settings.local.json) > Project(.claude/settings.json) > User(~/.claude/settings.json)
-//   enabledPlugins 在所有 scope 均可设 → 项目级 false 覆盖用户级 true = 仅本项目禁用。
 //   Codex CLI：
 //   默认不修改用户级全局插件配置，改用项目 AGENTS.md 约束自动触发；
 //   用户显式选择全局卸载时，通过 Codex CLI 的 plugin list/remove 操作，影响所有项目。
@@ -121,15 +116,19 @@ const CODEGRAPH = {
 const CODEGRAPH_CMD_TIMEOUT_MS = 15 * 60 * 1000;
 const CODEGRAPH_INDEX_TIMEOUT_MS = 60 * 60 * 1000;
 
-// 与本流程冲突的插件：会抢流程、强制前置、或注入干扰 hook。
-// key 是 enabledPlugins 里的完整标识 name@marketplace（按默认安装源）。
-const CLAUDE_CONFLICTS = [
-  { key: 'superpowers@claude-plugins-official',            short: 'superpowers',            reason: 'brainstorming HARD-GATE 与 using-superpowers 强制前置，会截胡本流程的 Triage/直接实现' },
-  { key: 'everything-claude-code@everything-claude-code',  short: 'everything-claude-code',  reason: 'plan/tdd/coding-standards 与本流程重叠 + SessionStart hook 注入' },
-  { key: 'oh-my-claudecode@omc',                           short: 'oh-my-claudecode',       reason: 'autopilot/ralph/ultrawork 等端到端引擎替代本流程 + agents-overlay hook' },
-  { key: 'general-task@local-plugins',                     short: 'general-task',           reason: 'SessionStart 注入 clarify→plan→execute + using-general-task 强制前置（未在你点名清单里，如需保留用 --keep=general-task）' },
-];
+// 可扩展的全局 Harness 目标表：每项声明一个工具的用户级 skills 目录。
+// 后续接入新工具只需在此表追加一行。
+const HARNESS_TARGETS = Object.freeze([
+  { id: 'agy',       label: 'Antigravity', globalDir: ['.gemini', 'config', 'skills'],    defaultGlobal: true },
+  { id: 'codex',     label: 'Codex',       globalDir: ['.codex', 'skills'],               defaultGlobal: true },
+  { id: 'zcode',     label: 'ZCode',       globalDir: ['.zcode', 'skills'],               defaultGlobal: false },
+  { id: 'opencode',  label: 'OpenCode',    globalDir: ['.config', 'opencode', 'skills'],  defaultGlobal: false },
+  { id: 'workbuddy', label: 'WorkBuddy',   globalDir: ['.workbuddy', 'skills'],           defaultGlobal: false },
+]);
+const HARNESS_TARGET_MAP = new Map(HARNESS_TARGETS.map(t => [t.id, t]));
+const DEFAULT_HARNESS_TARGETS = HARNESS_TARGETS.filter(t => t.defaultGlobal);
 
+// 与本流程冲突的插件：会抢流程或强制前置。
 const CODEX_CONFLICTS = [
   { key: 'superpowers@openai-api-curated', short: 'superpowers', skillPrefix: 'superpowers:', reason: 'Codex 插件版 superpowers 会通过 skill 规则强制前置，和本流程分流/执行规则冲突' },
 ];
@@ -139,7 +138,7 @@ const CODEX_PLUGIN_IDS = new Set([
   'superpowers@openai-curated',
 ]);
 
-// 版本 stamp 文件名：安装时写入目标项目的两个 skills 目录，升级时据此判断是否需要迁移提示。
+// 版本 stamp 文件名：安装时写入目标 skills 目录，升级时据此判断是否需要迁移提示。
 const VERSION_STAMP = 'dw-system.version';
 // 显式版本化之前的旧安装（有 skill 无 stamp）一律按该版本处理。
 const LEGACY_VERSION = '1.0.0';
@@ -174,15 +173,39 @@ const LEGACY = Object.freeze({
   projectDocsMark: '# ai-dev-system:project-docs-in-git=',
   ctxSkills: ['ai-dev-workflow'],
 });
-// CLAUDE.md / AGENTS.md 软链接的解析跳数上限，用来在成环时给出明确报错而不是死循环。
+// AGENTS.md / GEMINI.md 软链接的解析跳数上限，用来在成环时给出明确报错而不是死循环。
 const MAX_LINK_HOPS = 32;
+
+function parseTargets(value) {
+  const raw = value.trim();
+  const validIds = HARNESS_TARGETS.map(t => t.id).join(' / ');
+  if (!raw) throw new Error(`--targets 不能为空；可选：${validIds} / all`);
+  if (raw === 'all') return [...HARNESS_TARGETS];
+  const specs = [];
+  const seen = new Set();
+  for (const part of raw.split(',')) {
+    const id = part.trim();
+    if (!id) throw new Error(`--targets 包含空项（收到 "${value}"）；可选：${validIds} / all`);
+    if (id === 'all') return [...HARNESS_TARGETS];
+    const spec = HARNESS_TARGET_MAP.get(id);
+    if (!spec) throw new Error(`--targets 包含未知目标 "${id}"；可选：${validIds} / all`);
+    if (!seen.has(id)) {
+      seen.add(id);
+      specs.push(spec);
+    }
+  }
+  return specs;
+}
+
+function resolveTargetSpecs(opt) {
+  return opt?.targets?.length ? opt.targets : DEFAULT_HARNESS_TARGETS;
+}
 
 function parseArgs(argv) {
   const opt = {
     global: false,
+    targets: null,
     yes: false,
-    shared: false,
-    sharedExplicit: false,
     keep: [],
     noPlugins: false,
     codexConflicts: null,
@@ -208,7 +231,7 @@ function parseArgs(argv) {
   for (const a of argv) {
     if (a === '--yes' || a === '-y') opt.yes = true;
     else if (a === '--global') opt.global = true;
-    else if (a === '--shared') { opt.shared = true; opt.sharedExplicit = true; }
+    else if (a.startsWith('--targets=')) opt.targets = parseTargets(a.slice('--targets='.length));
     else if (a === '--no-plugins') opt.noPlugins = true;
     else if (a.startsWith('--codex-conflicts=')) {
       const value = a.slice('--codex-conflicts='.length);
@@ -262,7 +285,10 @@ function parseArgs(argv) {
       console.error(`未知选项: ${a}`);
       // 已删除的开关多给一行迁移指路：只说"未知选项"会让照着旧文档敲的人以为是自己打错字，
       // 而真正的原因是这个开关在某个版本被换掉了。键是旧开关前缀，值是替代写法。
-      const removed = { '--agentic-repo': '--companion-repo=agentic-principle=<url>（2.15.0 起改为按名字指定伴生 skill）' };
+      const removed = {
+        '--agentic-repo': '--companion-repo=agentic-principle=<url>（2.15.0 起改为按名字指定伴生 skill）',
+        '--shared': '已移除（5.0.0 彻底移除对已淘汰插件配置的支持）',
+      };
       const hit = Object.keys(removed).find((k) => a === k || a.startsWith(`${k}=`));
       if (hit) console.error(`  ${hit} 已删除，请改用：${removed[hit]}`);
       process.exit(2);
@@ -275,7 +301,6 @@ function parseArgs(argv) {
   if (opt.global) {
     if (opt.target) throw new Error('--global 不接受目标目录；该选项只对项目级安装有意义');
     const rejected = [];
-    if (opt.sharedExplicit) rejected.push('--shared 只对项目级安装有意义');
     if (opt.docsInGitExplicit) rejected.push('--docs-in-git 只对项目级安装有意义');
     if (opt.codexConflictsExplicit) rejected.push('--codex-conflicts 只对项目级安装有意义');
     if (opt.codegraphLocationExplicit && opt.codegraphLocation === 'local') {
@@ -287,17 +312,21 @@ function parseArgs(argv) {
 }
 
 function helpText() {
+  const defaultGlobalDirs = DEFAULT_HARNESS_TARGETS.map(t => `~/${t.globalDir.join('/')}/`).join(' 与 ');
+  const targetLines = HARNESS_TARGETS
+    .map(t => `                     ${t.id}（${t.label}：~/${t.globalDir.join('/')}/）`)
+    .join('\n');
   return `dw-system 安装器
 
 用法：
   node install.mjs [目标目录] [选项]   （或 ./install.mjs [目标目录]）
 
 选项：
-  --global         装到 ~/.claude/skills/ 与 ~/.codex/skills/（跨项目共享）
+  --global         装到用户级全局 skills 目录（默认 ${defaultGlobalDirs}，跨项目共享）
+  --targets=<list> 指定用户级安装目标（逗号分隔或 all，默认 agy,codex）：
+${targetLines}
   --yes, -y        跳过交互确认
-  --shared         写 .claude/settings.json（提交进 git，全仓共享禁用）
-                   默认写 .claude/settings.local.json（gitignored，仅影响你）
-  --keep=<key>     保留插件并撤销旧禁用/约束（短名或 name@marketplace），可多次
+  --keep=<key>     保留插件并撤销旧约束（短名或 name@marketplace），可多次
   --no-plugins     只装 skill，不动冲突插件/技能设置
   --codex-conflicts=<mode>
                    Codex 冲突处理：guard（项目级 AGENTS.md，默认）或 uninstall（全局卸载）
@@ -330,10 +359,10 @@ ${COMPANION_SKILLS.map(c => `  - ${c.name}：${c.repo}\n      ${c.why}`).join('\
   每次安装都会检查远端版本，本地更旧才更新；本地是 symlink 或 git 工作区时
   只报告版本差异、不覆盖；拉取失败降级为警告，不影响主安装。用 --no-companions 跳过。
 
-ctx CLI（本体系自带，随 dw-workflow skill 一起安装）：
+ctx CLI（本体系自带，随 dw-code-facts skill 一起安装）：
   ${CTX.why}
-  项目级安装后在 ${path.join('.claude', 'skills', CTX.skill, CTX.subdir)}、全局安装后在
-  ~/.claude/skills/${CTX.skill}/${CTX.subdir} 下执行 npm link，
+  项目级安装后在 ${path.join('.agents', 'skills', CTX.skill, CTX.subdir)}、全局安装后在首个目标目录的
+  ${CTX.skill}/${CTX.subdir} 下执行 npm link，
   把它变成全局 ctx 命令，并用 ctx --help 验证真的可用。链接失败（权限、npm 全局 bin
   不在 PATH、PATH 上已有别人的同名 ctx 命令）只降级为警告，并打印 node <路径>/src/cli.js
   兜底调用方式——ctx 本体已随 skill 落盘，任何时候都能用兜底方式调用。
@@ -348,9 +377,9 @@ codegraph（外部代码知识图谱 CLI，${CODEGRAPH.repo}）：
   建立索引（${CODEGRAPH.indexDir}/ 已存在时跳过建索引）。任何一步失败只降级为警告，
   不影响已完成的 skill 安装。用 --no-codegraph 整段跳过。
 
-默认项目级安装到两个目录：
-  - .claude/skills/  Claude Code 使用
-  - .agents/skills/  Codex 使用
+默认项目级安装目录：
+  - .agents/skills/  Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等通用项目级目录
+  项目入口以 AGENTS.md 为主，已存在 GEMINI.md 时同步维护标记块与提示块。
   安装后会在目标项目 .gitignore 幂等追加已安装 skill 目录与版本 stamp 的
   忽略规则（标记块，重复安装不重复追加），避免本体系随目标仓库提交。
 
@@ -362,10 +391,7 @@ docs/ 与 engineering-context/ 是否入库：
   --docs-in-git=yes|no 优先于以上全部，也是事后改主意的入口。
 
 默认在目标项目里处理这些与本流程冲突的插件/技能（Codex 默认仅本项目，不影响全局）：
-${[
-  ...CLAUDE_CONFLICTS.map(c => '  - Claude Code: ' + c.key),
-  ...CODEX_CONFLICTS.map(c => '  - Codex AGENTS.md 覆盖: ' + c.key),
-].join('\n')}`;
+${CODEX_CONFLICTS.map(c => '  - Codex AGENTS.md 覆盖: ' + c.key).join('\n')}`;
 }
 
 // key 匹配：允许用短名（@ 前半段）命中
@@ -374,22 +400,12 @@ function isKept(key, keepList) {
   return keepList.some(k => k === key || k === short);
 }
 
-function readJSON(file) {
-  if (!fs.existsSync(file)) return {};
-  const raw = fs.readFileSync(file, 'utf8').trim();
-  if (!raw) return {};
-  try { return JSON.parse(raw); }
-  catch (e) {
-    throw new Error(`无法解析已存在的 ${file}：${e.message}\n  为避免破坏你的配置，安装已中止。请修复该文件的 JSON 后重试。`);
-  }
-}
-
 function readTextIfExists(file) {
   if (!fs.existsSync(file)) return '';
   return fs.readFileSync(file, 'utf8');
 }
 
-// CLAUDE.md / AGENTS.md 常被软链接到同一份指导文件（Claude Code 与 Codex 共用）。
+// AGENTS.md / GEMINI.md 常被软链接到同一份指导文件（多工具共用）。
 // 写入必须落到链接指向的实体文件上：链接本身要原样保留，且两个入口指向同一实体时只写一次。
 // 逐层解析（链可能套链），返回实体路径；解析不动 link 之外的任何路径。
 function resolveLinkTarget(file) {
@@ -436,10 +452,10 @@ ${CODEX_GUARD_END}`;
 }
 
 // 只忽略本体系安装的具体 skill 目录与版本 stamp，不整目录忽略，
-// 避免误伤用户自己放在 .claude/skills/ 或 .agents/skills/ 下的 skill。
+// 避免误伤用户自己放在 .agents/skills/ 下的 skill。
 function gitignoreBlock(skills, projectDocsInGit) {
   const lines = [];
-  for (const dir of ['.claude/skills', '.agents/skills']) {
+  for (const dir of ['.agents/skills']) {
     for (const name of skills) lines.push(`/${dir}/${name}/`);
     lines.push(`/${dir}/${VERSION_STAMP}`);
   }
@@ -683,7 +699,7 @@ function assertHintBlockKept(raw, expectedBlock, file) {
   }
 }
 
-// 组装要写进 CLAUDE.md / AGENTS.md 的标记块：base.md（公共正文）+ collab-<协作面>.md。
+// 组装要写进 AGENTS.md（及已存在的 GEMINI.md）的标记块：base.md（公共正文）+ collab-<协作面>.md。
 function snippetsDir(skillsRoot) {
   return path.join(skillsRoot, 'dw-workflow', 'assets', 'config-snippets');
 }
@@ -765,7 +781,7 @@ function ask(question) {
   return new Promise(resolve => rl.question(question, ans => { rl.close(); resolve(ans); }));
 }
 
-// Claude Code / Codex 的 CLI：Windows 上是 .cmd / .exe shim，先用 where.exe 探测再经 shell 调用。
+// 外部 agent CLI（如 Codex）：Windows 上是 .cmd / .exe shim，先用 where.exe 探测再经 shell 调用。
 // 找不到命令时抛出 code === 'ENOENT' 的错误，调用方据此区分"没装这个工具"与"装了但执行失败"。
 function runAgentCli(bin, label, args) {
   const commands = process.platform === 'win32' ? [`${bin}.cmd`, `${bin}.exe`, bin] : [bin];
@@ -790,10 +806,6 @@ function runAgentCli(bin, label, args) {
 
 function runCodex(args) {
   return runAgentCli('codex', 'Codex', args);
-}
-
-function runClaude(args) {
-  return runAgentCli('claude', 'Claude Code', args);
 }
 
 function codexPluginId(plugin) {
@@ -826,44 +838,10 @@ function findInstalledCodexConflicts(keepList = []) {
     .filter(Boolean))];
 }
 
-function findInstalledClaudeConflicts(keepList = []) {
-  let result;
-  try {
-    result = runClaude(['plugin', 'list', '--json']);
-  } catch (error) {
-    if (error.code === 'ENOENT') return { available: false, ids: [], nonUserIds: [] };
-    throw error;
-  }
-  if (result.status !== 0) {
-    throw new Error(`Claude Code 插件列表读取失败：${(result.stderr || result.stdout || '').trim()}`);
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch (error) {
-    throw new Error(`Claude Code 插件列表不是有效 JSON：${error.message}`);
-  }
-  if (!Array.isArray(payload)) {
-    throw new Error('Claude Code 插件列表不是有效的数组');
-  }
-  const conflictKeys = new Set(CLAUDE_CONFLICTS.map(conflict => conflict.key));
-  const ids = [];
-  const nonUserIds = [];
-  for (const plugin of payload) {
-    if (!plugin || typeof plugin.id !== 'string' || !conflictKeys.has(plugin.id)) continue;
-    if (isKept(plugin.id, keepList)) continue;
-    if (plugin.scope === 'user') ids.push(plugin.id);
-    else nonUserIds.push(plugin.id);
-  }
-  return { available: true, ids: [...new Set(ids)], nonUserIds: [...new Set(nonUserIds)] };
-}
-
 function listGlobalConflicts(opt) {
   if (opt.noPlugins) return {
-    claude: { available: true, ids: [], nonUserIds: [] },
     codex: { available: true, ids: [] },
   };
-  const claude = findInstalledClaudeConflicts(opt.keep);
   let codex;
   try {
     codex = { available: true, ids: findInstalledCodexConflicts(opt.keep) };
@@ -871,29 +849,15 @@ function listGlobalConflicts(opt) {
     if (error.code !== 'ENOENT') throw error;
     codex = { available: false, ids: [] };
   }
-  return { claude, codex };
+  return { codex };
 }
 
-function printGlobalPluginPlan(opt, plan) {
+function printGlobalPluginPlan(opt, plan, stepNum = 3) {
   if (opt.noPlugins) {
-    console.log('  3) 跳过冲突插件处理（--no-plugins）');
+    console.log(`  ${stepNum}) 跳过冲突插件处理（--no-plugins）`);
     return;
   }
-  console.log('  3) 处理全局冲突插件（复制 skill 前先列清单，确认后再卸载）');
-  if (!plan.claude.available) {
-    for (const conflict of CLAUDE_CONFLICTS) {
-      if (!isKept(conflict.key, opt.keep)) {
-        console.log(`       Claude Code CLI 不在 PATH：如需卸载请手动执行 claude plugin uninstall ${conflict.key} --scope user`);
-      }
-    }
-  } else if (plan.claude.ids.length) {
-    console.log(`       Claude Code → 全局卸载：${plan.claude.ids.join('、')}`);
-  } else {
-    console.log('       Claude Code → 未发现待卸载的 user scope 冲突插件');
-  }
-  if (plan.claude.nonUserIds?.length) {
-    console.log(`       Claude Code → 仅提示、不卸载（非 user scope）：${plan.claude.nonUserIds.join('、')}`);
-  }
+  console.log(`  ${stepNum}) 处理全局冲突插件（复制 skill 前先列清单，确认后再卸载）`);
   if (!plan.codex.available) {
     for (const conflict of CODEX_CONFLICTS) {
       if (!isKept(conflict.key, opt.keep)) {
@@ -907,24 +871,8 @@ function printGlobalPluginPlan(opt, plan) {
   }
 }
 
-function uninstallClaudeConflicts(pluginIds) {
-  for (const pluginId of pluginIds) {
-    let result;
-    try {
-      result = runClaude(['plugin', 'uninstall', pluginId, '--scope', 'user']);
-    } catch (error) {
-      throw new Error(`Claude Code 插件卸载失败（${pluginId}）：${error.message}`);
-    }
-    if (result.status !== 0) {
-      throw new Error(`Claude Code 插件卸载失败（${pluginId}）：${(result.stderr || result.stdout || '').trim()}`);
-    }
-    console.log(`✓ 已全局卸载 Claude Code 冲突插件：${pluginId}`);
-  }
-}
-
 // 只卸计划里列出的；"没有要卸的"已在计划段说过，这里不再重复打印。
 function uninstallGlobalPlugins(plan) {
-  uninstallClaudeConflicts(plan.claude.ids);
   if (plan.codex.ids.length) uninstallCodexConflicts(plan.codex.ids);
 }
 
@@ -1014,7 +962,7 @@ function legacyResidue(target, skillDestDirs, entries, gitignoreRaw) {
   return residue;
 }
 
-// 只删 <目标>/.claude/skills 与 <目标>/.agents/skills 下、名字逐字等于 LEGACY 登记项的条目。
+// 只删目标 skills 目录下、名字逐字等于 LEGACY 登记项的条目。
 // 符号链接只删链接本身（rmSync 不解引用）；路径由固定父目录 + 常量拼出，删除前再核一次前缀。
 function removeLegacyInstall(residue) {
   for (const item of residue.filter(r => r.kind === 'remove')) {
@@ -1124,11 +1072,13 @@ function readSkillMetaVersion(skillDir) {
   return m ? m[1] : null;
 }
 
-// 用户级安装位置：Claude Code 与 Codex 各一个入口，跨项目共享同一份。
-// 注意两侧不对称：Claude Code 用户级是 ~/.claude/，Codex 用户级是 ~/.codex/；
-// `.agents/` 只是 Codex 的【项目级】目录，不存在用户级形态。
-function userSkillDirs(home) {
-  return [path.join(home, '.claude', 'skills'), path.join(home, '.codex', 'skills')];
+// 用户级安装位置：按 --targets 从 HARNESS_TARGETS 推导（默认 agy + codex），跨项目共享同一份。
+function userSkillDirs(home, opt) {
+  return resolveTargetSpecs(opt).map(t => path.join(home, ...t.globalDir));
+}
+
+function allGlobalSkillDirs(home) {
+  return HARNESS_TARGETS.map(t => path.join(home, ...t.globalDir));
 }
 
 // v1.6.0 曾把 Codex 侧的伴生 skill 误装到 ~/.agents/skills/。那不是 Codex 的用户级入口，
@@ -1205,7 +1155,7 @@ function syncCompanions(opt, home) {
   }
   for (const spec of COMPANION_SKILLS) {
     const repo = opt.companionRepos[spec.name] || spec.repo;
-    const dests = userSkillDirs(home).map(root => path.join(root, spec.name));
+    const dests = userSkillDirs(home, opt).map(root => path.join(root, spec.name));
     const locals = dests.map(dir => ({
       dir,
       exists: fs.existsSync(dir),
@@ -1284,8 +1234,7 @@ function toolFailed(result) {
   return Boolean(result.error) || result.status !== 0;
 }
 
-// ctx 的包目录（含 package.json 的 bin 声明）与脚本入口，都在刚复制好的 Claude Code 侧 skill 里。
-// 只用 .claude/ 这一份：.agents/ 里是逐字节相同的副本，两份都 link 只会互相覆盖同一个全局命令。
+// ctx 的包目录（含 package.json 的 bin 声明）与脚本入口，都在刚复制好的 skill 目录里。
 function ctxPackageDir(skillsDir) {
   return path.join(skillsDir, CTX.skill, CTX.subdir);
 }
@@ -1546,9 +1495,8 @@ function ensureCodegraphCli(local, update) {
   return after;
 }
 
-// 接线 = 把 codegraph 的 MCP server 写进 agent 配置。项目级只影响本项目
-// （Claude Code 写项目根 .mcp.json 与 .claude/CLAUDE.md）；Codex CLI 没有项目级 MCP 配置，
-// 项目级模式下它必然被跳过——必须明说，否则用户会以为 Codex 那侧也接上了。
+// 接线 = 把 codegraph 的 MCP server 写进 agent 配置。项目级只影响本项目；
+// Codex CLI 没有项目级 MCP 配置，项目级模式下它必然被跳过——必须明说，否则用户会以为 Codex 那侧也接上了。
 function wireCodegraphAgents(location, target) {
   const scope = location === 'local' ? '项目级' : '全局';
   console.log(`  → codegraph install --target=auto --location=${location} --yes（${scope}）`);
@@ -1563,7 +1511,7 @@ function wireCodegraphAgents(location, target) {
     return;
   }
   console.log(`  ✓ 已接线（${scope}）`);
-  console.log('     · Claude Code：重启后加载 codegraph MCP server；项目级配置首次使用需批准。');
+  console.log('     · Antigravity 等工具：重启（或重新打开项目）后加载 codegraph MCP server；项目级配置首次使用需批准。');
   if (location === 'local') {
     console.log('     · Codex CLI 没有项目级 MCP 配置，本次未接线；需要时执行（影响你所有项目）：');
     console.log('       codegraph install --target=codex --location=global --yes');
@@ -1642,7 +1590,8 @@ function syncCodegraph(opt, target) {
 
 async function installGlobal(opt, source) {
   const home = homedir();
-  const dirs = userSkillDirs(home);
+  const targetSpecs = resolveTargetSpecs(opt);
+  const dirs = targetSpecs.map(t => path.join(home, ...t.globalDir));
   const { skillsRoot, skills, pkgRoot } = source;
   const sourceVersion = readVersionFile(path.join(pkgRoot, 'VERSION'));
   const stampFiles = dirs.map(dir => path.join(dir, VERSION_STAMP));
@@ -1658,37 +1607,38 @@ async function installGlobal(opt, source) {
   const pluginPlan = listGlobalConflicts(opt);
 
   console.log('\ndw-system 安装器');
-  console.log('安装范围：全局用户级（跨项目共享）');
+  console.log(`安装范围：全局用户级（${targetSpecs.map(t => t.label).join(' / ')}，跨项目共享）`);
   console.log('安装源：' + source.label + (sourceVersion ? `（v${sourceVersion}）` : ''));
   if (installedVersion) {
     console.log('已安装版本：v' + installedVersion + (installedVersionStamped ? '' : '（旧安装无版本 stamp，按此版本处理）'));
   }
   console.log('\n将执行：');
-  console.log(`  1) 复制 ${skills.length} 个 skill → ${dirs[0]}/  (Claude Code 用户级)`);
-  console.log(`  2) 复制 ${skills.length} 个 skill → ${dirs[1]}/  (Codex 用户级)`);
+  let step = 1;
+  for (let i = 0; i < targetSpecs.length; i++) {
+    console.log(`  ${step++}) 复制 ${skills.length} 个 skill → ${dirs[i]}/  (${targetSpecs[i].label} 用户级)`);
+  }
   for (const name of skills) {
-    const existsInClaude = fs.existsSync(path.join(dirs[0], name));
-    const existsInCodex = fs.existsSync(path.join(dirs[1], name));
-    const existsNote = existsInClaude || existsInCodex ? '  (已存在，将覆盖)' : '';
+    const existsAnywhere = dirs.some(dir => fs.existsSync(path.join(dir, name)));
+    const existsNote = existsAnywhere ? '  (已存在，将覆盖)' : '';
     console.log(`       - ${name}${existsNote}`);
   }
-  printGlobalPluginPlan(opt, pluginPlan);
+  printGlobalPluginPlan(opt, pluginPlan, step++);
   if (opt.noCompanions) {
-    console.log('  4) 跳过伴生 skill 检查（--no-companions）');
+    console.log(`  ${step++}) 跳过伴生 skill 检查（--no-companions）`);
   } else {
-    console.log(`  4) 检查并更新【用户级】伴生 skill：${COMPANION_SKILLS.map(c => c.name).join('、')}`);
-    console.log(`       装到 ${userSkillDirs(home).join('、')}（跨项目共享，不进任何项目）`);
+    console.log(`  ${step++}) 检查并更新【用户级】伴生 skill：${COMPANION_SKILLS.map(c => c.name).join('、')}`);
+    console.log(`       装到 ${dirs.join('、')}（跨项目共享，不进任何项目）`);
   }
   if (opt.noCtxLink) {
-    console.log('  5) 跳过 ctx 全局链接（--no-ctx-link）；ctx 仍可用 node <skill>/scripts/ctx/src/cli.js 调用');
+    console.log(`  ${step++}) 跳过 ctx 全局链接（--no-ctx-link）；ctx 仍可用 node <skill>/scripts/ctx/src/cli.js 调用`);
   } else {
-    console.log('  5) 把 skill 自带的 ctx CLI 链接成全局命令，并实跑 ctx --help 验证');
+    console.log(`  ${step++}) 把 skill 自带的 ctx CLI 链接成全局命令，并实跑 ctx --help 验证`);
     console.log(`       npm link（在 ${path.join(dirs[0], CTX.skill, CTX.subdir)}）`);
   }
   if (opt.noCodegraph) {
-    console.log('  6) 跳过 codegraph 检查与建索引（--no-codegraph）');
+    console.log(`  ${step++}) 跳过 codegraph 检查与建索引（--no-codegraph）`);
   } else {
-    console.log('  6) 保持 codegraph 为最新，接线到 agent，不在当前目录建立索引');
+    console.log(`  ${step++}) 保持 codegraph 为最新，接线到 agent，不在当前目录建立索引`);
     console.log('       索引按项目建立：在项目根执行 codegraph init');
   }
   if (residue.length) {
@@ -1717,10 +1667,10 @@ async function installGlobal(opt, source) {
   uninstallGlobalPlugins(pluginPlan);
 
   removeLegacyInstall(residue);
-  copySkills(skillsRoot, skills, dirs[0]);
-  copySkills(skillsRoot, skills, dirs[1]);
-  console.log(`\n✓ ${skills.length} 个 skill 已复制 → ${dirs[0]}（${skills.join('、')}）`);
-  console.log(`✓ ${skills.length} 个 skill 已复制 → ${dirs[1]}（${skills.join('、')}）`);
+  for (const dir of dirs) {
+    copySkills(skillsRoot, skills, dir);
+    console.log(`✓ ${skills.length} 个 skill 已复制 → ${dir}（${skills.join('、')}）`);
+  }
   if (sourceVersion) {
     for (const file of stampFiles) fs.writeFileSync(file, sourceVersion + '\n');
     console.log(`✓ 已写入版本 stamp v${sourceVersion}（${VERSION_STAMP}）`);
@@ -1732,7 +1682,7 @@ async function installGlobal(opt, source) {
   syncCodegraph({ ...opt, codegraphLocation: 'global' }, null);
 
   console.log('\n完成。下一步：');
-  console.log('  · 重启 Claude Code / Codex（或在任一项目重新打开），全局 skill 才会进入新会话。');
+  console.log(`  · 重启 ${targetSpecs.map(t => t.label).join(' / ')}（或在任一项目重新打开），全局 skill 才会进入新会话。`);
   console.log('  · 到任一项目里唤起 skill 即会初始化该项目；已装进项目里的副本仍在原处。');
 }
 
@@ -1752,13 +1702,12 @@ async function main() {
 
     const { skillsRoot, skills, pkgRoot } = source;
 
-  const claudeSkillsDestDir = path.join(target, '.claude', 'skills');
-  const codexSkillsDestDir = path.join(target, '.agents', 'skills');
+  const skillsDestDir = path.join(target, '.agents', 'skills');
 
   // 版本与迁移：源版本来自 dw-system/VERSION；已装版本来自目标 stamp，
   // 无 stamp 但已存在源同名 skill 的旧安装按 LEGACY_VERSION 处理；全新安装无需迁移。
   const sourceVersion = readVersionFile(path.join(pkgRoot, 'VERSION'));
-  const skillDestDirs = [claudeSkillsDestDir, codexSkillsDestDir];
+  const skillDestDirs = [skillsDestDir];
   const stampFiles = skillDestDirs.map(dir => path.join(dir, VERSION_STAMP));
   const { version: installedVersion, stamped: installedVersionStamped } =
     readInstalledVersion(skillDestDirs, skills);
@@ -1767,48 +1716,39 @@ async function main() {
   const migrations = isUpgrade
     ? collectMigrations(path.join(pkgRoot, 'migrations'), installedVersion, sourceVersion)
     : [];
-  const claudeSettingsFile = path.join(target, '.claude', opt.shared ? 'settings.json' : 'settings.local.json');
-  const codexAgentsFile = path.join(target, 'AGENTS.md');
-  const claudeToDisable = opt.noPlugins ? [] : CLAUDE_CONFLICTS.filter(c => !isKept(c.key, opt.keep));
+  const agentsFile = path.join(target, 'AGENTS.md');
+  const geminiFile = path.join(target, 'GEMINI.md');
   const codexToDisable = opt.noPlugins ? [] : CODEX_CONFLICTS.filter(c => !isKept(c.key, opt.keep));
-  const claudeToKeep = opt.noPlugins ? [] : CLAUDE_CONFLICTS.filter(c => isKept(c.key, opt.keep));
   const codexToKeep = opt.noPlugins ? [] : CODEX_CONFLICTS.filter(c => isKept(c.key, opt.keep));
 
-  // 所有可能中止安装的解析必须发生在覆盖现有 skill 之前。
-  const claudeSettings = (claudeToDisable.length || claudeToKeep.length)
-    ? readJSON(claudeSettingsFile)
-    : null;
-  const claudeFile = path.join(target, 'CLAUDE.md');
-  // 入口可能是软链接（两个工具共用一份指导文件是常见做法）：写入落到链接目标，
+  // 入口可能是软链接（多工具共用一份指导文件是常见做法）：写入落到链接目标，
   // 链接本身保持不变；断链在这里就失败，不留下改了一半的目标项目。
-  const claudeEntry = assertWritableEntry(claudeFile, target);
-  const agentsEntry = assertWritableEntry(codexAgentsFile, target);
-  const sharedEntry = claudeEntry === agentsEntry;
-  const initialClaudeRaw = readTextIfExists(claudeEntry);
+  const agentsEntry = assertWritableEntry(agentsFile, target);
+  const geminiEntry = assertWritableEntry(geminiFile, target);
+  const sharedEntry = agentsEntry === geminiEntry;
+  const geminiPresent = !sharedEntry && fs.existsSync(geminiEntry);
   const initialAgentsRaw = readTextIfExists(agentsEntry);
+  const initialGeminiRaw = sharedEntry ? '' : readTextIfExists(geminiEntry);
   // 提示块只写进本次写入前就已存在的入口文件：MUST NOT 为了写提示而凭空造出第二个入口文件。
-  // 「两个入口都不存在」时落到 AGENTS.md 那条规则归 skill 初始化（见 dw-workflow 的
-  // references/init-初始化.md §流程 第 5a 步）——安装器只在已有标记块时同步，而标记块必然
-  // 来自一个已存在的文件，所以那种状态在这里不会出现。
-  const hintEntries = [...new Set([claudeEntry, agentsEntry].filter(entry => fs.existsSync(entry)))];
+  const hintEntries = [...new Set([agentsEntry, ...(geminiPresent ? [geminiEntry] : [])].filter(entry => fs.existsSync(entry)))];
   const workflowHintBlock = buildWorkflowHintBlock(skillsRoot);
   // 新块优先；没有新块才读旧名字的块（升级路径）。
   const workflowBlockOf = raw => getMarkedBlock(raw, WORKFLOW_MODE_START, WORKFLOW_MODE_END)
     ?? getMarkedBlock(raw, ...LEGACY.workflowMarkers);
-  const claudeModeBlock = workflowBlockOf(initialClaudeRaw);
   const agentsModeBlock = workflowBlockOf(initialAgentsRaw);
-  // 混合状态（spec §8.3）：两个入口各自解析，一律以 CLAUDE.md 为准；
-  // CLAUDE.md 是旧块而 AGENTS.md 是新块时同样以 CLAUDE.md 为准，随即被下面的迁移改写补回新字段。
-  const claudeParsed = parseWorkflowBlock(claudeModeBlock, entryLabel(claudeFile, claudeEntry, target));
-  const agentsParsed = parseWorkflowBlock(agentsModeBlock, entryLabel(codexAgentsFile, agentsEntry, target));
-  if ((claudeModeBlock || agentsModeBlock) && !claudeParsed && !agentsParsed) {
-    throw new Error('安装校验失败：CLAUDE.md / AGENTS.md 的 dw-workflow 标记块读不出任何已知字段'
+  const geminiModeBlock = sharedEntry ? null : workflowBlockOf(initialGeminiRaw);
+  // 混合状态：两个入口各自解析，一律以 AGENTS.md 为准；
+  // 只有 GEMINI.md 存在旧块/新块时由 GEMINI.md 接管并同步到 AGENTS.md。
+  const agentsParsed = parseWorkflowBlock(agentsModeBlock, entryLabel(agentsFile, agentsEntry, target));
+  const geminiParsed = sharedEntry ? null : parseWorkflowBlock(geminiModeBlock, entryLabel(geminiFile, geminiEntry, target));
+  if ((agentsModeBlock || geminiModeBlock) && !agentsParsed && !geminiParsed) {
+    throw new Error('安装校验失败：AGENTS.md / GEMINI.md 的 dw-workflow 标记块读不出任何已知字段'
       + `（已知字段：mode / ${WORKFLOW_FIELDS.map(f => f.key).join(' / ')}）`);
   }
-  const existingModeBlock = claudeParsed ? claudeModeBlock : agentsModeBlock;
+  const existingModeBlock = agentsParsed ? agentsModeBlock : geminiModeBlock;
   const fromLegacyBlock = existingModeBlock != null
-    && existingModeBlock === getMarkedBlock(claudeParsed ? initialClaudeRaw : initialAgentsRaw, ...LEGACY.workflowMarkers);
-  const workflowSettings = resolveWorkflowSettings(claudeParsed || agentsParsed, fromLegacyBlock);
+    && existingModeBlock === getMarkedBlock(agentsParsed ? initialAgentsRaw : initialGeminiRaw, ...LEGACY.workflowMarkers);
+  const workflowSettings = resolveWorkflowSettings(agentsParsed || geminiParsed, fromLegacyBlock);
   const workflowModeBlock = workflowSettings
     ? buildWorkflowBlock(skillsRoot, workflowSettings, existingModeBlock)
     : null;
@@ -1823,8 +1763,8 @@ async function main() {
   const gitignoreRaw = readTextIfExists(gitignoreFile);
   const projectDocsInGit = await chooseProjectDocsInGit(opt, gitignoreRaw);
   const residue = legacyResidue(target, skillDestDirs, [
-    { file: claudeEntry, raw: initialClaudeRaw, label: entryLabel(claudeFile, claudeEntry, target) },
-    ...(sharedEntry ? [] : [{ file: agentsEntry, raw: initialAgentsRaw, label: entryLabel(codexAgentsFile, agentsEntry, target) }]),
+    { file: agentsEntry, raw: initialAgentsRaw, label: entryLabel(agentsFile, agentsEntry, target) },
+    ...(geminiPresent ? [{ file: geminiEntry, raw: initialGeminiRaw, label: entryLabel(geminiFile, geminiEntry, target) }] : []),
   ], gitignoreRaw);
 
   // 计划
@@ -1833,61 +1773,53 @@ async function main() {
   console.log('安装源：' + source.label + (sourceVersion ? `（v${sourceVersion}）` : ''));
   if (installedVersion) console.log('已安装版本：v' + installedVersion + (installedVersionStamped ? '' : '（旧安装无版本 stamp，按此版本处理）'));
   console.log('\n将执行：');
-  console.log(`  1) 复制 ${skills.length} 个 skill → ${path.relative(target, claudeSkillsDestDir) || claudeSkillsDestDir}/  (Claude Code 项目级)`);
-  console.log(`  2) 复制 ${skills.length} 个 skill → ${path.relative(target, codexSkillsDestDir) || codexSkillsDestDir}/  (Codex 项目级)`);
+  console.log(`  1) 复制 ${skills.length} 个 skill → ${path.relative(target, skillsDestDir) || skillsDestDir}/  (Antigravity · Codex · OpenCode · ZCode · WorkBuddy 项目级)`);
   for (const name of skills) {
-    const existsInClaude = fs.existsSync(path.join(claudeSkillsDestDir, name));
-    const existsInCodex = fs.existsSync(path.join(codexSkillsDestDir, name));
-    const existsNote = existsInClaude || existsInCodex ? '  (已存在，将覆盖)' : '';
+    const existsNote = fs.existsSync(path.join(skillsDestDir, name)) ? '  (已存在，将覆盖)' : '';
     console.log(`       - ${name}${existsNote}`);
   }
-  if (claudeToDisable.length || codexToDisable.length || claudeToKeep.length || codexToKeep.length) {
-    const scopeNote = opt.shared ? '提交进 git，全仓协作者共享' : 'gitignored，仅影响你本机';
-    console.log(`  3) 在本项目处理以下冲突插件/技能：`);
-    if (claudeToDisable.length) {
-      console.log(`       Claude Code → ${path.relative(target, claudeSettingsFile)}  (${scopeNote})`);
-      for (const c of claudeToDisable) console.log(`       - ${c.key}\n           ↳ ${c.reason}`);
-    }
+  if (codexToDisable.length || codexToKeep.length) {
+    console.log('  2) 在本项目处理以下冲突插件/技能：');
     if (codexToDisable.length) {
       if (codexMode === 'uninstall') {
         console.log(`       Codex → 全局卸载（影响所有项目）${codexUninstallIds.length ? `：${codexUninstallIds.join('、')}` : ''}`);
       } else {
-        console.log(`       Codex → ${entryLabel(codexAgentsFile, agentsEntry, target)}  (自动触发约束，仅影响本项目)`);
+        console.log(`       Codex → ${entryLabel(agentsFile, agentsEntry, target)}  (自动触发约束，仅影响本项目)`);
       }
       for (const c of codexToDisable) console.log(`       - ${c.key}\n           ↳ ${c.reason}`);
     }
-    if (claudeToKeep.length || codexToKeep.length) {
-      console.log(`       保留并撤销旧约束: ${[...claudeToKeep, ...codexToKeep].map(c => c.key).join('、')}`);
+    if (codexToKeep.length) {
+      console.log(`       保留并撤销旧约束: ${codexToKeep.map(c => c.key).join('、')}`);
     }
   } else {
-    console.log('  3) 不修改任何冲突插件/技能设置' + (opt.noPlugins ? '（--no-plugins）' : '（全部 --keep）'));
+    console.log('  2) 不修改任何冲突插件/技能设置' + (opt.noPlugins ? '（--no-plugins）' : '（全部 --keep）'));
   }
-  console.log('  4) 在 .gitignore 追加已安装 skill 目录与版本 stamp（幂等标记块，避免本体系随仓库提交）');
+  console.log('  3) 在 .gitignore 追加已安装 skill 目录与版本 stamp（幂等标记块，避免本体系随仓库提交）');
   if (projectDocsInGit === 'no') {
-    console.log(`       docs/ 与 engineering-context/ 一并写进该标记块（你选择不提交进 git）`);
+    console.log('       docs/ 与 engineering-context/ 一并写进该标记块（你选择不提交进 git）');
   } else if (projectDocsInGit === 'yes') {
     console.log('       docs/ 与 engineering-context/ 不忽略，随仓库提交（你的选择，已记在标记块里）');
   } else {
     console.log('       docs/ 与 engineering-context/ 已被你自己的 .gitignore 规则忽略：不发问，也不接管这些规则');
   }
   if (opt.noCompanions) {
-    console.log('  5) 跳过伴生 skill 检查（--no-companions）');
+    console.log('  4) 跳过伴生 skill 检查（--no-companions）');
   } else {
-    console.log(`  5) 检查并更新【用户级】伴生 skill：${COMPANION_SKILLS.map(c => c.name).join('、')}`);
-    console.log(`       装到 ${userSkillDirs(homedir()).join('、')}（跨项目共享，不进本项目、不写本项目 .gitignore）`);
+    console.log(`  4) 检查并更新【用户级】伴生 skill：${COMPANION_SKILLS.map(c => c.name).join('、')}`);
+    console.log(`       装到 ${userSkillDirs(homedir(), opt).join('、')}（跨项目共享，不进本项目、不写本项目 .gitignore）`);
     console.log('       本地已是最新则跳过；目标是 symlink 或 git 工作区时只报告版本、不覆盖；无网时降级为警告');
   }
   if (opt.noCtxLink) {
-    console.log('  6) 跳过 ctx 全局链接（--no-ctx-link）；ctx 仍可用 node <skill>/scripts/ctx/src/cli.js 调用');
+    console.log('  5) 跳过 ctx 全局链接（--no-ctx-link）；ctx 仍可用 node <skill>/scripts/ctx/src/cli.js 调用');
   } else {
-    console.log('  6) 把 skill 自带的 ctx CLI 链接成全局命令，并实跑 ctx --help 验证');
-    console.log(`       npm link（在 ${path.join('.claude', 'skills', CTX.skill, CTX.subdir)}）`);
+    console.log('  5) 把 skill 自带的 ctx CLI 链接成全局命令，并实跑 ctx --help 验证');
+    console.log(`       npm link（在 ${path.join('.agents', 'skills', CTX.skill, CTX.subdir)}）`);
     console.log('       失败只降级为警告，并打印 node <skill>/scripts/ctx/src/cli.js 兜底调用方式');
   }
   if (opt.noCodegraph) {
-    console.log('  7) 跳过 codegraph 检查与建索引（--no-codegraph）');
+    console.log('  6) 跳过 codegraph 检查与建索引（--no-codegraph）');
   } else {
-    console.log('  7) 保持 codegraph 为最新，接线到 agent，并对本项目建立索引');
+    console.log('  6) 保持 codegraph 为最新，接线到 agent，并对本项目建立索引');
     console.log(`       未安装 → npm install -g ${CODEGRAPH.npmPackage}；已安装 → codegraph upgrade（已最新则跳过）`);
     console.log(`       codegraph install --target=auto --location=${opt.codegraphLocation} --yes`
       + (opt.codegraphLocation === 'local' ? '（仅本项目；Codex CLI 无项目级配置会被跳过）' : '（影响你所有项目）'));
@@ -1905,11 +1837,11 @@ async function main() {
 
   if (workflowModeBlock && workflowHintBlock && hintEntries.length) {
     const names = hintEntries.map(entry =>
-      entry === claudeEntry ? entryLabel(claudeFile, claudeEntry, target) : entryLabel(codexAgentsFile, agentsEntry, target));
+      entry === agentsEntry ? entryLabel(agentsFile, agentsEntry, target) : entryLabel(geminiFile, geminiEntry, target));
     console.log(`\n  · 顶部提示块（动手前先加载 dw-workflow）写入：${[...new Set(names)].join('、')}`);
   }
 
-  // 标记块迁移：改写前打印前后对照（spec §8.3 边界 2）。dry-run 同样展示。
+  // 标记块迁移：改写前打印前后对照。dry-run 同样展示。
   if (workflowSettings?.migrated) {
     console.log(`\n${HL}  ⚠ dw-workflow 配置标记块将改写为新字段（改写前后对照）：${HL_END}`);
     console.log(`       旧：${workflowFieldSummary(existingModeBlock)}`);
@@ -1927,15 +1859,15 @@ async function main() {
     console.log('       · 代码事实一律走 engineering-context 卡片层，与这份声明无关；'
       + '有没有代码图谱索引则由每次唤起时探测得出。');
   }
-  // 两个入口各有一份且字段不一致：以 CLAUDE.md 为准会改掉 AGENTS.md 里用户显式配过的值，
+  // 两个入口各有一份且字段不一致：以 AGENTS.md 为准会改掉 GEMINI.md 里用户显式配过的值，
   // 不说的话他不会有任何察觉。
-  if (!sharedEntry && claudeParsed && agentsParsed
-    && workflowFieldSummary(agentsModeBlock) !== workflowFieldSummary(claudeModeBlock)) {
-    console.log(`\n${HL}  ⚠ 两个入口的 dw-workflow 配置不一致，将按 CLAUDE.md 统一：${HL_END}`);
-    console.log(`       AGENTS.md 原为：${workflowFieldSummary(agentsModeBlock)}`);
-    console.log(`       CLAUDE.md 为：${workflowFieldSummary(claudeModeBlock)}；不对就改 CLAUDE.md 里的字段后再跑一次。`);
+  if (geminiPresent && agentsParsed && geminiParsed
+    && workflowFieldSummary(geminiModeBlock) !== workflowFieldSummary(agentsModeBlock)) {
+    console.log(`\n${HL}  ⚠ 两个入口的 dw-workflow 配置不一致，将按 AGENTS.md 统一：${HL_END}`);
+    console.log(`       GEMINI.md 原为：${workflowFieldSummary(geminiModeBlock)}`);
+    console.log(`       AGENTS.md 为：${workflowFieldSummary(agentsModeBlock)}；不对就改 AGENTS.md 里的字段后再跑一次。`);
   }
-  // 已装 skill 早于新字段格式而配置已是新格式：显式报告，不静默继续（spec §8.3）。
+  // 已装 skill 早于新字段格式而配置已是新格式：显式报告，不静默继续。
   if (workflowSettings?.isNewFormat && installedVersion
       && cmpVersion(installedVersion, WORKFLOW_FIELD_MIN_VERSION) < 0) {
     console.log(`\n${HL}  ⚠ skill 版本落后于配置：本项目标记块已是新字段格式（需 skill ≥ v${WORKFLOW_FIELD_MIN_VERSION}），`
@@ -1944,23 +1876,25 @@ async function main() {
   }
 
   // 只认版本戳：用户级目录里有同名目录不代表是本体系装的（可能是使用者自己放的）。
-  const globalInstall = readInstalledVersion(userSkillDirs(homedir()), skills);
+  const globalDirsAll = allGlobalSkillDirs(homedir());
+  const globalInstall = readInstalledVersion(globalDirsAll, skills);
   if (globalInstall.stamped) {
-    console.log(`\n  本机另有全局安装 v${globalInstall.version}（~/.claude/skills、~/.codex/skills）：同名 skill 两份并存时哪份生效由 Claude Code / Codex 决定，建议只保留一种`);
+    const stampedDirs = HARNESS_TARGETS
+      .filter(t => readVersionFile(path.join(homedir(), ...t.globalDir, VERSION_STAMP)))
+      .map(t => `~/${t.globalDir.join('/')}`);
+    console.log(`\n  本机另有全局安装 v${globalInstall.version}（${stampedDirs.join('、')}）：同名 skill 两份并存时哪份生效由对应工具决定，建议只保留一种`);
   }
 
   console.log('\n  ⚠ 提示：');
-  console.log('     · 项目级 .claude/settings.json 首次打开会弹 workspace trust 对话框，信任后才生效。');
-  console.log('     · Claude Code settings 改动在【下次启动 Claude Code】时生效，非当前会话。');
   if (codexMode === 'uninstall') {
     console.log('     · Codex 已选择全局卸载；该选择会影响当前用户的其他项目。');
   } else {
     console.log('     · Codex 默认采用项目级 AGENTS.md 自动触发约束，不动全局插件。');
-    console.log('     · 全局（其他项目）不受影响。撤销：删掉本项目配置/AGENTS.md 里对应的标记块即可。');
+    console.log('     · 全局（其他项目）不受影响。撤销：删掉本项目 AGENTS.md 里对应的标记块即可。');
   }
   if (opt.dryRun) {
     syncCompanions(opt, homedir());
-    syncCtx(opt, path.join(target, '.claude', 'skills'));
+    syncCtx(opt, skillsDestDir);
     syncCodegraph(opt, target);
     console.log('\n[--dry-run] 未做任何改动。');
     return;
@@ -1980,11 +1914,9 @@ async function main() {
   // 0) 旧名字的 skill 目录与版本戳：先删再复制，删除失败时项目仍是完整的旧安装。
   removeLegacyInstall(residue);
 
-  // 1) 复制所有 skill 到 Claude Code 与 Codex 的项目级目录
-  copySkills(skillsRoot, skills, claudeSkillsDestDir);
-  copySkills(skillsRoot, skills, codexSkillsDestDir);
-  console.log(`\n✓ ${skills.length} 个 skill 已复制 → ${claudeSkillsDestDir}（${skills.join('、')}）`);
-  console.log(`✓ ${skills.length} 个 skill 已复制 → ${codexSkillsDestDir}（${skills.join('、')}）`);
+  // 1) 复制所有 skill 到项目级统一目录 .agents/skills/
+  copySkills(skillsRoot, skills, skillsDestDir);
+  console.log(`\n✓ ${skills.length} 个 skill 已复制 → ${skillsDestDir}（${skills.join('、')}）`);
   if (sourceVersion) {
     for (const f of stampFiles) fs.writeFileSync(f, sourceVersion + '\n');
     console.log(`✓ 已写入版本 stamp v${sourceVersion}（${VERSION_STAMP}）`);
@@ -2001,34 +1933,13 @@ async function main() {
     assertMarkedBlock(readTextIfExists(gitignoreFile), GITIGNORE_START, GITIGNORE_END, gitignoreFile);
     console.log(`✓ 已在 ${path.relative(target, gitignoreFile)} 追加已安装 skill 的忽略规则（幂等标记块）`);
     if (projectDocsInGit === 'no') {
-      console.log(`  ↳ docs/ 与 engineering-context/ 已一并忽略（改主意用 --docs-in-git=yes 重跑）`);
+      console.log('  ↳ docs/ 与 engineering-context/ 已一并忽略（改主意用 --docs-in-git=yes 重跑）');
     } else if (projectDocsInGit === 'yes') {
       console.log('  ↳ docs/ 与 engineering-context/ 随仓库提交（该选择已记进标记块，重装不再询问）');
     }
   }
 
-  // 2a) 合并 Claude Code enabledPlugins（不覆盖其他键）
-  if (claudeSettings) {
-    const settings = claudeSettings;
-    if (settings.enabledPlugins == null) settings.enabledPlugins = {};
-    if (Array.isArray(settings.enabledPlugins)) {
-      // 数组形态：Claude Code 也接受 map 形态；转成 map 以便写 false
-      const asMap = {};
-      for (const k of settings.enabledPlugins) asMap[k] = true;
-      settings.enabledPlugins = asMap;
-    }
-    const hadKeptEntry = claudeToKeep.some(c => Object.hasOwn(settings.enabledPlugins, c.key));
-    for (const c of claudeToDisable) settings.enabledPlugins[c.key] = false;
-    for (const c of claudeToKeep) delete settings.enabledPlugins[c.key];
-    const shouldWriteSettings = claudeToDisable.length > 0 || hadKeptEntry;
-    if (shouldWriteSettings) {
-      fs.mkdirSync(path.dirname(claudeSettingsFile), { recursive: true });
-      fs.writeFileSync(claudeSettingsFile, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`✓ 已更新 ${path.relative(target, claudeSettingsFile)} 的 Claude Code 冲突插件设置（仅本项目）`);
-    }
-  }
-
-  // 2b) 写 Codex 项目级自动触发约束
+  // 2a) 写 Codex 项目级自动触发约束
   if (codexToDisable.length && codexMode === 'guard') {
     const raw = readTextIfExists(agentsEntry);
     const merged = replaceLegacyBlock(
@@ -2036,30 +1947,29 @@ async function main() {
     );
     fs.writeFileSync(agentsEntry, merged);
     assertCodexGuard(readTextIfExists(agentsEntry), codexToDisable, agentsEntry);
-    console.log(`✓ 已在 ${entryLabel(codexAgentsFile, agentsEntry, target)} 写入并校验 Codex 自动触发约束（仅本项目）`);
+    console.log(`✓ 已在 ${entryLabel(agentsFile, agentsEntry, target)} 写入并校验 Codex 自动触发约束（仅本项目）`);
   } else if (codexToKeep.length) {
     const raw = readTextIfExists(agentsEntry);
     const withoutGuard = removeMarkedBlock(
       removeMarkedBlock(raw, ...LEGACY.codexGuardMarkers), CODEX_GUARD_START, CODEX_GUARD_END);
     if (withoutGuard !== raw) {
       fs.writeFileSync(agentsEntry, withoutGuard);
-      console.log(`✓ 已从 ${entryLabel(codexAgentsFile, agentsEntry, target)} 移除 Codex 自动触发约束`);
+      console.log(`✓ 已从 ${entryLabel(agentsFile, agentsEntry, target)} 移除 Codex 自动触发约束`);
     }
   }
 
-  // 2b') 旧名字的约束块一个入口也不留：本次不写 Codex 约束（--no-plugins 等）时 AGENTS.md 里的那份
-  // 走这里删；CLAUDE.md 是独立文件却带着这个块（手工拷过去的）同样删，否则残留清单每次都会再列一遍。
-  for (const entry of sharedEntry ? [agentsEntry] : [claudeEntry, agentsEntry]) {
+  // 2a') 旧名字的约束块一个入口也不留：本次不写 Codex 约束（--no-plugins 等）时 AGENTS.md 里的那份
+  // 走这里删；GEMINI.md 若带着这个块同样删，否则残留清单每次都会再列一遍。
+  for (const entry of geminiPresent ? [agentsEntry, geminiEntry] : [agentsEntry]) {
     const raw = readTextIfExists(entry);
     const cleaned = removeMarkedBlock(raw, ...LEGACY.codexGuardMarkers);
     if (cleaned !== raw) fs.writeFileSync(entry, cleaned);
   }
 
-  // 2c) 若任一入口已有 mode，幂等同步到两个入口，修复旧安装只写一个文件的状态。
-  // 两个入口指向同一实体文件（一方是另一方的软链接）时只写一次，避免二次写入
-  // 用过期内容盖掉刚写好的结果。
+  // 2b) 若任一入口已有标记块，幂等同步到 AGENTS.md（及已存在的 GEMINI.md）。
+  // 两个入口指向同一实体文件（一方是另一方的软链接）时只写一次，避免二次写入盖掉刚写好的结果。
   if (workflowModeBlock) {
-    const entries = sharedEntry ? [claudeEntry] : [claudeEntry, agentsEntry];
+    const entries = geminiPresent ? [agentsEntry, geminiEntry] : [agentsEntry];
     const written = [];
     for (const entry of entries) {
       const raw = readTextIfExists(entry);
@@ -2078,8 +1988,10 @@ async function main() {
       }
     }
     console.log(sharedEntry
-      ? `✓ 已同步并校验 ${path.relative(target, claudeEntry) || claudeEntry} 的 dw-workflow 配置标记块（CLAUDE.md 与 AGENTS.md 共用此文件）`
-      : '✓ 已同步并校验 CLAUDE.md / AGENTS.md 的 dw-workflow 配置标记块');
+      ? `✓ 已同步并校验 ${path.relative(target, agentsEntry) || agentsEntry} 的 dw-workflow 配置标记块（AGENTS.md 与 GEMINI.md 共用此文件）`
+      : geminiPresent
+        ? '✓ 已同步并校验 AGENTS.md / GEMINI.md 的 dw-workflow 配置标记块'
+        : '✓ 已同步并校验 AGENTS.md 的 dw-workflow 配置标记块');
     if (written.length) console.log(`✓ 已写入并校验 ${written.join('、')} 的 dw-workflow 顶部提示块`);
   }
 
@@ -2090,17 +2002,17 @@ async function main() {
     if (withoutGuard !== raw) {
       // 只删安装器自己创建出来的空 AGENTS.md；入口是软链接时既不删链接也不删它
       // 指向的共用文件，改为写回去掉约束块后的内容。
-      const isPlainOwnFile = agentsEntry === codexAgentsFile;
+      const isPlainOwnFile = agentsEntry === agentsFile;
       if (!withoutGuard.trim() && !initialAgentsRaw.trim() && !workflowModeBlock && isPlainOwnFile) {
         fs.rmSync(agentsEntry, { force: true });
       } else {
         fs.writeFileSync(agentsEntry, withoutGuard);
       }
-      console.log(`✓ 已移除 ${entryLabel(codexAgentsFile, agentsEntry, target)} 的 Codex 自动触发约束（已改为全局卸载）`);
+      console.log(`✓ 已移除 ${entryLabel(agentsFile, agentsEntry, target)} 的 Codex 自动触发约束（已改为全局卸载）`);
     }
   }
 
-  // 2d) 块类残留逐项核销：旧名字的标记确实不在了才报"已改写"，还在就中止——静默留下旧块，
+  // 2c) 块类残留逐项核销：旧名字的标记确实不在了才报"已改写"，还在就中止——静默留下旧块，
   // 下次运行会按旧块再迁移一遍。
   for (const item of residue.filter(r => r.kind === 'block')) {
     const raw = readTextIfExists(item.file);
@@ -2114,15 +2026,15 @@ async function main() {
   syncCompanions(opt, homedir());
 
   // 4) ctx：把随 skill 落盘的 CLI 链接成全局命令；失败只警告并给出兜底调用方式
-  syncCtx(opt, path.join(target, '.claude', 'skills'));
+  syncCtx(opt, skillsDestDir);
 
   // 5) codegraph：保持最新 + 接线 + 建索引；同样失败只警告
   syncCodegraph(opt, target);
 
   console.log('\n完成。下一步：');
-  console.log('  · 重启 Claude Code / Codex（或在本项目重新打开），项目级配置/指令才会进入新会话。');
+  console.log('  · 重启 Antigravity / Codex 等工具（或在本项目重新打开），项目级配置/指令才会进入新会话。');
   console.log('  · 在项目里唤起 skill（提到"AI 辅助开发 / 生成 spec / coding plan / 需求澄清"即可），');
-  console.log('    首次会询问本项目是否有其他人类协作方与合并方式，并写入 CLAUDE.md 与 AGENTS.md；');
+  console.log('    首次会询问本项目是否有其他人类协作方与合并方式，并写入 AGENTS.md（已存在 GEMINI.md 时一并同步）；');
   console.log('    代码事实一律走 engineering-context 卡片层，无需回答；有没有代码图谱索引由每次唤起时探测得出。');
   } finally {
     source?.cleanup();
