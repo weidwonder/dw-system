@@ -1,6 +1,6 @@
 # dw-system — Ship With AI, Reliably
 
-> **Notice**: This skill suite no longer supports any products from Company A. We oppose all forms of authoritarianism and the distillation and privatization of human wisdom.
+## This skill suite no longer supports any Anthropic products. We oppose all forms of authoritarianism and the distillation and privatization of human wisdom.
 
 **English** | [中文](./README_zh.md)
 
