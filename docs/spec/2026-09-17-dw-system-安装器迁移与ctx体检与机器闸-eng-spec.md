@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-12-22'
 authority_refs:
   - '安装器的名字常量与旧名字残留清单（LEGACY）'
   - '安装器升级旧安装的卸载与改写顺序'

@@ -1,7 +1,7 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md'
+archived: '2026-12-22'
 last_confirmed: '2026-12-20'
 authority_refs:
   - '安装器在交互安装时问一次 docs/ 与 engineering-context/ 是否提交进 git'
@@ -9,6 +9,8 @@ authority_refs:
   - '交互默认（回车）与非交互（--yes、--dry-run、非 TTY）取同一个默认值 no'
   - '不发问路径：已有记号 / 非交互 / 显式 --docs-in-git；块外已有使用者自己的忽略规则时既不问也不接管'
 ---
+
+> **已归档（2026-12-22）｜lifecycle: superseded**：本文已被 `docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md` 取代。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
 
 # Lean Change Spec（一页）— 安装器询问 docs/ 与 engineering-context/ 是否入库
 

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const installer = path.join(repoRoot, 'install.mjs')
@@ -579,13 +579,24 @@ test('installer keeps docs/ tracked when the user says yes, and falls back to th
     assert.doesNotMatch(yesGitignore, /^\/docs\/$/m)
     assert.doesNotMatch(yesGitignore, /^\/engineering-context\/$/m)
 
-    // 非交互（--yes / CI / npx）取与回车相同的默认值 no，一次落定并记进块内。
+    // 非交互（--yes / CI / npx）取与回车相同的默认值 yes，一次落定并记进块内，不忽略两目录。
     const quiet = spawnSync(process.execPath, localInstallArgs(quietTarget, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
     assert.equal(quiet.status, 0, quiet.stderr || quiet.stdout)
     const quietGitignore = read(quietTarget, '.gitignore')
-    assert.match(quietGitignore, /^# dw-system:project-docs-in-git=no$/m)
-    assert.match(quietGitignore, /^\/docs\/$/m)
-    assert.match(quietGitignore, /^\/engineering-context\/$/m)
+    assert.match(quietGitignore, /^# dw-system:project-docs-in-git=yes$/m)
+    assert.doesNotMatch(quietGitignore, /^\/docs\/$/m)
+    assert.doesNotMatch(quietGitignore, /^\/engineering-context\/$/m)
+
+    // --dry-run 非交互预演同样采用默认值 yes，且不落盘。
+    const dryTarget = mkdtempSync(path.join(tmpdir(), 'dw-system-docsgit-dry-'))
+    try {
+      const dry = spawnSync(process.execPath, localInstallArgs(dryTarget, '--dry-run'), { cwd: repoRoot, encoding: 'utf8' })
+      assert.equal(dry.status, 0, dry.stderr || dry.stdout)
+      assert.match(dry.stdout, /docs\/ 与 engineering-context\/ 不忽略，随仓库提交/)
+      assert.equal(existsSync(path.join(dryTarget, '.gitignore')), false)
+    } finally {
+      rmSync(dryTarget, { recursive: true, force: true })
+    }
 
     // 使用者自己早就忽略过：不发问，也不把他的规则搬进我们的标记块。
     writeFileSync(path.join(ownTarget, '.gitignore'), 'docs/\nengineering-context/\n')
@@ -603,5 +614,43 @@ test('installer keeps docs/ tracked when the user says yes, and falls back to th
     assert.match(bogus.stderr + bogus.stdout, /--docs-in-git 只能是 yes 或 no/)
   } finally {
     for (const t of [yesTarget, quietTarget, ownTarget]) rmSync(t, { recursive: true, force: true })
+  }
+})
+
+test('installer defaults docs-in-git to yes for non-TTY without --yes and interactive [Y/n] Enter', async () => {
+  const { chooseProjectDocsInGit } = await import(pathToFileURL(installer).href)
+  const prompts = []
+  const baseOpt = { docsInGit: null, yes: false, dryRun: false }
+
+  // 交互（TTY）：直接回车与 y/yes 取 yes，n/no 取 no，且提示明确标出 [Y/n]
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: true, askFn: async (q) => { prompts.push(q); return '' } }), 'yes')
+  assert.match(prompts[0], /请选择 \[Y\/n\]/)
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: true, askFn: async () => '   ' }), 'yes')
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: true, askFn: async () => 'Y' }), 'yes')
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: true, askFn: async () => 'yes' }), 'yes')
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: true, askFn: async () => 'n' }), 'no')
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: true, askFn: async () => 'NO' }), 'no')
+
+  // 非 TTY 且不带 --yes / --dry-run：不发问、直接返回 yes
+  let asked = false
+  assert.equal(await chooseProjectDocsInGit(baseOpt, '', { isTTY: false, askFn: async () => { asked = true; return 'n' } }), 'yes')
+  assert.equal(asked, false)
+
+  // 真实子进程非 TTY（管道 stdin，不传 --yes 与 --docs-in-git）：只确认最终 "继续？[y/N]"，默认落盘 yes
+  const nonTtyTarget = mkdtempSync(path.join(tmpdir(), 'dw-system-docsgit-nontty-'))
+  try {
+    const res = spawnSync(process.execPath, localInstallArgs(nonTtyTarget, '--no-plugins'), {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      input: 'y\n',
+    })
+    assert.equal(res.status, 0, res.stderr || res.stdout)
+    assert.doesNotMatch(res.stdout, /请选择 \[Y\/n\]/)
+    const gitignore = read(nonTtyTarget, '.gitignore')
+    assert.match(gitignore, /^# dw-system:project-docs-in-git=yes$/m)
+    assert.doesNotMatch(gitignore, /^\/docs\/$/m)
+    assert.doesNotMatch(gitignore, /^\/engineering-context\/$/m)
+  } finally {
+    rmSync(nonTtyTarget, { recursive: true, force: true })
   }
 })

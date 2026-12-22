@@ -7,9 +7,14 @@
 
 ### 不兼容
 
+- `install.mjs --docs-in-git` —— 旧：首次项目级安装未传 `--docs-in-git` 时（交互直接回车与非交互 `--yes` / `--dry-run` / 非 TTY）默认取 `no`，将 `/docs/` 与 `/engineering-context/` 写进 `.gitignore` 标记块；新：默认统一改为 `yes`（交互提示 `[Y/n]`），标记块仅写 `# dw-system:project-docs-in-git=yes` 且不忽略上述两目录（已记录过 `no` 的存量项目重装原样沿用，块外用户自写忽略规则不接管）；迁移：新项目若仍希望本机忽略 `docs/` 与 `engineering-context/`，安装时显式传 `--docs-in-git=no`。
+
 ### 新增
 
 ### 变更
+
+- `dw-code-facts` 变更感知规则与依赖声明（`代码事实纪律.md` §10.1 / §10.2、`dependency.md`、`ctx` `DEPENDENCIES_README_STUB`） —— §10.1 明确 `0.x` 版本含 `不兼容` 变更时至少升次版本（不强制跳 `1.0.0`），`1.x+` 含 `不兼容` 升主版本；§10.2 与模板/脚手架保留最小五项向后兼容，增补可选跨仓元信息四字段（`作用域`、`仓库地址` 禁明文凭据、`目标分支`、`允许版本范围`），放宽可选跨仓元信息可取自集群登记表或 `repo_bulk` 约定，并补充 `repo_bulk` 存在时的程序化升级检查（`validate --check-upgrade`）入口与无 `repo_bulk` 自动降级。
+- `dw-workflow` 兼容取舍确认门（`确认门.md` §兼容取舍确认门） —— 列清单阶段增补跨仓下游反查入口：当仓库位于 `repo_bulk` 工作区时，SHOULD 运行 `validate --upstream-impact` 反查全部作用域内受影响下游（锁定版本与依赖接口）纳入清单；探测不到 `repo_bulk` 或命令不可用时自动降级为单仓盘点并留痕注明。
 
 ### 修复
 

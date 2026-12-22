@@ -20,10 +20,10 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 
 1. **复制 skill。** 该版本的全部 skill——八个 `dw-*` skill，`ctx` CLI 随 `dw-code-facts`、原型工具随 `dw-prd`——连同版本戳复制到 `<项目>/.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用的项目级目录）。从 3.0 之前的安装升级时，先删除旧名字的 skill 目录与版本戳，并把旧标记块改写成新名字，你配置过的字段逐字带入。跨过需要手动动作的版本升级时，打印这些版本的迁移指南。
 2. **更新 `.gitignore`。** 追加一个幂等标记块，忽略 `.agents/skills/` 下已安装的 skill 目录、版本戳和本地 codegraph 索引 `.codegraph/`。`docs/` 与 `engineering-context/` 要不要提交进 git，就是打印计划之前那一问：
-   - 默认（直接回车）是**不提交**：两个目录一并写进这个标记块。
-   - 选**提交**则一个字节都不动这两个目录。
+   - 默认（直接回车）是**提交**：一个字节都不动这两个目录。
+   - 选**不提交**则把两个目录一并写进这个标记块。
    - 答案以注释行记在标记块里，重装直接沿用、不再询问。
-   - `--yes` 与非交互终端（CI、无人值守的 npx）取同一个默认值"不提交"。
+   - `--yes` 与非交互终端（CI、无人值守的 npx）取同一个默认值"提交"。
    - `.gitignore` 里已经有你自己写的这两个目录的忽略规则时，既不发问，也不接管这些规则。
    - `--docs-in-git=yes|no` 优先于以上全部，也是事后改主意的入口。
 3. **处理冲突的 Codex skill。** 默认在项目的 `AGENTS.md` 写入 `dw-system:codex-conflicts` 约束块，阻止它在本项目自动触发。打印计划之前那一问可以改选通过 Codex CLI 全局卸载（自动化场景用 `--codex-conflicts=uninstall`）。选了它时，安装器在打印计划之前先读取 Codex 插件清单，Codex CLI 不可用或读取失败就此中止；卸载本身在你确认之后、第 1 步之前执行，卸载失败同样中止。两种情况下目标项目都保持原样。

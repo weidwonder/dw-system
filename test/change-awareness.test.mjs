@@ -29,6 +29,7 @@ const SNIPPET = readSkillFile('config-snippets/base.md')
 const CARD_TPL = readSkillFile('context-layer/card-map.md')
 const DEP_TPL = readSkillFile('context-layer/dependency.md')
 const COMMANDS = readSkillFile('ctx/src/commands.js')
+const CONFIRM_GATE = readSkillFile('确认门.md')
 
 /** 按小节切段（同 review-backlog.test.mjs 的理由：判据住在哪一节决定它能不能在那一刻被读到）。 */
 const cut = (body, from, to) => {
@@ -43,6 +44,7 @@ const FACTS_UP = cut(FACTS, '### 10.1 上游侧', '### 10.2 下游侧')
 const FACTS_DOWN = cut(FACTS, '### 10.2 下游侧', '## 一句话')
 const REVIEW_DUTY = cut(REVIEW, '## 本轴职责', '## 硬要求')
 const WORKTREE_MERGE = cut(WORKTREE, '## 完成与自动合并门', '## 失败与阻塞')
+const COMPAT_GATE = cut(CONFIRM_GATE, '## 兼容取舍确认门', '## spec 过稿门')
 
 /** 五类闭集：顺序与措辞是契约的一部分，任何一处漂了下游就对不上小节名。 */
 const FIVE = '`不兼容` / `新增` / `变更` / `修复` / `内部`'
@@ -170,6 +172,33 @@ test('commands.js 的 DEPENDENCIES_README_STUB 与 assets/context-layer/dependen
   assert.ok(stub.includes('createOrder') && DEP_TPL.includes('createOrder'), '示例接口名两处不一致')
   assert.ok(stub.includes('src/order/service.ts:41') && DEP_TPL.includes('src/order/service.ts:41'), '示例调用点两处不一致')
   assert.ok(stub.includes('代码事实纪律.md §10.2') && DEP_TPL.includes('代码事实纪律.md') && DEP_TPL.includes('§10.2'), '权威指针两处不一致')
+})
+
+test('上游侧 §10.1 明确 0.x 与 1.x+ 的 SemVer 不兼容升位规则（FR-003）', () => {
+  assert.match(FACTS_UP, /1\.x\+[^；。]*升主版本/, '§10.1 缺 1.x+ 含不兼容升主版本规则')
+  assert.match(FACTS_UP, /0\.x[^；。]*至少升次版本/, '§10.1 缺 0.x 含不兼容至少升次版本规则')
+  assert.match(FACTS_UP, /不强制跳\s*`?1\.0\.0`?/, '§10.1 缺 0.x 不强制跳 1.0.0 的说明')
+})
+
+test('下游侧 §10.2、dependency.md 与 DEPENDENCIES_README_STUB 同步跨仓可选四字段、来源放宽与 repo_bulk 升级检查（FR-004）', () => {
+  const stub = cut(COMMANDS, 'const DEPENDENCIES_README_STUB = `', '\n`;')
+  for (const field of ['作用域', '仓库地址', '目标分支', '允许版本范围']) {
+    assert.ok(FACTS_DOWN.includes(field), `§10.2 缺可选跨仓字段「${field}」`)
+    assert.ok(DEP_TPL.includes(field), `dependency.md 模板缺可选跨仓字段「${field}」`)
+    assert.ok(stub.includes(field), `DEPENDENCIES_README_STUB 缺可选跨仓字段「${field}」`)
+  }
+  assert.ok(FACTS_DOWN.includes('作用域内') && FACTS_DOWN.includes('外部'), '§10.2 缺作用域取值与缺省值')
+  assert.ok(/MUST NOT 包含明文/.test(FACTS_DOWN), '§10.2 缺仓库地址禁明文凭据禁令')
+  assert.ok(FACTS_DOWN.includes('不限于本仓源码') || FACTS_DOWN.includes('集群登记表'), '§10.2 缺跨仓定位元信息来源放宽说明')
+  assert.ok(FACTS_DOWN.includes('.bulk/scripts/bulk.mjs') && FACTS_DOWN.includes('validate --check-upgrade'), '§10.2 缺 repo_bulk 工作区根探测或程序化升级检查命令')
+  assert.ok(FACTS_DOWN.includes('降级'), '§10.2 缺无 repo_bulk 单仓降级说明')
+})
+
+test('确认门 §兼容取舍确认门 包含 repo_bulk 跨仓下游反查触发与无 repo_bulk 单仓降级（FR-005）', () => {
+  assert.ok(COMPAT_GATE.includes('repo_bulk') && COMPAT_GATE.includes('.bulk/scripts/bulk.mjs'), '兼容取舍确认门缺 repo_bulk 工作区根探测说明')
+  assert.ok(COMPAT_GATE.includes('validate --upstream-impact'), '兼容取舍确认门缺 validate --upstream-impact 入口')
+  assert.ok(COMPAT_GATE.includes('锁定版本') && COMPAT_GATE.includes('依赖接口'), '兼容取舍确认门缺下游锁定版本与依赖接口纳入清单说明')
+  assert.ok(COMPAT_GATE.includes('降级') && COMPAT_GATE.includes('单仓盘点'), '兼容取舍确认门缺无 repo_bulk 单仓降级与留痕说明')
 })
 
 test('本仓库自身的 CHANGELOG.md 在仓库根、有未发布节与五个小节', () => {

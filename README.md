@@ -172,7 +172,7 @@ By default the installer fetches the tag matching its own `dw-system/VERSION`, s
 | `--targets=<list\|all>` | Choose user-level harness targets (`agy,codex,zcode,opencode,workbuddy` or `all`; default `agy,codex`) |
 | `--ref=<tag or branch>` | Install a specific version (default: the installer's own version) |
 | `--keep=<plugin>` / `--no-plugins` | Keep one conflicting plugin / leave plugin settings alone entirely |
-| `--docs-in-git=yes\|no` | Whether `docs/` and `engineering-context/` are committed to git (asked once otherwise; default `no`) |
+| `--docs-in-git=yes\|no` | Whether `docs/` and `engineering-context/` are committed to git (asked once otherwise; default `yes`) |
 | `--no-companions` | Skip installing the companion skills `agentic-principle` and `skill-principle` |
 | `--no-ctx-link` | Don't link `ctx` as a global command |
 | `--no-codegraph` / `--codegraph-location=global` | Skip codegraph entirely / wire it for every project instead of just this one |

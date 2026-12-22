@@ -172,7 +172,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git --help
 | `--targets=<list\|all>` | 指定用户级安装目标（`agy,codex,zcode,opencode,workbuddy` 或 `all`，默认 `agy,codex`） |
 | `--ref=<tag 或分支>` | 安装指定版本（默认：安装器自己的版本） |
 | `--keep=<插件>` / `--no-plugins` | 保留某个冲突插件 / 完全不动插件设置 |
-| `--docs-in-git=yes\|no` | `docs/` 与 `engineering-context/` 是否提交进 git（不传则问一次，默认 `no`） |
+| `--docs-in-git=yes\|no` | `docs/` 与 `engineering-context/` 是否提交进 git（不传则问一次，默认 `yes`） |
 | `--no-companions` | 跳过伴生 skill `agentic-principle` 与 `skill-principle` 的安装 |
 | `--no-ctx-link` | 不把 `ctx` 链接成全局命令 |
 | `--no-codegraph` / `--codegraph-location=global` | 整段跳过 codegraph / 接线到所有项目而不只是本项目 |
