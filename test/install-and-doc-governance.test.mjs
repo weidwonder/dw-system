@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const installer = path.join(repoRoot, 'install.mjs')
@@ -618,7 +618,7 @@ test('installer keeps docs/ tracked when the user says yes, and falls back to th
 })
 
 test('installer defaults docs-in-git to yes for non-TTY without --yes and interactive [Y/n] Enter', async () => {
-  const { chooseProjectDocsInGit } = await import(path.join(repoRoot, 'install.mjs'))
+  const { chooseProjectDocsInGit } = await import(pathToFileURL(installer).href)
   const prompts = []
   const baseOpt = { docsInGit: null, yes: false, dryRun: false }
 
