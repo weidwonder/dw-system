@@ -41,3 +41,4 @@
 | [入口顶部提示块](./spec/2026-09-21-dw-system-入口提示块-eng-spec.md) | superseded | 被 [v5.0.0 多 Harness spec](./spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md) 取代 |
 | [入口提示块 Coding Plan](./plan/2026-09-21-入口提示块-coding-plan.md) | superseded | 对应 spec 已被 [v5.0.0 多 Harness spec](./spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md) 取代 |
 | [docs 与工程上下文是否入库](./spec/2026-08-30-安装器询问docs与工程上下文入库-lean-change-spec.md) | superseded | 默认值改为入库，被 [repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md) 取代 |
+| [repo_bulk 协同适配 Coding Plan](./plan/2026-12-22-dw-system-repo-bulk-compat-coding-plan.md) | merged | 任务已全部执行并通过五轴评审，现行口径见 [repo_bulk 协同适配 eng-spec](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md) 与 `REQUIREMENTS.md` |

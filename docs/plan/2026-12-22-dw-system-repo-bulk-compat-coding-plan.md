@@ -1,13 +1,15 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-22'
 last_confirmed: '2026-12-22'
 authority_refs:
   - 'install.mjs#chooseProjectDocsInGit 默认值改为 yes'
   - 'dw-code-facts §10.1 / §10.2 与 dependency.md / commands.js stub 跨仓扩展'
   - 'dw-workflow 确认门.md §兼容取舍确认门 repo_bulk 跨仓下游反查触发'
 ---
+
+> **已归档（2026-12-22）｜lifecycle: merged**：本实施计划全部任务已执行完毕并经五轴代码评审门通过。与现行文档冲突时**以现行为准**，现行口径见 `docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md` 与 `docs/REQUIREMENTS.md`。
 
 # dw-system repo_bulk 协同适配 Coding Plan
 

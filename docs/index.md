@@ -64,7 +64,6 @@
 - **[依赖仓事实卡 Coding Plan](./plan/2026-09-22-依赖仓事实卡-coding-plan.md)** — 八个垂直切片：读取层与 `origin`、`get-card` 四级、检索标记、体检扩面、缺依赖声明、模板与文档、卡片与账本、全量验证与跨仓实跑。
 - **[执行层补强与体积闸收窄 Coding Plan](./plan/2026-10-08-执行层补强与体积闸收窄-coding-plan.md)** — 四个任务：体积闸、评审门两处、dw-workflow 五处、诊断与合并收尾。
 - **[原型局域网多人批注 · coding plan](./plan/2026-12-04-原型局域网多人批注-coding-plan.md)** — 五个任务：R11 红回路、服务端纯函数与锁、服务与 share/import/wait、页面框架、文档与报告。
-- **[repo_bulk 协同适配 Coding Plan](./plan/2026-12-22-dw-system-repo-bulk-compat-coding-plan.md)** — 三个任务：`install.mjs` 默认入库、`dw-code-facts` 与确认门跨仓适配、文档归档与全量验证。
 
 其余已完成的计划见[归档索引](./index-archive.md)。
 
