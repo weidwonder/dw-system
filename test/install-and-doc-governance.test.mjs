@@ -579,13 +579,24 @@ test('installer keeps docs/ tracked when the user says yes, and falls back to th
     assert.doesNotMatch(yesGitignore, /^\/docs\/$/m)
     assert.doesNotMatch(yesGitignore, /^\/engineering-context\/$/m)
 
-    // 非交互（--yes / CI / npx）取与回车相同的默认值 no，一次落定并记进块内。
+    // 非交互（--yes / CI / npx）取与回车相同的默认值 yes，一次落定并记进块内，不忽略两目录。
     const quiet = spawnSync(process.execPath, localInstallArgs(quietTarget, '--yes'), { cwd: repoRoot, encoding: 'utf8' })
     assert.equal(quiet.status, 0, quiet.stderr || quiet.stdout)
     const quietGitignore = read(quietTarget, '.gitignore')
-    assert.match(quietGitignore, /^# dw-system:project-docs-in-git=no$/m)
-    assert.match(quietGitignore, /^\/docs\/$/m)
-    assert.match(quietGitignore, /^\/engineering-context\/$/m)
+    assert.match(quietGitignore, /^# dw-system:project-docs-in-git=yes$/m)
+    assert.doesNotMatch(quietGitignore, /^\/docs\/$/m)
+    assert.doesNotMatch(quietGitignore, /^\/engineering-context\/$/m)
+
+    // --dry-run 非交互预演同样采用默认值 yes，且不落盘。
+    const dryTarget = mkdtempSync(path.join(tmpdir(), 'dw-system-docsgit-dry-'))
+    try {
+      const dry = spawnSync(process.execPath, localInstallArgs(dryTarget, '--dry-run'), { cwd: repoRoot, encoding: 'utf8' })
+      assert.equal(dry.status, 0, dry.stderr || dry.stdout)
+      assert.match(dry.stdout, /docs\/ 与 engineering-context\/ 不忽略，随仓库提交/)
+      assert.equal(existsSync(path.join(dryTarget, '.gitignore')), false)
+    } finally {
+      rmSync(dryTarget, { recursive: true, force: true })
+    }
 
     // 使用者自己早就忽略过：不发问，也不把他的规则搬进我们的标记块。
     writeFileSync(path.join(ownTarget, '.gitignore'), 'docs/\nengineering-context/\n')

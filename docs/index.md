@@ -15,7 +15,6 @@
 - **[codegraph 自动安装与索引](./spec/2026-08-14-codegraph自动安装与索引-lean-change-spec.md)** — 安装器保持 codegraph 最新、接线到 agent、给目标项目建索引的现行口径与选项。
 - **[ctx 全局命令安装](./spec/2026-08-16-ctx全局命令安装-lean-change-spec.md)** — 安装器把 ctx 链接成全局命令、验证与失败降级；「不覆盖同名命令」一条已被[EEXIST 处置](./spec/2026-08-26-ctx全局链接EEXIST处置-lean-change-spec.md)收窄。
 - **[全局 ctx 撞到 EEXIST 时的处置](./spec/2026-08-26-ctx全局链接EEXIST处置-lean-change-spec.md)** — Windows 上换项目重装必现的 `npm link` EEXIST：安装器捕获 npm 输出分辨失败类型，撞到 EEXIST 时先判归属。
-- **[docs 与工程上下文是否入库](./spec/2026-08-30-安装器询问docs与工程上下文入库-lean-change-spec.md)** — 2.13.0 的设计依据：安装器在交互安装时问一次 `docs/` 与 `engineering-context/` 要不要提交进 git，答"不提交"就把这两个目录写进既有的 `.gitignore` 标记块。
 - **[伴生仓库 agentic-principle 改名](./spec/2026-09-02-伴生仓库agentic-principle改名-lean-change-spec.md)** — 伴生 skill 的上游仓库由 `agentic_principle` 更名为 `agentic-principle` 后，安装器地址、测试断言与文档指代的现行口径。
 - **[按开发对象面分派评审轴与设计原则册](./spec/2026-09-02-按开发对象面分派评审与设计-eng-spec.md)** — 代码评审门的轴集合不再恒为四条：改成先判本次改动触碰的对象面（P 程序代码面 / K skill 文档面 / G agent 架构面，闭集三类、可多命中），再由面推轴取并集。
 - **[用户过稿门](./spec/2026-08-25-用户过稿门-lean-change-spec.md)** — 自检后请用户过稿，定稿后派子代理复核，复核后确认落盘。预览位置见 `UI原型纪律.md` §2。
@@ -55,6 +54,7 @@
 - **[原型按屏列目录与取内容 · Lean Change Spec](./spec/2026-12-09-原型按屏列目录与取内容-lean-change-spec.md)** — `preview.mjs screens` 每屏一行列目录，`extract --screen <序号|屏名>` 只取一屏。
 - **[PRD 目标用户扮演与价值可行性复核](./spec/2026-12-15-PRD目标用户扮演与价值可行性复核-PRD.md)** — 立项写目标用户卡与产品价值类型、领域假设交用户确认；原型按"目标用户的一天"扮演目标用户；复核自洽轴加业务价值判断，冲突轴加第 7 类"可行性"。
 - **[原型未填批注人姓名醒目提醒 · Lean Change Spec](./spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md)** — 未填姓名时顶栏待填警示态与独立高对比度警示气泡、四个弹窗内就地警示条与弱化态提交按钮点击提醒。
+- **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 安装器默认不忽略 `docs/` 与 `engineering-context/`，补齐 `0.x` SemVer、跨仓依赖四字段与兼容门 `repo_bulk` 反查入口。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -64,6 +64,7 @@
 - **[依赖仓事实卡 Coding Plan](./plan/2026-09-22-依赖仓事实卡-coding-plan.md)** — 八个垂直切片：读取层与 `origin`、`get-card` 四级、检索标记、体检扩面、缺依赖声明、模板与文档、卡片与账本、全量验证与跨仓实跑。
 - **[执行层补强与体积闸收窄 Coding Plan](./plan/2026-10-08-执行层补强与体积闸收窄-coding-plan.md)** — 四个任务：体积闸、评审门两处、dw-workflow 五处、诊断与合并收尾。
 - **[原型局域网多人批注 · coding plan](./plan/2026-12-04-原型局域网多人批注-coding-plan.md)** — 五个任务：R11 红回路、服务端纯函数与锁、服务与 share/import/wait、页面框架、文档与报告。
+- **[repo_bulk 协同适配 Coding Plan](./plan/2026-12-22-dw-system-repo-bulk-compat-coding-plan.md)** — 三个任务：`install.mjs` 默认入库、`dw-code-facts` 与确认门跨仓适配、文档归档与全量验证。
 
 其余已完成的计划见[归档索引](./index-archive.md)。
 

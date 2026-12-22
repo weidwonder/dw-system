@@ -1,7 +1,7 @@
 ---
-lifecycle: active
-superseded_by: ''
-archived: ''
+lifecycle: superseded
+superseded_by: 'docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md'
+archived: '2026-12-22'
 last_confirmed: '2026-12-20'
 authority_refs:
   - '安装器在交互安装时问一次 docs/ 与 engineering-context/ 是否提交进 git'

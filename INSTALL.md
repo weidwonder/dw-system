@@ -20,10 +20,10 @@ First the installer fetches the `--ref` version of the `--repo` repository from 
 
 1. **Copy the skills.** All skills of that version — the eight `dw-*` skills, with the `ctx` CLI inside `dw-code-facts` and the prototype tool inside `dw-prd` — go to `<project>/.agents/skills/` (the unified project-level skills directory shared by Antigravity, Codex, OpenCode, ZCode, and WorkBuddy), together with a version stamp. When upgrading an install older than 3.0, it first removes the old-named skill directories and version stamp, and rewrites the old marker blocks under the new names, keeping the fields you configured verbatim. When upgrading across versions that need manual steps, it prints their migration guides.
 2. **Update `.gitignore`.** It appends an idempotent marker block that ignores the installed skill directories under `.agents/skills/`, the version stamp, and the local codegraph index `.codegraph/`. Whether `docs/` and `engineering-context/` are committed to git is the question asked before the plan:
-   - The default (just press Enter) is **no**: both directories are added to the same block.
-   - **Yes** leaves both directories completely untouched.
+   - The default (just press Enter) is **yes**: both directories are left completely untouched.
+   - **No** adds both directories to the same block.
    - The answer is recorded as a comment line inside the block, so re-installs reuse it and never ask again.
-   - `--yes` and non-interactive terminals (CI, unattended npx) settle on the same default `no`.
+   - `--yes` and non-interactive terminals (CI, unattended npx) settle on the same default `yes`.
    - If your `.gitignore` already ignores those directories itself, the installer neither asks nor takes those rules over.
    - `--docs-in-git=yes|no` overrides all of the above, and is how you change your mind later.
 3. **Handle the conflicting Codex skill.** By default it writes a `dw-system:codex-conflicts` block into the project's `AGENTS.md` that stops it from auto-triggering in this project. The question asked before the plan lets you choose a global uninstall through the Codex CLI instead (`--codex-conflicts=uninstall` for automation). If you choose it, the installer reads the Codex plugin list before printing the plan and stops right there when the Codex CLI is unavailable or the list cannot be read; the uninstall itself runs right after you confirm, before step 1, and a failed uninstall also stops the installer. Either way the target project is unchanged.

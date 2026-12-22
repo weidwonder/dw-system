@@ -8,7 +8,7 @@
 //   2) 为 Codex 写入项目级 AGENTS.md 覆盖指令，或按用户选择通过 Codex CLI 全局卸载冲突插件。
 //   3) 在目标项目 .gitignore 幂等追加所有已安装 skill 目录与版本 stamp，
 //      避免本体系随目标仓库提交；并询问一次 docs/ 与 engineering-context/
-//      要不要提交进 git（默认不提交，即写进同一个标记块），结果记在块内、只问一次。
+//      要不要提交进 git（默认提交，不写进标记块），结果记在块内、只问一次。
 //   4) 把 skill 自带的 ctx CLI 全局链接成 `ctx` 命令（失败降级为 node 兜底调用提示）。
 //   5) 检查 codegraph（外部代码知识图谱 CLI）是否为最新，缺失则装、更旧则升，
 //      接线到 agent 并对目标项目建立索引。
@@ -28,7 +28,7 @@
 //   --no-ctx-link      跳过把 skill 自带的 ctx CLI 链接成全局命令
 //   --no-codegraph     跳过 codegraph 的检查、安装、接线与建索引
 //   --docs-in-git=<yes|no>
-//                      docs/ 与 engineering-context/ 是否提交进 git（不传则问一次，默认 no）
+//                      docs/ 与 engineering-context/ 是否提交进 git（不传则问一次，默认 yes）
 //   --codegraph-location=<local|global>
 //                      codegraph 接线范围（默认 local，只影响本项目）
 //   --dry-run          只打印将做什么，不落盘
@@ -342,7 +342,7 @@ ${COMPANION_SKILLS.map(c => `                     ${c.name}（默认 ${c.repo}�
   --no-codegraph   跳过 codegraph 的检查、安装、接线与建索引
   --docs-in-git=<yes|no>
                    docs/ 与 engineering-context/ 是否提交进 git；不传则交互询问一次
-                   （默认 no = 写进 .gitignore），已记过决定时直接沿用、不再询问
+                   （默认 yes = 随仓库提交，不写进 .gitignore），已记过决定时直接沿用、不再询问
   --codegraph-location=<local|global>
                    codegraph 接线范围（默认 local，只影响本项目）
   --dry-run        预演，不落盘
@@ -384,9 +384,9 @@ codegraph（外部代码知识图谱 CLI，${CODEGRAPH.repo}）：
   忽略规则（标记块，重复安装不重复追加），避免本体系随目标仓库提交。
 
 docs/ 与 engineering-context/ 是否入库：
-  交互安装时问一次——选"提交"则一个字节都不动这两个目录，选"不提交"（回车即此项）
+  交互安装时问一次——选"提交"（回车即此项）则一个字节都不动这两个目录，选"不提交"
   则把它们写进同一个标记块。决定以 ${PROJECT_DOCS_MARK}yes|no 记在块内，重装直接
-  沿用、不再发问。--yes / --dry-run / 非交互终端取与回车相同的默认值（no）一次落定；
+  沿用、不再发问。--yes / --dry-run / 非交互终端取与回车相同的默认值（yes）一次落定；
   .gitignore 里已有你自己写的这两个目录的忽略规则时既不发问、也不接管它们。
   --docs-in-git=yes|no 优先于以上全部，也是事后改主意的入口。
 
@@ -907,17 +907,17 @@ async function chooseProjectDocsInGit(opt, gitignoreRaw) {
   const recorded = readProjectDocsDecision(gitignoreRaw);
   if (recorded) return recorded;                          // 问过一次就不再问
   if (projectDocsIgnoredOutsideBlock(gitignoreRaw)) return null; // 使用者已自行忽略：不接管
-  // 非交互（--yes / --dry-run / 管道里跑）取与回车相同的默认值，一次落定、之后不再问。
-  if (opt.yes || opt.dryRun || !process.stdin.isTTY) return 'no';
+  // 非交互（--yes / --dry-run / 管道里跑）取与回车相同的默认值 yes，一次落定、之后不再问。
+  if (opt.yes || opt.dryRun || !process.stdin.isTTY) return 'yes';
   const answer = (await ask(
     '\n本项目的 docs/ 与 engineering-context/ 要提交进 git 吗？\n' +
     '  docs/                本流程产出的 spec / plan / report\n' +
     '  engineering-context/ 代码事实层（能力登记表 + 各仓库事实卡片）\n' +
-    '  y) 提交进 git（协作者共享同一份代码事实）\n' +
-    '  n) 不提交，写进 .gitignore 只留在本机（默认）\n' +
-    '请选择 [y/N]（只问这一次，结果记在 .gitignore 标记块里）：',
+    '  y) 提交进 git（默认，协作者与跨仓工具共享文档与代码事实）\n' +
+    '  n) 不提交，写进 .gitignore 只留在本机\n' +
+    '请选择 [Y/n]（只问这一次，结果记在 .gitignore 标记块里）：',
   )).trim().toLowerCase();
-  return answer === 'y' || answer === 'yes' ? 'yes' : 'no';
+  return answer === 'n' || answer === 'no' ? 'no' : 'yes';
 }
 
 // 已装版本：新戳 → 旧名字的戳 → 有 skill 目录（旧名字或新名字）而无戳按 LEGACY_VERSION → 全新安装。
@@ -1798,7 +1798,7 @@ async function main() {
   if (projectDocsInGit === 'no') {
     console.log('       docs/ 与 engineering-context/ 一并写进该标记块（你选择不提交进 git）');
   } else if (projectDocsInGit === 'yes') {
-    console.log('       docs/ 与 engineering-context/ 不忽略，随仓库提交（你的选择，已记在标记块里）');
+    console.log('       docs/ 与 engineering-context/ 不忽略，随仓库提交（默认，改主意用 --docs-in-git=no 重跑）');
   } else {
     console.log('       docs/ 与 engineering-context/ 已被你自己的 .gitignore 规则忽略：不发问，也不接管这些规则');
   }
@@ -1936,7 +1936,7 @@ async function main() {
     if (projectDocsInGit === 'no') {
       console.log('  ↳ docs/ 与 engineering-context/ 已一并忽略（改主意用 --docs-in-git=yes 重跑）');
     } else if (projectDocsInGit === 'yes') {
-      console.log('  ↳ docs/ 与 engineering-context/ 随仓库提交（该选择已记进标记块，重装不再询问）');
+      console.log('  ↳ docs/ 与 engineering-context/ 随仓库提交（该选择已记进标记块，重装不再询问；改主意用 --docs-in-git=no 重跑）');
     }
   }
 
