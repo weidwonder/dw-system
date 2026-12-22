@@ -175,9 +175,9 @@ test('commands.js 的 DEPENDENCIES_README_STUB 与 assets/context-layer/dependen
 })
 
 test('上游侧 §10.1 明确 0.x 与 1.x+ 的 SemVer 不兼容升位规则（FR-003）', () => {
-  assert.ok(FACTS_UP.includes('1.x+') && FACTS_UP.includes('升主版本'), '§10.1 缺 1.x+ 含不兼容升主版本规则')
-  assert.ok(FACTS_UP.includes('0.x') && FACTS_UP.includes('至少升次版本'), '§10.1 缺 0.x 含不兼容至少升次版本规则')
-  assert.ok(FACTS_UP.includes('1.0.0'), '§10.1 缺 0.x 不强制跳 1.0.0 的说明')
+  assert.match(FACTS_UP, /1\.x\+[^；。]*升主版本/, '§10.1 缺 1.x+ 含不兼容升主版本规则')
+  assert.match(FACTS_UP, /0\.x[^；。]*至少升次版本/, '§10.1 缺 0.x 含不兼容至少升次版本规则')
+  assert.match(FACTS_UP, /不强制跳\s*`?1\.0\.0`?/, '§10.1 缺 0.x 不强制跳 1.0.0 的说明')
 })
 
 test('下游侧 §10.2、dependency.md 与 DEPENDENCIES_README_STUB 同步跨仓可选四字段、来源放宽与 repo_bulk 升级检查（FR-004）', () => {
@@ -190,12 +190,12 @@ test('下游侧 §10.2、dependency.md 与 DEPENDENCIES_README_STUB 同步跨仓
   assert.ok(FACTS_DOWN.includes('作用域内') && FACTS_DOWN.includes('外部'), '§10.2 缺作用域取值与缺省值')
   assert.ok(/MUST NOT 包含明文/.test(FACTS_DOWN), '§10.2 缺仓库地址禁明文凭据禁令')
   assert.ok(FACTS_DOWN.includes('不限于本仓源码') || FACTS_DOWN.includes('集群登记表'), '§10.2 缺跨仓定位元信息来源放宽说明')
-  assert.ok(FACTS_DOWN.includes('repo_bulk') && FACTS_DOWN.includes('validate --check-upgrade'), '§10.2 缺 repo_bulk 程序化升级检查入口')
+  assert.ok(FACTS_DOWN.includes('.bulk/scripts/bulk.mjs') && FACTS_DOWN.includes('validate --check-upgrade'), '§10.2 缺 repo_bulk 工作区根探测或程序化升级检查命令')
   assert.ok(FACTS_DOWN.includes('降级'), '§10.2 缺无 repo_bulk 单仓降级说明')
 })
 
 test('确认门 §兼容取舍确认门 包含 repo_bulk 跨仓下游反查触发与无 repo_bulk 单仓降级（FR-005）', () => {
-  assert.ok(COMPAT_GATE.includes('repo_bulk'), '兼容取舍确认门缺 repo_bulk 跨仓反查说明')
+  assert.ok(COMPAT_GATE.includes('repo_bulk') && COMPAT_GATE.includes('.bulk/scripts/bulk.mjs'), '兼容取舍确认门缺 repo_bulk 工作区根探测说明')
   assert.ok(COMPAT_GATE.includes('validate --upstream-impact'), '兼容取舍确认门缺 validate --upstream-impact 入口')
   assert.ok(COMPAT_GATE.includes('锁定版本') && COMPAT_GATE.includes('依赖接口'), '兼容取舍确认门缺下游锁定版本与依赖接口纳入清单说明')
   assert.ok(COMPAT_GATE.includes('降级') && COMPAT_GATE.includes('单仓盘点'), '兼容取舍确认门缺无 repo_bulk 单仓降级与留痕说明')

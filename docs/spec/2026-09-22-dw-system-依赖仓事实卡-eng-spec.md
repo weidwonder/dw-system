@@ -2,10 +2,10 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-09-22'
+last_confirmed: '2026-12-22'
 authority_refs:
   - '依赖仓事实卡的落点与文件名契约：engineering-context/dependencies/<上游名>/<域>.md'
-  - 'dependencies/<上游名>.md 的职责集合：最小五项声明 + 业务域地图节'
+  - 'dependencies/<上游名>.md 的职责集合：最小五项声明 + 业务域地图节（可选跨仓元信息四字段由 docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md 承载）'
   - 'ctx 读取层的卡片来源集合与 origin 标记（loadCards / loadDomainCards / loadDependencyCards / loadAllCards 的返回形状）'
   - 'ctx get-card 的查找顺序与 available 清单的来源标注'
   - 'ctx discover / search-semantic 结果里产品仓与依赖仓的区分标记（人读 [依赖] 前缀、--json 的 origin 字段）'

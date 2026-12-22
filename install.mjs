@@ -902,14 +902,14 @@ async function chooseCodexConflictMode(opt, hasConflict) {
 
 // docs/ 与 engineering-context/ 是否入库：只问一次，结果记进 .gitignore 标记块。
 // 返回 'yes' / 'no' / null（null 只有一种来源：使用者自己早就忽略过，我们不接管）。
-async function chooseProjectDocsInGit(opt, gitignoreRaw) {
+export async function chooseProjectDocsInGit(opt, gitignoreRaw, { askFn = ask, isTTY = process.stdin.isTTY } = {}) {
   if (opt.docsInGit) return opt.docsInGit;               // 显式指定：也是改主意的唯一入口
   const recorded = readProjectDocsDecision(gitignoreRaw);
   if (recorded) return recorded;                          // 问过一次就不再问
   if (projectDocsIgnoredOutsideBlock(gitignoreRaw)) return null; // 使用者已自行忽略：不接管
   // 非交互（--yes / --dry-run / 管道里跑）取与回车相同的默认值 yes，一次落定、之后不再问。
-  if (opt.yes || opt.dryRun || !process.stdin.isTTY) return 'yes';
-  const answer = (await ask(
+  if (opt.yes || opt.dryRun || !isTTY) return 'yes';
+  const answer = (await askFn(
     '\n本项目的 docs/ 与 engineering-context/ 要提交进 git 吗？\n' +
     '  docs/                本流程产出的 spec / plan / report\n' +
     '  engineering-context/ 代码事实层（能力登记表 + 各仓库事实卡片）\n' +
@@ -2042,4 +2042,15 @@ async function main() {
   }
 }
 
-main().catch(e => { console.error(`✗ ${e.message}`); process.exit(1); });
+function isDirectCliRun() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectCliRun()) {
+  main().catch(e => { console.error(`✗ ${e.message}`); process.exit(1); });
+}
