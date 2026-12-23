@@ -2,18 +2,19 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-23'
 authority_refs:
   - 'install.mjs：docs/ 与 engineering-context/ 入库决定默认值为 yes（交互回车与非交互 --yes/--dry-run/非 TTY 一致，不再默认写入 .gitignore）'
   - 'dw-code-facts §10.1：0.x 版本含不兼容变更时至少升次版本（不强制跳 1.0.0）'
-  - 'dw-code-facts §10.2 与 dependency.md：跨仓可选四字段（作用域 / 仓库地址 / 目标分支 / 允许版本范围）、放宽跨仓定位元信息来源及可选 repo_bulk 升级检查入口'
-  - 'dw-workflow 确认门.md §兼容取舍确认门：可选 repo_bulk 跨仓下游反查触发入口与无 repo_bulk 单仓降级'
+  - 'dw-code-facts §10.2 与 dependency.md：跨仓可选四字段（作用域 / 仓库地址 / 目标分支 / 允许版本范围）与放宽跨仓定位元信息来源（升级检查触发入口口径已移交 docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md）'
+  - 'dw-workflow 确认门.md §兼容取舍确认门：下游锁定版本与依赖接口纳入兼容清单的业务范围（跨仓触发与降级入口口径已移交 docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md）'
 ---
 
 # dw-system_技术 Spec — repo_bulk 协同适配与文档默认入库
 
 > 本文按 RFC 2119 解释 MUST / MUST NOT / SHOULD / MAY 关键词。
 > 关联 Overview：`repo_bulk/docs/spec/2026-12-22-repo-bulk-overview.md`；输入 PRD：`repo_bulk/docs/spec/2026-12-22-repo-bulk-PRD.md`。
+> 注：本文涉及的 `dw-code-facts` §10.2 与 `dw-workflow` `确认门.md` 跨仓触发入口，已由 [全局 bulk 跨仓触发入口对齐](./2026-12-22-dw-system-bulk-global-cli-eng-spec.md) 升级为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底）。
 
 ## 0. 阅读导引
 

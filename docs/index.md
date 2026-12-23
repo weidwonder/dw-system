@@ -54,7 +54,8 @@
 - **[原型按屏列目录与取内容 · Lean Change Spec](./spec/2026-12-09-原型按屏列目录与取内容-lean-change-spec.md)** — `preview.mjs screens` 每屏一行列目录，`extract --screen <序号|屏名>` 只取一屏。
 - **[PRD 目标用户扮演与价值可行性复核](./spec/2026-12-15-PRD目标用户扮演与价值可行性复核-PRD.md)** — 立项写目标用户卡与产品价值类型、领域假设交用户确认；原型按"目标用户的一天"扮演目标用户；复核自洽轴加业务价值判断，冲突轴加第 7 类"可行性"。
 - **[原型未填批注人姓名醒目提醒 · Lean Change Spec](./spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md)** — 未填姓名时顶栏待填警示态与独立高对比度警示气泡、四个弹窗内就地警示条与弱化态提交按钮点击提醒。
-- **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 安装器默认不忽略 `docs/` 与 `engineering-context/`，补齐 `0.x` SemVer、跨仓依赖四字段与兼容门 `repo_bulk` 反查入口。
+- **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 默认不忽略 `docs/` 与 `engineering-context/`，补 `0.x` SemVer 与跨仓依赖四字段；跨仓触发入口见[全局 bulk 对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)。
+- **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -86,6 +87,7 @@
 - **[原型局域网多人批注 · 实现报告](./report/2026-12-04-原型局域网多人批注-实现报告.md)** — 五个任务的实现结果：R11 浏览器回路待实测、人工实测清单、偏离 spec 的取舍、评审门返工。
 - **[原型局域网多人批注 · 评审报告](./report/2026-12-04-原型局域网多人批注-review-report.md)** — 六轴评审四轮的发现与处置、不改的意见及理由、合并前尚未结清的三项。
 - **[repo_bulk 协同适配 · 评审报告](./report/2026-12-22-repo-bulk-compat-review-report.md)** — 五轴两轮评审的发现与处置：首轮 9 条 P1 与次轮 1 条跨平台 P1 全部清零。
+- **[全局 bulk 跨仓触发对齐 · 评审报告](./report/2026-12-23-dw-system-bulk-global-cli-review-report.md)** — A/D/S 三轴两轮评审的发现与处置：首轮 7 条 P1 与 4 条 P2 全部清零。
 - **[测试场景覆盖度](./report/测试场景覆盖度.md)** — 临时文件清理的回归覆盖与未实测环节。
 - **[Bug 修复历史](./report/bug修复历史.md)** — 已处理过的 bug：根因、处理方案、修复版本、回归测试、测试样本。修 bug 前先用关键词检索它，不要整份读。
 

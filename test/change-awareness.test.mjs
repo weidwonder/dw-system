@@ -16,7 +16,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { readSkillFile, skillFile } from './skill-files.mjs'
+import { readSkillFile, skillCorpus, skillFile } from './skill-files.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (...p) => readFileSync(path.join(...p), 'utf8')
@@ -190,15 +190,21 @@ test('下游侧 §10.2、dependency.md 与 DEPENDENCIES_README_STUB 同步跨仓
   assert.ok(FACTS_DOWN.includes('作用域内') && FACTS_DOWN.includes('外部'), '§10.2 缺作用域取值与缺省值')
   assert.ok(/MUST NOT 包含明文/.test(FACTS_DOWN), '§10.2 缺仓库地址禁明文凭据禁令')
   assert.ok(FACTS_DOWN.includes('不限于本仓源码') || FACTS_DOWN.includes('集群登记表'), '§10.2 缺跨仓定位元信息来源放宽说明')
-  assert.ok(FACTS_DOWN.includes('.bulk/scripts/bulk.mjs') && FACTS_DOWN.includes('validate --check-upgrade'), '§10.2 缺 repo_bulk 工作区根探测或程序化升级检查命令')
-  assert.ok(FACTS_DOWN.includes('降级'), '§10.2 缺无 repo_bulk 单仓降级说明')
+  assert.ok(FACTS_DOWN.includes('.bulk/config.yaml'), '§10.2 缺 .bulk/config.yaml 工作区根探测说明')
+  assert.match(FACTS_DOWN, /(?<![/\\.\w-])bulk validate --check-upgrade/, '§10.2 缺裸全局 bulk validate --check-upgrade 命令')
+  assert.match(FACTS_DOWN, /~\/\.bulk\/bin\/bulk`?[^。；\n]*%USERPROFILE%\\\.bulk\\bin\\bulk\.cmd`?[^。；\n]*兜底/, '§10.2 缺 POSIX 与 Windows 的 ~/.bulk/bin/bulk 兜底路径说明')
+  assert.match(FACTS_DOWN, /未安装[^。；\n]*自动降级[^。；\n]*不阻断/, '§10.2 缺 bulk 未安装自动降级且不阻断说明')
+  assert.ok(!skillCorpus('dw-code-facts').includes('bulk.mjs'), 'dw-code-facts 不应再残留旧的 bulk.mjs 调用串')
 })
 
 test('确认门 §兼容取舍确认门 包含 repo_bulk 跨仓下游反查触发与无 repo_bulk 单仓降级（FR-005）', () => {
-  assert.ok(COMPAT_GATE.includes('repo_bulk') && COMPAT_GATE.includes('.bulk/scripts/bulk.mjs'), '兼容取舍确认门缺 repo_bulk 工作区根探测说明')
-  assert.ok(COMPAT_GATE.includes('validate --upstream-impact'), '兼容取舍确认门缺 validate --upstream-impact 入口')
+  assert.ok(COMPAT_GATE.includes('repo_bulk') && COMPAT_GATE.includes('.bulk/config.yaml'), '兼容取舍确认门缺 repo_bulk 工作区根探测说明')
+  assert.match(COMPAT_GATE, /(?<![/\\.\w-])bulk validate --upstream-impact/, '兼容取舍确认门缺裸全局 bulk validate --upstream-impact 入口')
+  assert.match(COMPAT_GATE, /~\/\.bulk\/bin\/bulk`?[^。；\n]*%USERPROFILE%\\\.bulk\\bin\\bulk\.cmd`?[^。；\n]*兜底/, '兼容取舍确认门缺 POSIX 与 Windows 的 ~/.bulk/bin/bulk 兜底路径说明')
+  assert.match(COMPAT_GATE, /未安装[^。；\n]*自动降级为单仓盘点[^。；\n]*不阻断/, '兼容取舍确认门缺 bulk 未安装自动降级为单仓盘点且不阻断说明')
+  assert.ok(!skillCorpus('dw-workflow').includes('bulk.mjs'), 'dw-workflow 不应再残留旧的 bulk.mjs 调用串')
   assert.ok(COMPAT_GATE.includes('锁定版本') && COMPAT_GATE.includes('依赖接口'), '兼容取舍确认门缺下游锁定版本与依赖接口纳入清单说明')
-  assert.ok(COMPAT_GATE.includes('降级') && COMPAT_GATE.includes('单仓盘点'), '兼容取舍确认门缺无 repo_bulk 单仓降级与留痕说明')
+  assert.ok(COMPAT_GATE.includes('未接入 `repo_bulk`，仅做单仓盘点') && COMPAT_GATE.includes('已接入 `repo_bulk` 但 `bulk` 不可用'), '兼容取舍确认门缺两类降级留痕区分')
 })
 
 test('本仓库自身的 CHANGELOG.md 在仓库根、有未发布节与五个小节', () => {
