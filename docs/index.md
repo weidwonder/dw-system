@@ -55,6 +55,7 @@
 - **[PRD 目标用户扮演与价值可行性复核](./spec/2026-12-15-PRD目标用户扮演与价值可行性复核-PRD.md)** — 立项写目标用户卡与产品价值类型、领域假设交用户确认；原型按"目标用户的一天"扮演目标用户；复核自洽轴加业务价值判断，冲突轴加第 7 类"可行性"。
 - **[原型未填批注人姓名醒目提醒 · Lean Change Spec](./spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md)** — 未填姓名时顶栏待填警示态与独立高对比度警示气泡、四个弹窗内就地警示条与弱化态提交按钮点击提醒。
 - **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 安装器默认不忽略 `docs/` 与 `engineering-context/`，补齐 `0.x` SemVer、跨仓依赖四字段与兼容门 `repo_bulk` 反查入口。
+- **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -64,6 +65,7 @@
 - **[依赖仓事实卡 Coding Plan](./plan/2026-09-22-依赖仓事实卡-coding-plan.md)** — 八个垂直切片：读取层与 `origin`、`get-card` 四级、检索标记、体检扩面、缺依赖声明、模板与文档、卡片与账本、全量验证与跨仓实跑。
 - **[执行层补强与体积闸收窄 Coding Plan](./plan/2026-10-08-执行层补强与体积闸收窄-coding-plan.md)** — 四个任务：体积闸、评审门两处、dw-workflow 五处、诊断与合并收尾。
 - **[原型局域网多人批注 · coding plan](./plan/2026-12-04-原型局域网多人批注-coding-plan.md)** — 五个任务：R11 红回路、服务端纯函数与锁、服务与 share/import/wait、页面框架、文档与报告。
+- **[全局 bulk 跨仓触发对齐 Coding Plan](./plan/2026-12-23-dw-system-bulk-global-cli-coding-plan.md)** — 两个任务：更新跨仓触发规范与机器闸断言、同步现行文档与 CHANGELOG。
 
 其余已完成的计划见[归档索引](./index-archive.md)。
 

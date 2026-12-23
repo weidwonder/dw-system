@@ -8,6 +8,7 @@
 ### 不兼容
 
 - `install.mjs --docs-in-git` —— 旧：首次项目级安装未传 `--docs-in-git` 时（交互直接回车与非交互 `--yes` / `--dry-run` / 非 TTY）默认取 `no`，将 `/docs/` 与 `/engineering-context/` 写进 `.gitignore` 标记块；新：默认统一改为 `yes`（交互提示 `[Y/n]`），标记块仅写 `# dw-system:project-docs-in-git=yes` 且不忽略上述两目录（已记录过 `no` 的存量项目重装原样沿用，块外用户自写忽略规则不接管）；迁移：新项目若仍希望本机忽略 `docs/` 与 `engineering-context/`，安装时显式传 `--docs-in-git=no`。
+- `dw-code-facts / dw-workflow 跨仓触发入口` —— 旧：向上探测 `.bulk/scripts/bulk.mjs` 并经 `node <工作区根>/.bulk/scripts/bulk.mjs validate ...` 执行工作区内嵌脚本；新：向上探测包含 `.bulk/config.yaml` 的祖先目录（区分于子仓 `.bulk` 软链）并优先调用全局 `bulk validate --check-upgrade / --upstream-impact`（`PATH` 未配置时可用 `~/.bulk/bin/bulk` 兜底）；迁移：安装全局 `bulk` CLI 以启用跨仓检查，或继续按未安装时的自动单仓降级流程运行。
 
 ### 新增
 
