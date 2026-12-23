@@ -1,11 +1,13 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-23'
 last_confirmed: '2026-12-23'
 authority_refs:
   - 'dw-code-facts §10.2 与 dw-workflow 确认门.md 全局 bulk 跨仓触发入口替换方案'
 ---
+
+> **已归档（2026-12-23）｜lifecycle: merged**：本实施计划全部任务已执行完毕并经三轴代码评审门通过。与现行文档冲突时**以现行为准**，现行口径见 `docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md` 与 `docs/REQUIREMENTS.md`。
 
 # dw-system 全局 bulk 跨仓触发对齐 Coding Plan
 
