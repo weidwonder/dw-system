@@ -6,8 +6,8 @@ last_confirmed: '2026-12-23'
 authority_refs:
   - 'install.mjs：docs/ 与 engineering-context/ 入库决定默认值为 yes（交互回车与非交互 --yes/--dry-run/非 TTY 一致，不再默认写入 .gitignore）'
   - 'dw-code-facts §10.1：0.x 版本含不兼容变更时至少升次版本（不强制跳 1.0.0）'
-  - 'dw-code-facts §10.2 与 dependency.md：跨仓可选四字段（作用域 / 仓库地址 / 目标分支 / 允许版本范围）、放宽跨仓定位元信息来源及可选 repo_bulk 升级检查入口'
-  - 'dw-workflow 确认门.md §兼容取舍确认门：可选 repo_bulk 跨仓下游反查触发入口与无 repo_bulk 单仓降级'
+  - 'dw-code-facts §10.2 与 dependency.md：跨仓可选四字段（作用域 / 仓库地址 / 目标分支 / 允许版本范围）与放宽跨仓定位元信息来源（升级检查触发入口口径已移交 docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md）'
+  - 'dw-workflow 确认门.md §兼容取舍确认门：下游锁定版本与依赖接口纳入兼容清单的业务范围（跨仓触发与降级入口口径已移交 docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md）'
 ---
 
 # dw-system_技术 Spec — repo_bulk 协同适配与文档默认入库

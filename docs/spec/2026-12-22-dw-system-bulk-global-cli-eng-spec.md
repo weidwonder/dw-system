@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-23'
 authority_refs:
   - 'dw-code-facts §10.2 与 dw-workflow 确认门.md §兼容取舍确认门：跨仓触发统一改为向上探测 .bulk/config.yaml 并优先调用全局 bulk 命令（~/.bulk/bin/bulk 兜底），未安装或报错自动降级单仓流程'
 ---
@@ -46,7 +46,7 @@ authority_refs:
 - **既有系统清单**：
   - `dw-system/skills/dw-code-facts/references/代码事实纪律.md:173-186` — 更新探测标识与 `bulk` 调用命令。
   - `dw-system/skills/dw-workflow/references/确认门.md:10` — 更新探测标识与 `bulk` 调用命令。
-  - `test/change-awareness.test.mjs:184-198` — 同步断言口径。
+  - `test/change-awareness.test.mjs:183-206` — 同步断言口径。
 
 ### 1.1 功能需求
 

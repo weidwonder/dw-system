@@ -54,7 +54,7 @@
 - **[原型按屏列目录与取内容 · Lean Change Spec](./spec/2026-12-09-原型按屏列目录与取内容-lean-change-spec.md)** — `preview.mjs screens` 每屏一行列目录，`extract --screen <序号|屏名>` 只取一屏。
 - **[PRD 目标用户扮演与价值可行性复核](./spec/2026-12-15-PRD目标用户扮演与价值可行性复核-PRD.md)** — 立项写目标用户卡与产品价值类型、领域假设交用户确认；原型按"目标用户的一天"扮演目标用户；复核自洽轴加业务价值判断，冲突轴加第 7 类"可行性"。
 - **[原型未填批注人姓名醒目提醒 · Lean Change Spec](./spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md)** — 未填姓名时顶栏待填警示态与独立高对比度警示气泡、四个弹窗内就地警示条与弱化态提交按钮点击提醒。
-- **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 安装器默认不忽略 `docs/` 与 `engineering-context/`，补齐 `0.x` SemVer、跨仓依赖四字段与兼容门 `repo_bulk` 反查入口。
+- **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 默认不忽略 `docs/` 与 `engineering-context/`，补 `0.x` SemVer 与跨仓依赖四字段；跨仓触发入口见[全局 bulk 对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)。
 - **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
 
 ## 进行中的计划（`docs/plan/`）
