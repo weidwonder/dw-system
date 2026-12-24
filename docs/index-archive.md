@@ -43,3 +43,4 @@
 | [docs 与工程上下文是否入库](./spec/2026-08-30-安装器询问docs与工程上下文入库-lean-change-spec.md) | superseded | 默认值改为入库，被 [repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md) 取代 |
 | [repo_bulk 协同适配 Coding Plan](./plan/2026-12-22-dw-system-repo-bulk-compat-coding-plan.md) | merged | 任务已全部执行并通过五轴评审，现行口径见 [repo_bulk 协同适配 eng-spec](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md) 与 `REQUIREMENTS.md` |
 | [全局 bulk 跨仓触发对齐 Coding Plan](./plan/2026-12-23-dw-system-bulk-global-cli-coding-plan.md) | merged | 任务已全部执行并通过三轴评审，现行口径见 [全局 bulk 对齐 eng-spec](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md) 与 `REQUIREMENTS.md` |
+| [dw-prd-human · Coding Plan](./plan/2026-12-24-dw-prd-human-coding-plan.md) | merged | 任务已全部执行并通过五轴三轮评审，现行口径见 [人读版 PRD 技能与 Word 导出 eng-spec](./spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md) 与 `REQUIREMENTS.md` |

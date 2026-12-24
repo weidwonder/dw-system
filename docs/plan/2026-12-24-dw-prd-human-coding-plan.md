@@ -1,11 +1,13 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-24'
 last_confirmed: '2026-12-24'
 authority_refs:
   - 'dw-prd-human 实施计划接口契约：export-docx.mjs、lib/markdown.mjs、lib/render.mjs、lib/docx.mjs 的导出函数签名与测试覆盖顺序'
 ---
+
+> **已归档（2026-12-24）｜lifecycle: merged**：本实施计划全部任务已执行完毕并经五轴三轮代码评审门通过。与现行文档冲突时**以现行为准**，现行口径见 `docs/spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md` 与 `docs/REQUIREMENTS.md`。
 
 # dw-prd-human Coding Plan
 
@@ -146,7 +148,7 @@ authority_refs:
 - [x] 全仓 `node --test test/*.test.mjs` 全绿
 - [x] `ctx lint-cards` 零新增违规通过（`ctx probe` 门禁自检通过、本仓存量占位呈预期 `NO-PROBE`）
 - [x] 隔离安装验证与端到端 `.docx` 导出（含真实原型截屏与流程图）验证通过
-- [ ] 进入 `dw-review-gate` 完整评审门（规范、忠实、残留、文档、skill 原则五轴）
+- [x] 进入 `dw-review-gate` 完整评审门（规范、忠实、残留、文档、skill 原则五轴）
 
 ## Risks and Mitigations
 
@@ -164,10 +166,10 @@ authority_refs:
 
 ## 完成与自动合并
 
-- [ ] **代码评审门通过**：规范、忠实、残留、文档、skill 原则五轴报告齐全，P0/P1 已清零
-- [ ] **需求覆盖核销**：`FR-001` 至 `FR-012` 全部由 Task 1–5 覆盖
-- [ ] 替换清单已核销
-- [ ] 全量测试、`ctx lint-cards` 零新增违规、安装实测通过
-- [ ] 任务分支吸收最新 `main` 并重新验证
-- [ ] worktree 状态干净、全部提交已落盘
-- [ ] 按 `merge-gate="direct"` 本地非快进合并到 `main`，更新 `reviewed-through` tag，运行合并后验证并按清理判据收尾
+- [x] **代码评审门通过**：规范、忠实、残留、文档、skill 原则五轴报告齐全，P0/P1 已清零
+- [x] **需求覆盖核销**：`FR-001` 至 `FR-012` 全部由 Task 1–5 覆盖
+- [x] 替换清单已核销
+- [x] 全量测试、`ctx lint-cards` 零新增违规、安装实测通过
+- [x] 任务分支吸收最新 `main` 并重新验证
+- [x] worktree 状态干净、全部提交已落盘
+- [x] 按 `merge-gate="direct"` 本地非快进合并到 `main`，更新 `reviewed-through` tag，运行合并后验证并按清理判据收尾
