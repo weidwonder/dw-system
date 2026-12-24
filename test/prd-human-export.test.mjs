@@ -8,7 +8,7 @@
 //    并核验原原型零改动、--assets-dir 纯净无临时件、默认临时目录自动清理）。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 import { checkMarkdown, parseMarkdown } from '../dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs'
-import { extractPrototypeScreens, findBrowser, findMmdc, needsWinShell, readImageSize } from '../dw-system/skills/dw-prd-human/scripts/lib/render.mjs'
+import { buildWinCmdLine, extractPrototypeScreens, findBrowser, findMmdc, needsWinShell, readImageSize } from '../dw-system/skills/dw-prd-human/scripts/lib/render.mjs'
 import { buildDocx, crc32, createZip, scaleImageEmu, xmlEscape } from '../dw-system/skills/dw-prd-human/scripts/lib/docx.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -130,14 +130,28 @@ test('scaleImageEmu 等比缩放宽扁图、细长图与极小图不破坏纵横
   assert.equal(tiny.cx, tiny.cy)
 })
 
-test('needsWinShell 仅在 Windows 下对 .cmd/.bat/裸命令开启 shell，对 .exe 与非 Windows 保持直启', () => {
+test('needsWinShell 与 buildWinCmdLine 正确处理 Windows .cmd/.bat 及含空格路径引号转义', () => {
   assert.equal(needsWinShell('mmdc.cmd', 'win32'), true)
-  assert.equal(needsWinShell('C:\\Users\\a\\.local\\tools\\mermaid-cli\\node_modules\\.bin\\mmdc.cmd', 'win32'), true)
+  assert.equal(needsWinShell('C:\\Users\\Li Wei\\.local\\tools\\mermaid-cli\\node_modules\\.bin\\mmdc.cmd', 'win32'), true)
   assert.equal(needsWinShell('script.BAT', 'win32'), true)
   assert.equal(needsWinShell('mmdc', 'win32'), true)
   assert.equal(needsWinShell('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'win32'), false)
   assert.equal(needsWinShell('/usr/local/bin/mmdc', 'darwin'), false)
   assert.equal(needsWinShell('mmdc.cmd', 'linux'), false)
+
+  const cmdLine = buildWinCmdLine(
+    'C:\\Users\\Li Wei\\.local\\tools\\mermaid-cli\\node_modules\\.bin\\mmdc.cmd',
+    ['-i', 'C:\\Users\\Li Wei\\AppData\\Local\\Temp\\flow 1.mmd', '-o', 'C:\\My Docs\\out.png', '-b', 'white'],
+  )
+  assert.equal(
+    cmdLine,
+    '""C:\\Users\\Li Wei\\.local\\tools\\mermaid-cli\\node_modules\\.bin\\mmdc.cmd" -i "C:\\Users\\Li Wei\\AppData\\Local\\Temp\\flow 1.mmd" -o "C:\\My Docs\\out.png" -b white"',
+  )
+  // 末尾带反斜杠的含空格路径须翻倍反斜杠，避免转义闭合引号
+  assert.equal(
+    buildWinCmdLine('mmdc.cmd', ['C:\\My Dir\\']),
+    '"mmdc.cmd "C:\\My Dir\\\\""',
+  )
 })
 
 // ── 2. Markdown 解析与 --check 机检 ────────────────────────────────────────
@@ -324,7 +338,7 @@ test('buildDocx 产出符合 ECMA-376 顺序的 ZIP/OOXML，包含混合嵌套�
 1. 第二组应重新从 1 开始
 2. 第二组第二条
 
-> 注意：这是警示引用块。
+> 注意：这是警示引用块，内含 \`inline_code\` 与 [警示外链](https://example.com) 用于核验单 color 约束。
 
 ![本地图](./ok.png)
 
@@ -678,18 +692,22 @@ flowchart LR
       'click="#openBtn" 前后截屏字节完全相同，说明交互点击未生效',
     )
 
-    // 6. 验证请求不存在状态时降级为 prototype_state_not_found 而非静默截默认态
+    // 6. 验证请求不存在状态时降级为 prototype_state_not_found，且使用私有临时目录避免并发测试竞态
     const badStateMd = path.join(dir, 'bad-state.md')
     const badStateDocx = path.join(dir, 'bad-state.docx')
+    const isolatedTmp = path.join(dir, 'isolated-tmp')
+    mkdirSync(isolatedTmp)
     writeFileSync(badStateMd, '# 状态降级测试\n\n<!-- proto: screen="批量抽样" state="no-such-state" -->\n')
-    const tmpBefore = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('dw-prd-human-')))
-    const expBadState = runNode(exportScript, [badStateMd, '-o', badStateDocx, '--prototype', protoPath, '--json'])
+    const expBadState = runNode(
+      exportScript,
+      [badStateMd, '-o', badStateDocx, '--prototype', protoPath, '--json'],
+      { env: { ...process.env, TMPDIR: isolatedTmp, TEMP: isolatedTmp, TMP: isolatedTmp } },
+    )
     assert.equal(expBadState.status, 0, expBadState.stderr)
     const badStateJson = JSON.parse(expBadState.stdout)
     assert.deepEqual(badStateJson.fallbacks.map((f) => f.reason), ['prototype_state_not_found'])
 
     // 7. 验证未传 --assets-dir 时临时目录全部清理、不泄漏
-    const tmpAfter = readdirSync(tmpdir()).filter((n) => n.startsWith('dw-prd-human-') && !tmpBefore.has(n))
-    assert.deepEqual(tmpAfter, [], `未传 --assets-dir 导出后泄漏了临时目录：${tmpAfter.join(', ')}`)
+    assert.deepEqual(readdirSync(isolatedTmp), [], '未传 --assets-dir 导出后在私有临时目录中残留了临时文件')
   })
 })

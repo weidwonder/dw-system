@@ -5,7 +5,7 @@ description: "AI 协助产出面向 AI 全自动开发的 PRD。当用户要写/
 
 # dw-prd
 
-把一段零散需求或一个 Issue 批量澄清后写成结构完备、非目标够硬、验收可判定的 PRD。北极星形状是 brownfield 变更 PRD（`assets/templates/change-prd.md`）。`dw-workflow` 从"已有 PRD"起步，本 skill 负责产出那份 PRD；技术方案、Overview、spec 与代码归 `dw-workflow`，业务口径由用户拍板，本 skill 只给推荐。按 RFC 2119 解释规范词。
+把一段零散需求或一个 Issue 批量澄清后写成结构完备、非目标够硬、验收可判定的 PRD。北极星形状是 brownfield 变更 PRD（`assets/templates/change-prd.md`）。`dw-workflow` 从"已有 PRD"起步，本 skill 负责产出那份面向 AI 开发的 PRD；技术方案、Overview、spec 与代码归 `dw-workflow`，面向人类研发评审与 Word 导出的人读版 PRD 归 `dw-prd-human`，业务口径由用户拍板，本 skill 只给推荐。按 RFC 2119 解释规范词。
 
 ## 读取条件
 

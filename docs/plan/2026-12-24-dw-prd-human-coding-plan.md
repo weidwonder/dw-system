@@ -22,7 +22,7 @@ authority_refs:
 
 ### Task 1：Markdown 解析与机检模块（`lib/markdown.mjs`）
 
-**Slice:** 打通人读 PRD Markdown 源稿到 AST 解析以及 `--check` 全部 9 类静态校验规则，并跑通独立单元测试。 ｜ **依赖：** 无
+**Slice:** 打通人读 PRD Markdown 源稿到 AST 解析以及 `--check` 全部静态机检规则（9 类错误与 3 类警告），并跑通独立单元测试。 ｜ **依赖：** 无
 
 **满足:** `FR-007`
 
@@ -119,7 +119,7 @@ authority_refs:
 
 ### Task 5：文档、代码事实层卡片与变更日志同步
 
-**Slice:** 刷新仓库说明、需求真相源、索引、代码事实层与 `CHANGELOG.md`，确保 `ctx lint-cards`、`ctx probe` 与全仓测试零失败，做好进入代码评审门准备。 ｜ **依赖：** Task 4 全量测试通过
+**Slice:** 刷新仓库说明、需求真相源、索引、代码事实层与 `CHANGELOG.md`，确保 `ctx lint-cards` 零新增违规、`ctx probe` 门禁自检通过与全仓测试全绿，做好进入代码评审门准备。 ｜ **依赖：** Task 4 全量测试通过
 
 **满足:** `FR-011`
 

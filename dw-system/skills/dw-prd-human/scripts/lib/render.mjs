@@ -71,8 +71,8 @@ export function readImageSize(buf) {
 
 /**
  * 跨平台执行子进程：Windows 上 Node >=20.12 直接 spawn `.cmd`/`.bat` 必报 EINVAL，
- * 因此对 `.cmd`/`.bat` 与无后缀裸命令启用 `shell: true`，而对 `.exe` 绝对路径保持 `shell: false`
- * 以避免 `Program Files` 空格被拆开。
+ * 因此对 `.cmd`/`.bat` 与无后缀裸命令经 `cmd.exe /d /s /c` + 显式引号转义执行，
+ * 而对 `.exe` 绝对路径保持 `shell: false` 直启，彻底避免含空格路径被拆断及 Node DEP0190 告警。
  */
 export function needsWinShell(bin, platform = process.platform) {
   if (platform !== 'win32') return false
@@ -80,10 +80,35 @@ export function needsWinShell(bin, platform = process.platform) {
   return !/[\\/]/.test(bin) && !/\.exe$/i.test(bin)
 }
 
+function quoteWinCmdArg(arg) {
+  const s = String(arg ?? '')
+  if (s === '') return '""'
+  if (!/[\s"&|<>^()%!]/.test(s)) return s
+  // Windows CRT 规则：双引号前的反斜杠须成对转义，末尾反斜杠在闭合引号前同样翻倍
+  const escaped = s
+    .replace(/(\\*)"/g, '$1$1\\"')
+    .replace(/(\\+)$/, '$1$1')
+  return `"${escaped}"`
+}
+
+/** 构造供 `cmd.exe /d /s /c`（配合 windowsVerbatimArguments: true）安全执行的完整命令行串。 */
+export function buildWinCmdLine(bin, args = []) {
+  const inner = [quoteWinCmdArg(bin), ...args.map(quoteWinCmdArg)].join(' ')
+  return `"${inner}"`
+}
+
 function spawnExternal(bin, args, opts = {}) {
+  if (needsWinShell(bin)) {
+    const comspec = process.env.ComSpec || 'cmd.exe'
+    return spawnSync(comspec, ['/d', '/s', '/c', buildWinCmdLine(bin, args)], {
+      encoding: 'utf8',
+      windowsVerbatimArguments: true,
+      ...opts,
+    })
+  }
   return spawnSync(bin, args, {
     encoding: 'utf8',
-    shell: needsWinShell(bin),
+    shell: false,
     ...opts,
   })
 }
@@ -246,11 +271,15 @@ main.stage { margin: 0 !important; padding: 0 !important; max-width: none !impor
     if (typeof window.setScreenState === 'function') {
       try { window.setScreenState(screen, screenCls); } catch (_) {}
     }
-    // 若为自定义状态名或容器无内置切换脚本，回退到显式切换并保持 flex 布局
+    // 若为自定义状态名或容器无内置切换脚本，回退到显式切换并保持与 structure.css 一致的竖排 flex 布局
     if (window.getComputedStyle(matchedEl).display === 'none') {
       for (var j = 0; j < layers.length; j++) {
         if (layers[j] === matchedEl) {
           layers[j].style.setProperty('display', 'flex', 'important');
+          layers[j].style.setProperty('flex-direction', 'column', 'important');
+          layers[j].style.setProperty('gap', '16px', 'important');
+          layers[j].style.setProperty('flex', '1 1 auto', 'important');
+          layers[j].style.setProperty('min-height', '0', 'important');
         } else {
           layers[j].style.setProperty('display', 'none', 'important');
         }
@@ -408,7 +437,15 @@ export function captureProtoShot(spec, options) {
     explicitH: spec.height || 0,
   })
   const tmpHtml = path.join(workDir, `capture-${path.basename(outFile, '.png')}.html`)
-  writeFileSync(tmpHtml, prepHtml, 'utf8')
+  try {
+    writeFileSync(tmpHtml, prepHtml, 'utf8')
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'browser_render_failed',
+      hint: `无法写入临时截屏页面（${tmpHtml}）：${err.message}`,
+    }
+  }
   const targetUrl = pathToFileURL(tmpHtml).href
 
   let winW = spec.width || (defaultDesktop ? 1440 : 420)
@@ -462,7 +499,16 @@ export function captureProtoShot(spec, options) {
     }
   }
 
-  const buffer = readFileSync(outFile)
+  let buffer
+  try {
+    buffer = readFileSync(outFile)
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'browser_render_failed',
+      hint: `无法读取浏览器截屏产物（${outFile}）：${err.message}`,
+    }
+  }
   const meta = readImageSize(buffer)
   if (!meta) {
     return {
@@ -490,18 +536,25 @@ export function renderMermaid(code, options) {
   }
   const baseName = path.basename(outFile, '.png')
   const srcFile = path.join(workDir, `mermaid-${baseName}.mmd`)
-  writeFileSync(srcFile, String(code || ''), 'utf8')
-
   const args = ['-i', srcFile, '-o', outFile, '-s', '2', '-b', 'white']
   const env = { ...process.env }
-  if (browserBin) {
-    const pupCfg = path.join(workDir, `puppeteer-${baseName}.json`)
-    writeFileSync(pupCfg, JSON.stringify({
-      executablePath: browserBin,
-      args: ['--no-sandbox', '--disable-gpu'],
-    }), 'utf8')
-    args.push('-p', pupCfg)
-    env.PUPPETEER_EXECUTABLE_PATH = browserBin
+  try {
+    writeFileSync(srcFile, String(code || ''), 'utf8')
+    if (browserBin) {
+      const pupCfg = path.join(workDir, `puppeteer-${baseName}.json`)
+      writeFileSync(pupCfg, JSON.stringify({
+        executablePath: browserBin,
+        args: ['--no-sandbox', '--disable-gpu'],
+      }), 'utf8')
+      args.push('-p', pupCfg)
+      env.PUPPETEER_EXECUTABLE_PATH = browserBin
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'mmdc_render_failed',
+      hint: `无法写入 Mermaid 临时文件（${err.message}）`,
+    }
   }
 
   const r = spawnExternal(
@@ -518,7 +571,16 @@ export function renderMermaid(code, options) {
     }
   }
 
-  const buffer = readFileSync(outFile)
+  let buffer
+  try {
+    buffer = readFileSync(outFile)
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'mmdc_render_failed',
+      hint: `无法读取 Mermaid 渲染产物（${outFile}）：${err.message}`,
+    }
+  }
   const meta = readImageSize(buffer)
   if (!meta) {
     return {

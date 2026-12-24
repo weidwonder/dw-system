@@ -189,7 +189,7 @@ flowchart TD
 | `--assets-dir <dir>` | 可选；默认使用任务内临时目录并在结束时清理 | 显式传入时将渲染生成的 PNG 持久化保存到该目录 |
 | `--no-render` | 布尔开关；默认 `false` | 跳过所有外部渲染（不启动浏览器、不调用 `mmdc`），配图指令与 Mermaid 全部降级为占位卡片 |
 | `--chrome <path>` | 可选 | 显式指定 Chromium 系浏览器路径（优先级：`--chrome` > `process.env.CHROME_BIN` > 平台候选路径探测） |
-| `--mmdc <path>` | 可选 | 显式指定 `mmdc` 路径（优先级：`--mmdc` > `process.env.MMDC_BIN` > PATH 中的 `mmdc`） |
+| `--mmdc <path>` | 可选 | 显式指定 `mmdc` 路径（优先级：`--mmdc` > `process.env.MMDC_BIN` > PATH 中的 `mmdc` > `~/.local/tools/mermaid-cli/node_modules/.bin/mmdc`） |
 | `--check` | 布尔开关；默认 `false` | 仅校验源稿不写 `.docx`；有 error 退出码 `1`，否则退出码 `0` |
 | `--json` | 布尔开关；默认 `false` | 标准输出打印单段合法 JSON 摘要，便于脚本与测试消费 |
 | `-h, --help` | 布尔开关 | 打印帮助信息并退出码 `0` |
@@ -203,10 +203,10 @@ flowchart TD
 | `scripts/lib/markdown.mjs` | `parseMarkdown(text)` | `(string) -> { title, blocks, headings, tableCaptions, directiveErrors, unclosedFence }` |
 | `scripts/lib/markdown.mjs` | `checkMarkdown(parsed, options)` | `(parsed, { inputDir, prototypePath?, prototypeHtml? }) -> { ok, errors, warnings, stats }` |
 | `scripts/lib/markdown.mjs` | `extractPrototypeScreens(html)`、`matchScreenState(states, wanted)` | 从容器原型解析屏目录与状态，并匹配状态类名（`lib/render.mjs` 同步再导出 `extractPrototypeScreens`） |
-| `scripts/lib/render.mjs` | `findBrowser(explicitPath?)`、`findMmdc(explicitPath?)`、`needsWinShell(bin, platform?)` | 跨平台探测 Chromium 与 `mmdc`（含 `~/.local/tools/mermaid-cli`），及 Windows `.cmd`/`.bat`/裸命令 shell 判定 |
+| `scripts/lib/render.mjs` | `findBrowser(explicitPath?)`、`findMmdc(explicitPath?)`、`needsWinShell(bin, platform?)`、`buildWinCmdLine(bin, args)` | 跨平台探测 Chromium 与 `mmdc`（含 `~/.local/tools/mermaid-cli`），及 Windows `.cmd`/`.bat`/裸命令安全引号命令行构造 |
 | `scripts/lib/render.mjs` | `readImageSize(buffer)` | `(Buffer) -> { width, height, ext, mime } \| null`（支持 PNG / JPEG / GIF） |
-| `scripts/lib/render.mjs` | `captureProtoShot(spec, options)` | `(spec, options) -> { ok: true, file, buffer, width, height } \| { ok: false, reason, hint }`（同步 `spawnSync`） |
-| `scripts/lib/render.mjs` | `renderMermaid(code, options)` | `(code, options) -> { ok: true, file, buffer, width, height } \| { ok: false, reason, hint }`（同步 `spawnSync`） |
+| `scripts/lib/render.mjs` | `captureProtoShot(spec, options)` | `(spec, options) -> { ok: true, file, buffer, width, height, ext } \| { ok: false, reason, hint }`（同步 `spawnSync`） |
+| `scripts/lib/render.mjs` | `renderMermaid(code, options)` | `(code, options) -> { ok: true, file, buffer, width, height, ext } \| { ok: false, reason, hint }`（同步 `spawnSync`） |
 | `scripts/lib/docx.mjs` | `crc32(buf)`、`createZip(entries)`、`scaleImageEmu(...)` | CRC32、PKZIP 打包与等比图片尺寸换算 |
 | `scripts/lib/docx.mjs` | `buildDocx(model)` | `({ title, blocks, resolvedAssets }) -> Buffer`（标准 `.docx` 字节流） |
 | `scripts/export-docx.mjs` | `exportDocx(options)`、`runCli(argv)` | 编程调用入口与 CLI 入口，导入模块本身不产生副作用 |

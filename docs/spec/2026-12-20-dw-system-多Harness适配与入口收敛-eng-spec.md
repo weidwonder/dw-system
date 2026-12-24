@@ -1,6 +1,6 @@
 ---
 lifecycle: active
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-12-24'
 authority_refs:
   - 'install.mjs#HARNESS_TARGETS 与 userSkillDirs：多 Harness 全局目标表（agy / codex / zcode / opencode / workbuddy）与 --targets 选项'
   - 'install.mjs#main 与 installGlobal：项目级单目录 .agents/skills/、AGENTS.md 主入口 + 已存在 GEMINI.md 同步、移除 --shared 与单工具插件禁用'
