@@ -7,6 +7,18 @@
 
 ### 不兼容
 
+### 新增
+
+### 变更
+
+### 修复
+
+### 内部
+
+## 5.1.0 — 2026-12-24
+
+### 不兼容
+
 - `install.mjs --docs-in-git` —— 旧：首次项目级安装未传 `--docs-in-git` 时（交互直接回车与非交互 `--yes` / `--dry-run` / 非 TTY）默认取 `no`，将 `/docs/` 与 `/engineering-context/` 写进 `.gitignore` 标记块；新：默认统一改为 `yes`（交互提示 `[Y/n]`），标记块仅写 `# dw-system:project-docs-in-git=yes` 且不忽略上述两目录（已记录过 `no` 的存量项目重装原样沿用，块外用户自写忽略规则不接管）；迁移：新项目若仍希望本机忽略 `docs/` 与 `engineering-context/`，安装时显式传 `--docs-in-git=no`。
 - `dw-code-facts / dw-workflow 跨仓触发入口` —— 旧：向上探测 `.bulk/scripts/bulk.mjs` 并经 `node <工作区根>/.bulk/scripts/bulk.mjs validate ...` 执行工作区内嵌脚本；新：向上探测包含 `.bulk/config.yaml` 的祖先目录（区分于子仓 `.bulk` 软链）并优先调用全局 `bulk validate --check-upgrade / --upstream-impact`（`PATH` 未配置时可用 `~/.bulk/bin/bulk`，Windows 为 `%USERPROFILE%\.bulk\bin\bulk.cmd` 兜底）；迁移：安装全局 `bulk` CLI 以启用跨仓检查，或继续按未安装时的自动单仓降级流程运行。
 
@@ -18,10 +30,6 @@
 
 - `dw-code-facts` 变更感知规则与依赖声明（`代码事实纪律.md` §10.1 / §10.2、`dependency.md`、`ctx` `DEPENDENCIES_README_STUB`） —— §10.1 明确 `0.x` 版本含 `不兼容` 变更时至少升次版本（不强制跳 `1.0.0`），`1.x+` 含 `不兼容` 升主版本；§10.2 与模板/脚手架保留最小五项向后兼容，增补可选跨仓元信息四字段（`作用域`、`仓库地址` 禁明文凭据、`目标分支`、`允许版本范围`），放宽可选跨仓元信息可取自集群登记表或 `repo_bulk` 约定，并补充 `repo_bulk` 存在时（向上探测 `.bulk/config.yaml`）的全局 `bulk validate --check-upgrade` 升级检查入口（`~/.bulk/bin/bulk` / Windows `%USERPROFILE%\.bulk\bin\bulk.cmd` 兜底）及未接入或 `bulk` 未安装/不可用自动降级。
 - `dw-workflow` 兼容取舍确认门（`确认门.md` §兼容取舍确认门） —— 列清单阶段增补跨仓下游反查入口：当仓库位于 `repo_bulk` 工作区（向上探测 `.bulk/config.yaml`）时，SHOULD 运行全局 `bulk validate --upstream-impact`（`~/.bulk/bin/bulk` / Windows `%USERPROFILE%\.bulk\bin\bulk.cmd` 兜底）反查全部作用域内受影响下游（锁定版本与依赖接口）纳入清单；未接入 `repo_bulk` 或 `bulk` 未安装/不可用时自动降级为单仓盘点并区分留痕注明。
-
-### 修复
-
-### 内部
 
 ## 5.0.0 — 2026-12-20
 
