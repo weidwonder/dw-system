@@ -2,7 +2,7 @@
 // 人读版 PRD 导出与结构机检工具（dw-prd-human，零第三方依赖）。
 // 用法：node export-docx.mjs --help
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -471,7 +471,16 @@ export function runCli(argv = process.argv.slice(2)) {
   return res.exitCode
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) {
+function isDirectEntry() {
+  if (!process.argv[1]) return false
+  const selfPath = fileURLToPath(import.meta.url)
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(selfPath)
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(selfPath)
+  }
+}
+
+if (isDirectEntry()) {
   process.exitCode = runCli()
 }

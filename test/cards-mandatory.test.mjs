@@ -96,7 +96,7 @@ test('skills/ 下 markdown 里的相对链接都指向真实存在的文件', ()
 })
 
 const SKILLS = [
-  'dw-workflow', 'dw-prd', 'dw-review-gate', 'dw-doc-governance',
+  'dw-workflow', 'dw-prd', 'dw-prd-human', 'dw-review-gate', 'dw-doc-governance',
   'dw-code-facts', 'dw-bug-diagnosis', 'dw-worktree', 'dw-prose',
 ]
 

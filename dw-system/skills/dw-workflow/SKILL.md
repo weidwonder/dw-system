@@ -1,6 +1,6 @@
 ---
 name: dw-workflow
-description: "AI 辅助开发主流程：从已有 PRD 起步做需求落地、分流（Triage）、Overview、技术 spec、coding plan、测试方案、测试资产，或提到'开发流程 / 用 AI 把需求做成代码 / 走一下流程'时用；兼容取舍拍板、spec 过稿、改 skill / 技能文档、首次初始化项目、扫描 rules/skills/agents 冲突时同样用。它定两条总纲与步骤顺序，每道门的判据在各自的 skill：评审用 dw-review-gate，建 worktree 与合并用 dw-worktree，查代码事实用 dw-code-facts，修 bug 用 dw-bug-diagnosis，文档去留用 dw-doc-governance，文字怎么写用 dw-prose。从零产 PRD 用 dw-prd。"
+description: "AI 辅助开发主流程：从已有 PRD 起步做需求落地、分流（Triage）、Overview、技术 spec、coding plan、测试方案、测试资产，或提到'开发流程 / 用 AI 把需求做成代码 / 走一下流程'时用；兼容取舍拍板、spec 过稿、改 skill / 技能文档、首次初始化项目、扫描 rules/skills/agents 冲突时同样用。它定两条总纲与步骤顺序，每道门的判据在各自的 skill：评审用 dw-review-gate，建 worktree 与合并用 dw-worktree，查代码事实用 dw-code-facts，修 bug 用 dw-bug-diagnosis，文档去留用 dw-doc-governance，文字怎么写用 dw-prose。从零产 AI 开发版 PRD 用 dw-prd，产面向人类研发团队阅读与 Word 导出的 PRD 用 dw-prd-human。"
 ---
 
 # dw-workflow：总纲、路由与步骤顺序
@@ -32,6 +32,7 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 | 查重、红回路、可证伪假设、防回归 | `dw-bug-diagnosis` |
 | 一段文字该写什么、该删什么 | `dw-prose` |
 | 从零产 PRD、UI 原型与批注 | `dw-prd` |
+| 面向人类阅读与研发评审的 PRD、五段式模板与 Word 导出 | `dw-prd-human` |
 | 体积上限的数值 | 本体系仓库的 `test/doc-budgets.json` |
 
 目标项目自己的产物（需求真相源、索引、spec、卡片）各放什么，见 `dw-doc-governance` 的 `文档治理.md` §归属表。
@@ -80,7 +81,8 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 | 写 spec 要登记被取代物；改动落盘后要过代码评审门 | `dw-review-gate` |
 | 给文档定目录与命名、判去留、归档、往需求真相源或 TODO 写东西、立决策记录 | `dw-doc-governance` |
 | 写或精简规范文本、注释、卡片、提示词 | `dw-prose` |
-| 需求还没有 PRD，要从零产出 | `dw-prd` |
+| 需求还没有 PRD，要从零产出（面向 AI 全自动开发） | `dw-prd` |
+| 要产出面向人类阅读与研发评审的 PRD（含 Word 导出） | `dw-prd-human` |
 | 新建或改动 skill | `skill-principle`（伴生 skill） |
 
 被加载的 skill 未能按名字唤起时，直接读与本 skill 同级的 `<skill 名>/SKILL.md`。
