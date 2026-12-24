@@ -10,9 +10,9 @@
 
 一套 AI 辅助开发方法的**分发包**，不是应用。交付四样东西：
 
-- **八个 skill**（`dw-system/skills/`，Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等通用）：`dw-workflow`（总纲、路由、分流、步骤顺序、确认门）、`dw-prd`（从零产 PRD 与 UI 原型）、`dw-review-gate`（代码评审门）、`dw-doc-governance`（文档放哪、活多久）、`dw-code-facts`（代码事实层与 `ctx`）、`dw-bug-diagnosis`（红回路）、`dw-worktree`（隔离门与合并门）、`dw-prose`（文字怎么写）。
+- **九个 skill**（`dw-system/skills/`，Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等通用）：`dw-workflow`（总纲、路由、分流、步骤顺序、确认门）、`dw-prd`（面向 AI 开发的 PRD 与 UI 原型）、`dw-prd-human`（面向人类阅读与研发评审的五段式 PRD 与 Word 导出）、`dw-review-gate`（代码评审门）、`dw-doc-governance`（文档放哪、活多久）、`dw-code-facts`（代码事实层与 `ctx`）、`dw-bug-diagnosis`（红回路）、`dw-worktree`（隔离门与合并门）、`dw-prose`（文字怎么写）。
 - **`ctx`**：零依赖 Node CLI，查目标项目的 `engineering-context/`。源码在 `dw-system/skills/dw-code-facts/scripts/ctx/`。
-- **`preview.mjs`**：`dw-prd` 的原型工具，源码在 `dw-system/skills/dw-prd/scripts/`。
+- **`preview.mjs` 与 `export-docx.mjs`**：`dw-prd` 的原型工具（`dw-system/skills/dw-prd/scripts/`）与 `dw-prd-human` 的 Markdown 机检及 Word 导出工具（`dw-system/skills/dw-prd-human/scripts/`）。
 - **`install.mjs`**：把上面几样装进目标项目的 `.agents/skills/`，写标记块，迁移旧版残留；带 `--global` 时改装进本机所选工具的全局 skills 目录（默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可用 `--targets` 扩展），不碰任何项目。
 
 没有 build 步骤、没有 lint 配置、没有 npm 运行时依赖：纯 Node.js ESM（≥20）加 markdown。
@@ -63,7 +63,7 @@ dw-system/
   VERSION                   当前版本；安装器默认按它取同名 tag
   migrations/<版本>.md      升级到该版本的迁移指南，安装器升级时打印
   skills/<skill>/           SKILL.md + references/ + assets/ + scripts/
-test/                       机器闸与安装器、ctx、preview 的测试；不随 skill 分发
+test/                       机器闸与安装器、ctx、preview、export-docx 的测试；不随 skill 分发
 docs/                       本仓库自己的需求真相源、TODO、spec / plan / report、决策记录
 engineering-context/        本仓库自己的代码事实层
 ```
@@ -77,9 +77,9 @@ engineering-context/        本仓库自己的代码事实层
 - **旧名字**（`ai-dev-system`、`ai-dev-workflow`、`ai-prd`）只许出现在 `install.mjs` 的 `LEGACY` 表、迁移指南、CHANGELOG 既有条目与历史文档里；skills 树里只许一处——`dw-workflow/SKILL.md` 路由表里识别 3.0 之前安装的那一行（`test/installer-legacy-upgrade.test.mjs` 守）。移除这项兼容时删那一行与 `LEGACY` 表即可。
 - **历史文档不回改**：`docs/spec`、`docs/plan`、`docs/report` 的存量文档、`dw-system/migrations/` 既有指南、`CHANGELOG.md` 既有条目，记录的是当时的事实。口径失准的按 `dw-doc-governance` 归档，MUST NOT 改写成现在的说法。
 - **兼容取舍每次由拍板人定**，AI MUST NOT 默认向后兼容，也 MUST NOT 默认不兼容。
-- **跨平台**：安装器与两个 CLI 在 macOS、Linux、Windows 上都要能跑。路径比较前统一成正斜杠；MUST NOT 依赖 shell 特性；符号链接只读链接字符串、不解引用后再删除。
-- **零依赖**：`ctx`、`preview.mjs`、`install.mjs` MUST NOT 引入第三方 npm 依赖。
-- **写方案与写代码守 YAGNI / KISS / DRY / LoD**（`dw-system/skills/dw-workflow/references/实现纪律.md` §设计原则）：没有需求对应的抽象、开关、配置项不写；两个 CLI 与安装器尤其如此。
+- **跨平台**：安装器与三个 CLI 在 macOS、Linux、Windows 上都要能跑。路径比较前统一成正斜杠；MUST NOT 依赖 shell 特性；符号链接只读链接字符串、不解引用后再删除。
+- **零依赖**：`ctx`、`preview.mjs`、`export-docx.mjs`、`install.mjs` MUST NOT 引入第三方 npm 依赖。
+- **写方案与写代码守 YAGNI / KISS / DRY / LoD**（`dw-system/skills/dw-workflow/references/实现纪律.md` §设计原则）：没有需求对应的抽象、开关、配置项不写；三个 CLI 与安装器尤其如此。
 - **`ctx --help` 的首行是安装器的归属判据**：安装器靠签名串 `Engineering Context CLI` 认 PATH 上那个 `ctx` 是不是本体系的。改首行 MUST 同改 `install.mjs` 的 `CTX.signature`。
 - **本仓库的改动大多落在〈禁止积压清单〉里**（流程与门禁判据、标记块字段、CLI 参数）：这类改动 MUST 当场跑完整评审门，MUST NOT 走积压通路。
 

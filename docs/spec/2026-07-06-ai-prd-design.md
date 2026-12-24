@@ -4,7 +4,7 @@ status: '设计定稿，待实现'
 documentRole: 'design-spec'
 sourceOfTruth: '../../REQUIREMENTS.md 不适用（本仓库为方法论分发包）'
 lifecycle: active
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-12-24'
 authority_refs:
   - 'dw-prd（3.0.0 之前名为 ai-prd）与 dw-workflow 的职责边界：PRD 产出在前，其产物即 workflow Step 1 的输入'
   - 'dw-prd 的目录结构与分册加载方式（dw-system/skills/dw-prd/）'

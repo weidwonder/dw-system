@@ -24,6 +24,7 @@
 | 索引完整性机器闸 | `test/doc-index.test.mjs#collectDocs` | 递归子目录；`active` 的文档 MUST 在 `docs/index.md`，归档态的 MUST 在 `docs/index-archive.md` 且不在现行索引；断链判红；缺 `lifecycle` 字段单独报一条。按**文件路径**匹配，不按标题文字。 |
 | UI 原型的产出纪律 | `dw-system/skills/dw-prd/references/UI原型纪律.md#插槽契约` | 原型的产出、结构、自检、插槽契约与风格归属（§8.3：外观层默认不装配）的权威判据；`preview.mjs` 的注释与 `ui-prototype-framework/README.md` 只指过去。工具侧的事实在 `cards/dw-system/原型工具.md`。 |
 | 原型批注框架 | `dw-system/skills/dw-prd/references/原型批注框架.md#用户批注怎么读回来` | 说明气泡、用户批注的写回与读回、AI 回复、改稿时保住批注的权威判据；`UI原型纪律.md` §7 与容器 `ui-prototype.html` 的注释只指过去。 |
+| 人读版 PRD 纪律与模板 | `dw-system/skills/dw-prd-human/references/写作与排版纪律.md#按功能分章与统一五段式` | 面向人类团队的按功能五段式模板、算例与文案要求、人读口径复核与 Word 导出指南的家；提问、取证与原型批注仍归 `dw-prd`，本 skill 只写带属主名的指针。 |
 | 卡片体例 | `dw-system/skills/dw-code-facts/references/代码事实纪律.md#补一张卡片的最小形态` | 三类卡（地图卡 / 域卡 / 依赖仓事实卡）写什么、只写现状、只记判断的家；小节名的机器定义在 `lint.js`（见 `cards/dw-system/ctx体检与门禁.md`）。 |
 | 注入目标项目的标记块正文 | `dw-system/skills/dw-workflow/assets/config-snippets/base.md#dw-workflow:start` | `base.md` + `collab-solo.md` / `collab-team.md` 是标记块正文的唯一来源，由安装器与 skill 初始化取用；组装规则在 `cards/dw-system/标记块与旧版迁移.md`。 |
 
@@ -44,4 +45,4 @@
 `test/counter-word.test.mjs`、`test/gate-sync.test.mjs`、`test/doc-index.test.mjs`、`test/cross-reference.test.mjs`、`test/single-home.test.mjs`、`test/doc-budgets.test.mjs`、`test/rule-destinations.test.mjs`（含规范词的规范文件不得无声消失）；都在仓库根跑，不随 skill 分发。
 
 ## 确认
-2026-12-20｜来源：`test/doc-budgets-lib.mjs` 的 `checkBudgets`、`test/doc-budgets.json`、`评审轴.md` §评审轴，以及 `代码事实纪律.md` §4.1 的三类卡表、`00-流程总纲.md` 的〈五道门〉一节、`确认门.md` 与 `worktree开发纪律.md` 的小节表、`文档治理.md`〈默认命名〉、`文档生命周期.md`〈生命周期位〉、`UI原型纪律.md` 与 `原型批注框架.md` 的小节表，以及 `test/counter-word.test.mjs` 等机器闸的文件头与常量
+2026-12-24｜来源：新增 `dw-system/skills/dw-prd-human/references/写作与排版纪律.md` 归属登记，其余沿用 2026-12-20 核验结果（`test/doc-budgets-lib.mjs`、`test/doc-budgets.json`、各 skill 小节与机器闸）

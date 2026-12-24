@@ -5,7 +5,7 @@
 
 ## 需求真相源与还没做的事（`docs/` 根）
 
-- **[需求真相源](./REQUIREMENTS.md)** — 本仓库现在是什么、为什么做、有哪些功能：八个 `dw-` skill、`ctx` CLI、安装器、必备的代码事实层、文档治理与三层真相源。**只写 main 分支已实现的现状**，尚未实现的一切在 TODO。
+- **[需求真相源](./REQUIREMENTS.md)** — 本仓库现在是什么、为什么做、有哪些功能：九个 `dw-` skill、`ctx` CLI、原型与 Word 导出工具、安装器、代码事实层与文档治理。**只写 main 分支已实现的现状**，未实现项在 TODO。
 - **[TODO](./TODO.md)** — 本仓库"还没做的事"的唯一出口：想做的功能 / 待澄清的问题 / 已知风险 / 技术欠账，每条带提出日期。
 
 ## 现行设计与规范（`docs/spec/`）
@@ -56,6 +56,7 @@
 - **[原型未填批注人姓名醒目提醒 · Lean Change Spec](./spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md)** — 未填姓名时顶栏待填警示态与独立高对比度警示气泡、四个弹窗内就地警示条与弱化态提交按钮点击提醒。
 - **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 默认不忽略 `docs/` 与 `engineering-context/`，补 `0.x` SemVer 与跨仓依赖四字段；跨仓触发入口见[全局 bulk 对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)。
 - **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
+- **[人读版 PRD 技能与 Word 导出](./spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md)** — 新增 `dw-prd-human`（按功能五段式人读模板、三模式流程、人读复核门）与零依赖 `export-docx.mjs`（机检、OOXML `.docx`、原型截屏与降级）。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -88,6 +89,7 @@
 - **[原型局域网多人批注 · 评审报告](./report/2026-12-04-原型局域网多人批注-review-report.md)** — 六轴评审四轮的发现与处置、不改的意见及理由、合并前尚未结清的三项。
 - **[repo_bulk 协同适配 · 评审报告](./report/2026-12-22-repo-bulk-compat-review-report.md)** — 五轴两轮评审的发现与处置：首轮 9 条 P1 与次轮 1 条跨平台 P1 全部清零。
 - **[全局 bulk 跨仓触发对齐 · 评审报告](./report/2026-12-23-dw-system-bulk-global-cli-review-report.md)** — A/D/S 三轴两轮评审的发现与处置：首轮 7 条 P1 与 4 条 P2 全部清零。
+- **[人读版 PRD 技能与 Word 导出 · 评审报告](./report/2026-12-24-dw-prd-human-review-report.md)** — 五轴三轮评审的发现与处置：8 条 P0 与 29 条 P1 全部清零，现行区 85 篇文档 0 失准。
 - **[测试场景覆盖度](./report/测试场景覆盖度.md)** — 临时文件清理的回归覆盖与未实测环节。
 - **[Bug 修复历史](./report/bug修复历史.md)** — 已处理过的 bug：根因、处理方案、修复版本、回归测试、测试样本。修 bug 前先用关键词检索它，不要整份读。
 

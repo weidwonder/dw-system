@@ -6,7 +6,7 @@
 
 ![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![零运行时依赖](https://img.shields.io/badge/dependencies-zero-blue) ![Antigravity · Codex · OpenCode · ZCode · WorkBuddy](https://img.shields.io/badge/works%20with-Antigravity%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20ZCode%20%C2%B7%20WorkBuddy-8A2BE2) ![跨平台](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-**给 Antigravity（反重力）、Codex、OpenCode、ZCode、WorkBuddy 等兼容 Agent Skills / `AGENTS.md` 规范工具用的八个 skill，把一个原始需求逐层降解成"零上下文的 AI agent 也能可靠执行"的任务**——从 Triage 分流、顶层设计、技术 spec、coding plan，到编码、评审与测试。让 AI coding 可靠的不是更用力的 prompt，而是工程化。
+**给 Antigravity（反重力）、Codex、OpenCode、ZCode、WorkBuddy 等兼容 Agent Skills / `AGENTS.md` 规范工具用的九个 skill，把一个原始需求逐层降解成"零上下文的 AI agent 也能可靠执行"的任务**——从 Triage 分流、顶层设计、技术 spec、coding plan，到编码、评审与测试，也覆盖交给人类研发团队时的人读版 PRD 与 Word 导出。让 AI coding 可靠的不是更用力的 prompt，而是工程化。
 
 它裁剪自一套在真实生产环境（**50~60 个 brownfield 仓库、双周高速迭代**）验证过的 AI 辅助开发体系。每个 skill 只管一件事，流程走到哪一步才加载哪一个。
 
@@ -96,9 +96,10 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 ├── dw-system/
 │   ├── VERSION                 # 当前版本；安装器按它取同名 tag
 │   ├── migrations/             # 各版本迁移指南，升级时由安装器打印
-│   └── skills/                 # 八个 skill（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等共用）；每个 = SKILL.md + references/ + assets/ + scripts/
+│   └── skills/                 # 九个 skill（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等共用）；每个 = SKILL.md + references/ + assets/ + scripts/
 │       ├── dw-workflow/        # 两条总纲、路由与初始化、Triage、两条路径的步骤顺序、确认门、spec 写作、测试阶段
-│       ├── dw-prd/             # 从零产 PRD：批量提问 + 三类模板 + HTML 原型（scripts/preview.mjs）
+│       ├── dw-prd/             # 面向 AI 开发的 PRD：批量提问 + 三类模板 + HTML 原型（scripts/preview.mjs）
+│       ├── dw-prd-human/       # 面向人类阅读的 PRD：按功能五段式模板 + 算例与 Word 导出工具（scripts/export-docx.mjs）
 │       ├── dw-worktree/        # 工作区隔离门与完成合并门
 │       ├── dw-code-facts/      # 代码事实层、ctx CLI（scripts/ctx/）、变更日志与依赖声明、代码图谱
 │       ├── dw-bug-diagnosis/   # 查重、红回路、可证伪假设、防回归
@@ -106,10 +107,10 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 │       ├── dw-doc-governance/  # 文档放哪、活多久、怎么退场；决策记录
 │       └── dw-prose/           # 规范文本、注释、卡片与提示词怎么写
 ├── docs/                       # 本仓库自己的需求真相源、TODO、spec / plan / report、决策记录
-└── test/                       # 机器闸与安装器、ctx、preview 的测试（不随 skill 分发）
+└── test/                       # 机器闸与安装器、ctx、preview、export-docx 的测试（不随 skill 分发）
 ```
 
-**skill 之间的分工**：`dw-prd` 从零把需求做成 PRD；这份 PRD 是 `dw-workflow` Step 1 的输入；workflow 定顺序，走到每道门时加载那道门的 skill。每个 skill 的入口写明它管什么、相邻的事找谁。
+**skill 之间的分工**：`dw-prd` 从零产出面向 AI 开发的 PRD（若后续由人类团队评审与开发，用 `dw-prd-human` 产按功能五段式人读 PRD 并导出 Word）；AI 版 PRD 是 `dw-workflow` Step 1 的输入；workflow 定顺序，走到每道门时加载那道门的 skill。每个 skill 的入口写明它管什么、相邻的事找谁。
 
 ---
 

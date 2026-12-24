@@ -1,11 +1,11 @@
 ---
 name: dw-prd
-description: "AI 协助产出 PRD。当用户要写/生成 PRD、把需求或想法整理成产品需求文档、做需求立项、把脑子里的功能变更落成可评审的 PRD，或提到'帮我写个 PRD / 生成需求文档 / 把这个需求写成 PRD / 需求文档怎么写 / 梳理需求 / 把需求写清楚'，或用英文说 write a PRD、draft a PRD、product requirements document、requirements doc 时使用。已有 PRD 且要做技术设计 / Overview / spec / 写代码时不要用本 skill，用 dw-workflow（改 PRD 本身仍用本 skill）。采用批量提问（非一问一答）分批澄清目标/非目标/现状/边界/验收，按变更PRD·轻量Issue·整品PRD 三类模板成稿；涉及用户可见 UI 新增/调整时，必须参考现有 UI 样式并产出独立 HTML 高保真交互原型。产物可直接作为 dw-workflow Step 1 的输入。"
+description: "AI 协助产出面向 AI 全自动开发的 PRD。当用户要写/生成 PRD、把需求或想法整理成产品需求文档、做需求立项、把脑子里的功能变更落成可评审的 PRD，或提到'帮我写个 PRD / 生成需求文档 / 把这个需求写成 PRD / 需求文档怎么写 / 梳理需求 / 把需求写清楚'，或用英文说 write a PRD、draft a PRD、product requirements document、requirements doc 时使用。产出专门给人类研发团队阅读、按功能五段式排版并导出 Word（.docx）的人读版 PRD 时改用 dw-prd-human；已有 PRD 且要做技术设计 / Overview / spec / 写代码时不要用本 skill，用 dw-workflow（改 PRD 本身仍用本 skill）。采用批量提问（非一问一答）分批澄清目标/非目标/现状/边界/验收，按变更PRD·轻量Issue·整品PRD 三类模板成稿；涉及用户可见 UI 新增/调整时，必须参考现有 UI 样式并产出独立 HTML 高保真交互原型。产物可直接作为 dw-workflow Step 1 的输入。"
 ---
 
 # dw-prd
 
-把一段零散需求或一个 Issue 批量澄清后写成结构完备、非目标够硬、验收可判定的 PRD。北极星形状是 brownfield 变更 PRD（`assets/templates/change-prd.md`）。`dw-workflow` 从"已有 PRD"起步，本 skill 负责产出那份 PRD；技术方案、Overview、spec 与代码归 `dw-workflow`，业务口径由用户拍板，本 skill 只给推荐。按 RFC 2119 解释规范词。
+把一段零散需求或一个 Issue 批量澄清后写成结构完备、非目标够硬、验收可判定的 PRD。北极星形状是 brownfield 变更 PRD（`assets/templates/change-prd.md`）。`dw-workflow` 从"已有 PRD"起步，本 skill 负责产出那份面向 AI 开发的 PRD；技术方案、Overview、spec 与代码归 `dw-workflow`，面向人类研发评审与 Word 导出的人读版 PRD 归 `dw-prd-human`，业务口径由用户拍板，本 skill 只给推荐。按 RFC 2119 解释规范词。
 
 ## 读取条件
 
