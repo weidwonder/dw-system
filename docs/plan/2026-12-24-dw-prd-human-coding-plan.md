@@ -33,13 +33,13 @@ authority_refs:
 **Interfaces:**
 - Consumes: 无
 - Produces:
-  - `parseMarkdown(text) -> { title, blocks, headings, tableCaptions, unclosedFence }`
-  - `checkMarkdown(parsed, { inputDir, prototypeHtml? }) -> { ok, errors, warnings, stats }`
-  - `extractPrototypeScreens(html)`（待 Task 2 消费或由 `render.mjs` 导出并传入 `prototypeScreens`）
+  - `parseMarkdown(text) -> { title, blocks, headings, tableCaptions, directiveErrors, unclosedFence }`
+  - `checkMarkdown(parsed, { inputDir, prototypePath?, prototypeHtml? }) -> { ok, errors, warnings, stats }`
+  - `extractPrototypeScreens(html)`、`matchScreenState(states, wanted)`
 
-- [ ] **Step 1**: 实现 `scripts/lib/markdown.mjs`（支持标题序号抽取、行内格式解析、多级列表、GFM 表格、引用块、代码块、Mermaid、本地图片、`proto` / `proto-grid` 指令解析，以及全部 9 条 `checkMarkdown` 规则）。
-- [ ] **Step 2**: 编写 `test/prd-human-export.test.mjs` 解析与机检测试（覆盖合法源稿、未闭合围栏、占位符 `【】`/`TBD`/`TODO`、失效章节引用 `见 13 章`、失效表号引用、非法 `proto` 指令、缺失本地图片、不存在原型屏名、标题层级跳跃警告）。
-- [ ] **Step 3**: 运行 `node --test test/prd-human-export.test.mjs` 确认全部通过并提交。
+- [x] **Step 1**: 实现 `scripts/lib/markdown.mjs`（支持标题序号抽取、行内格式解析、多级/松散列表、GFM 表格、引用块、代码块、Mermaid、本地图片、`proto` / `proto-grid` 指令解析，以及全部静态机检规则）。
+- [x] **Step 2**: 编写 `test/prd-human-export.test.mjs` 解析与机检测试（覆盖合法源稿、未闭合围栏、占位符 `{{...}}`/`TBD`/`TODO`/`FIXME` 与显式待填括号并跳过常规中文按钮、失效章节与表号引用、非法 `proto` 指令、缺失本地图片、缺失原型文件/屏名/状态、标题层级跳跃警告）。
+- [x] **Step 3**: 运行 `node --test test/prd-human-export.test.mjs` 确认全部通过并提交。
 
 ---
 
@@ -56,17 +56,17 @@ authority_refs:
 - Modify: `test/prd-human-export.test.mjs`（补充 `.docx` 结构校验、离线降级、错误路径、真实浏览器截屏与 `mmdc` 端到端链路测试）
 
 **Interfaces:**
-- Consumes: `parseMarkdown`, `checkMarkdown`
+- Consumes: `parseMarkdown`, `checkMarkdown`, `extractPrototypeScreens`, `matchScreenState`
 - Produces:
-  - `findBrowser`, `findMmdc`, `readImageSize`, `extractPrototypeScreens`, `captureProtoShot`, `renderMermaid`
-  - `createZip`, `buildDocx`
+  - `findBrowser`, `findMmdc`, `needsWinShell`, `readImageSize`, `extractPrototypeScreens`（再导出）, `captureProtoShot`, `renderMermaid`
+  - `crc32`, `createZip`, `scaleImageEmu`, `buildDocx`
   - `exportDocx`, `runCli` 以及可执行 CLI `node dw-system/skills/dw-prd-human/scripts/export-docx.mjs`
 
-- [ ] **Step 1**: 实现 `scripts/lib/render.mjs`（跨平台 Chromium 探测、无损临时渲染页与批注隐藏、屏隔离与状态切换、`--dump-dom` 尺寸测量 + `--screenshot` 高清 PNG 截取、独立 HTML `click` 支持、`mmdc` 渲染、PNG/JPEG/GIF 头尺寸读取、优雅降级结构）。
-- [ ] **Step 2**: 实现 `scripts/lib/docx.mjs`（纯 Node CRC32 + deflate PKZIP 打包、OOXML 样式表、每列表独立重排多级编号 `numbering.xml`、页眉页脚页码、全宽自动权重的跨页表头表格、图表标题 `keepNext`、单图与 `proto-grid` 网格、降级占位卡片、严格 XML 实体转义与非法控制符剥离）。
-- [ ] **Step 3**: 实现 `scripts/export-docx.mjs`（CLI 参数解析、`--check`、`--no-render`、`--prototype`、`--assets-dir`、`--chrome`、`--mmdc`、`--json`、原子写盘与临时目录 `finally` 清理）。
-- [ ] **Step 4**: 扩充 `test/prd-human-export.test.mjs` 覆盖所有契约、真实 `preview.mjs` 原型截屏与 `mmdc` 端到端测试、原原型零改动不变量校验及 ZIP 完整性检查；并在真实 `.tmp/` 中用同事参考原型跑一次导出、目检产出 `.docx` 渲染页图。
-- [ ] **Step 5**: 运行 `node --test test/prd-human-export.test.mjs` 全绿并提交。
+- [x] **Step 1**: 实现 `scripts/lib/render.mjs`（跨平台 Chromium 探测、无损临时渲染页与批注隐藏、屏隔离与状态切换、`--dump-dom` 尺寸测量 + `--screenshot` 高清 PNG 截取、独立 HTML `click` 支持、`mmdc` 渲染及 Windows `.cmd` shell 适配、PNG/JPEG/GIF 头尺寸读取、优雅降级结构）。
+- [x] **Step 2**: 实现 `scripts/lib/docx.mjs`（纯 Node CRC32 + deflate PKZIP 打包、符合 ECMA-376 顺序的 OOXML 样式表、独立重排多级/混合列表编号 `numbering.xml`、页眉页脚页码、全宽自动权重的跨页表头表格、图表标题 `keepNext`、等比缩放单图与 `proto-grid` 网格、降级占位卡片、严格 XML 实体转义与非法控制符剥离）。
+- [x] **Step 3**: 实现 `scripts/export-docx.mjs`（CLI 参数解析、`--check`、`--no-render`、`--prototype`、`--assets-dir`、`--chrome`、`--mmdc`、`--json`、原子写盘与临时目录 `finally` 清理）。
+- [x] **Step 4**: 扩充 `test/prd-human-export.test.mjs` 覆盖所有契约、真实 `preview.mjs` 多状态像素差异与 `click` 差异、`mmdc` 端到端测试、原原型零改动不变量校验及 ZIP 完整性检查；并在真实 `.tmp/` 中用同事参考原型跑一次导出、目检产出 `.docx` 渲染页图。
+- [x] **Step 5**: 运行 `node --test test/prd-human-export.test.mjs` 全绿并提交。
 
 ---
 
@@ -88,9 +88,9 @@ authority_refs:
 - Consumes: `dw-prd` 各权威分册（跨 skill 指针）、`export-docx.mjs` CLI 契约
 - Produces: 可独立发现和加载的 `dw-prd-human` skill
 
-- [ ] **Step 1**: 按 `skill-principle` Step B2–B4 编写 `SKILL.md` 与 `assets/templates/human-prd.md`。
-- [ ] **Step 2**: 编写 4 份 `references/*.md`（每份 ≤ 24,000 字节、超 100 行带小节目录、案例与排错表齐全、复用 `dw-prd` 处同行点名属主 skill 且不重复展开规范句）。
-- [ ] **Step 3**: 按 `skill-principle` Step B5 对 `dw-prd-human` 逐条自审并修完问题，核实字节体积并提交。
+- [x] **Step 1**: 按 `skill-principle` Step B2–B4 编写 `SKILL.md` 与 `assets/templates/human-prd.md`。
+- [x] **Step 2**: 编写 4 份 `references/*.md`（每份 ≤ 24,000 字节、超 100 行带小节目录、案例与排错表齐全、复用 `dw-prd` 处同行点名属主 skill 且不重复展开规范句）。
+- [x] **Step 3**: 按 `skill-principle` Step B5 对 `dw-prd-human` 逐条自审并修完问题，核实字节体积并提交。
 
 ---
 
@@ -110,10 +110,10 @@ authority_refs:
 - Consumes: `dw-system/skills/dw-prd-human/`、`install.mjs`
 - Produces: 全仓通过的路由接线与新增技能契约闸
 
-- [ ] **Step 1**: 更新 `dw-workflow/SKILL.md`（归属表与到哪一步用哪个 skill）及 `dw-prd/SKILL.md`（description 排除子句）。
-- [ ] **Step 2**: 更新 `test/cards-mandatory.test.mjs` 加入 `dw-prd-human`；新增 `test/prd-human-skill.test.mjs`（校验 frontmatter、模板必备章节与五段式、四份分册与案例/异常表、与 `dw-prd` 指针归属、无第三方依赖与测试夹具隔离、安装器实装副本独立运行 `export-docx.mjs`），并对新闸执行反向自检（植入坏样本确认判红后撤回转绿）。
-- [ ] **Step 3**: 运行 `./install.mjs .tmp/dw-prd-human/install-check --source-dir=. --yes --no-companions --no-codegraph --no-ctx-link` 验证真实安装并运行全量测试 `node --test test/*.test.mjs`。
-- [ ] **Step 4**: 提交。
+- [x] **Step 1**: 更新 `dw-workflow/SKILL.md`（归属表与到哪一步用哪个 skill）及 `dw-prd/SKILL.md`（description 排除子句）。
+- [x] **Step 2**: 更新 `test/cards-mandatory.test.mjs` 加入 `dw-prd-human`；新增 `test/prd-human-skill.test.mjs`（校验 frontmatter、模板必备章节与五段式、四份分册与案例/异常表、与 `dw-prd` 指针归属、无第三方依赖与测试夹具隔离、安装器实装副本独立运行 `export-docx.mjs`），并对新闸执行反向自检（植入坏样本确认判红后撤回转绿）。
+- [x] **Step 3**: 运行 `./install.mjs .tmp/dw-prd-human/install-check --source-dir=. --yes --no-companions --no-codegraph --no-ctx-link` 验证真实安装并运行全量测试 `node --test test/*.test.mjs`。
+- [x] **Step 4**: 提交。
 
 ---
 
@@ -137,15 +137,15 @@ authority_refs:
 - Modify: `engineering-context/cards/dw-system/skill文档.md`
 - Create: `engineering-context/cards/dw-system/人读PRD导出.md`
 
-- [ ] **Step 1**: 同步更新上述文档与卡片（确保 `AGENTS.md` 扣块后 ≤ 12,000 字节、`docs/index.md` 单条 ≤ 360 字节、域卡遵循四固定小节与体积上限）。
-- [ ] **Step 2**: 运行 `node dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js lint-cards`、`node dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js probe`、`node --test test/*.test.mjs` 确认全绿并提交。
+- [x] **Step 1**: 同步更新上述文档与卡片（确保 `AGENTS.md` 扣块后 ≤ 12,000 字节、`docs/index.md` 单条 ≤ 360 字节、域卡遵循四固定小节与体积上限）。
+- [x] **Step 2**: 运行 `node dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js lint-cards`（零新增违规）、`node dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js probe`（确认门禁自检通过，因本仓 `probe-set.md` 存量占位缺口呈预期 `NO-PROBE`）、`node --test test/*.test.mjs` 确认全绿并提交。
 
 ---
 
 ### Checkpoint：Task 1–5 之后
-- [ ] 全仓 `node --test test/*.test.mjs` 全绿
-- [ ] `ctx lint-cards` 与 `ctx probe` 通过
-- [ ] 隔离安装验证与端到端 `.docx` 导出（含真实原型截屏与流程图）验证通过
+- [x] 全仓 `node --test test/*.test.mjs` 全绿
+- [x] `ctx lint-cards` 零新增违规通过（`ctx probe` 门禁自检通过、本仓存量占位呈预期 `NO-PROBE`）
+- [x] 隔离安装验证与端到端 `.docx` 导出（含真实原型截屏与流程图）验证通过
 - [ ] 进入 `dw-review-gate` 完整评审门（规范、忠实、残留、文档、skill 原则五轴）
 
 ## Risks and Mitigations
@@ -167,7 +167,7 @@ authority_refs:
 - [ ] **代码评审门通过**：规范、忠实、残留、文档、skill 原则五轴报告齐全，P0/P1 已清零
 - [ ] **需求覆盖核销**：`FR-001` 至 `FR-012` 全部由 Task 1–5 覆盖
 - [ ] 替换清单已核销
-- [ ] 全量测试、`ctx lint-cards`、`ctx probe`、安装实测通过
+- [ ] 全量测试、`ctx lint-cards` 零新增违规、安装实测通过
 - [ ] 任务分支吸收最新 `main` 并重新验证
 - [ ] worktree 状态干净、全部提交已落盘
 - [ ] 按 `merge-gate="direct"` 本地非快进合并到 `main`，更新 `reviewed-through` tag，运行合并后验证并按清理判据收尾

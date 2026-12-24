@@ -63,7 +63,7 @@ dw-system/
   VERSION                   当前版本；安装器默认按它取同名 tag
   migrations/<版本>.md      升级到该版本的迁移指南，安装器升级时打印
   skills/<skill>/           SKILL.md + references/ + assets/ + scripts/
-test/                       机器闸与安装器、ctx、preview 的测试；不随 skill 分发
+test/                       机器闸与安装器、ctx、preview、export-docx 的测试；不随 skill 分发
 docs/                       本仓库自己的需求真相源、TODO、spec / plan / report、决策记录
 engineering-context/        本仓库自己的代码事实层
 ```
@@ -77,9 +77,9 @@ engineering-context/        本仓库自己的代码事实层
 - **旧名字**（`ai-dev-system`、`ai-dev-workflow`、`ai-prd`）只许出现在 `install.mjs` 的 `LEGACY` 表、迁移指南、CHANGELOG 既有条目与历史文档里；skills 树里只许一处——`dw-workflow/SKILL.md` 路由表里识别 3.0 之前安装的那一行（`test/installer-legacy-upgrade.test.mjs` 守）。移除这项兼容时删那一行与 `LEGACY` 表即可。
 - **历史文档不回改**：`docs/spec`、`docs/plan`、`docs/report` 的存量文档、`dw-system/migrations/` 既有指南、`CHANGELOG.md` 既有条目，记录的是当时的事实。口径失准的按 `dw-doc-governance` 归档，MUST NOT 改写成现在的说法。
 - **兼容取舍每次由拍板人定**，AI MUST NOT 默认向后兼容，也 MUST NOT 默认不兼容。
-- **跨平台**：安装器与两个 CLI 在 macOS、Linux、Windows 上都要能跑。路径比较前统一成正斜杠；MUST NOT 依赖 shell 特性；符号链接只读链接字符串、不解引用后再删除。
+- **跨平台**：安装器与三个 CLI 在 macOS、Linux、Windows 上都要能跑。路径比较前统一成正斜杠；MUST NOT 依赖 shell 特性；符号链接只读链接字符串、不解引用后再删除。
 - **零依赖**：`ctx`、`preview.mjs`、`export-docx.mjs`、`install.mjs` MUST NOT 引入第三方 npm 依赖。
-- **写方案与写代码守 YAGNI / KISS / DRY / LoD**（`dw-system/skills/dw-workflow/references/实现纪律.md` §设计原则）：没有需求对应的抽象、开关、配置项不写；两个 CLI 与安装器尤其如此。
+- **写方案与写代码守 YAGNI / KISS / DRY / LoD**（`dw-system/skills/dw-workflow/references/实现纪律.md` §设计原则）：没有需求对应的抽象、开关、配置项不写；三个 CLI 与安装器尤其如此。
 - **`ctx --help` 的首行是安装器的归属判据**：安装器靠签名串 `Engineering Context CLI` 认 PATH 上那个 `ctx` 是不是本体系的。改首行 MUST 同改 `install.mjs` 的 `CTX.signature`。
 - **本仓库的改动大多落在〈禁止积压清单〉里**（流程与门禁判据、标记块字段、CLI 参数）：这类改动 MUST 当场跑完整评审门，MUST NOT 走积压通路。
 

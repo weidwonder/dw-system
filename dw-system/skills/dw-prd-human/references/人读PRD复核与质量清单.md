@@ -19,7 +19,7 @@
 - [ ] **算例与文案到位**：每条复杂计算、筛选或区间规则配有具体数字算例；关键提示语、阻断文案、命名或日志格式给出了精确模板。
 - [ ] **图文与原型同步**：复杂主流程配有全局 Mermaid 流程图；涉及 UI 时已按 `dw-prd` 的 `UI原型纪律.md` §6 跑过 `preview.mjs check`（或核验已有独立 HTML），各功能交互说明已植入 `proto` / `proto-grid` 配图指令且屏名与状态真实存在。
 - [ ] **协作区干净**：未拍板事项登记在待确认问题清单并附对应节号与建议；已拍板事项转入已关闭问题；后续想法归入后续版本储备；版本记录已同步最新版本号与说明。
-- [ ] **机检零错误**：已运行 `node <skills 根>/dw-prd-human/scripts/export-docx.mjs <草稿.md> [--prototype <原型.html>] --check` 且退出码为 0（占位符、章节与表号引用、本地图片、原型屏名、未闭合围栏全清零）。
+- [ ] **机检零错误**：已运行 `node <skills 根>/dw-prd-human/scripts/export-docx.mjs <草稿.md> [--prototype <原型.html>] --check` 且退出码为 0（占位符、章节与表号引用、本地图片、原型屏名与状态、未闭合围栏全清零）。
 
 ## 二、人读口径双轴复核门
 
@@ -47,8 +47,8 @@
 你是 dw-prd-human 的人读版 PRD 复核子代理，本次只负责【自洽轴 / 冲突轴】其中一轴。
 
 ## 前置
-先阅读 {{skill 根目录绝对路径}}/references/人读PRD复核与质量清单.md 与 references/写作与排版纪律.md。
-若为冲突轴，另读 {{skills 根}}/dw-prd/references/00-prd生成流程.md §批 B 与 prd复核纪律.md §可行性，
+先阅读 {{skills 根}}/dw-prd-human/references/人读PRD复核与质量清单.md 与 {{skills 根}}/dw-prd-human/references/写作与排版纪律.md。
+若为冲突轴，另读 {{skills 根}}/dw-prd/references/00-prd生成流程.md §批 B 与 {{skills 根}}/dw-prd/references/prd复核纪律.md §可行性，
 严格按该取证顺序先查卡片再读源码（本项目根 = {{项目根绝对路径}}）。
 
 ## 待复核对象

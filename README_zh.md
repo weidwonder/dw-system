@@ -107,7 +107,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 │       ├── dw-doc-governance/  # 文档放哪、活多久、怎么退场；决策记录
 │       └── dw-prose/           # 规范文本、注释、卡片与提示词怎么写
 ├── docs/                       # 本仓库自己的需求真相源、TODO、spec / plan / report、决策记录
-└── test/                       # 机器闸与安装器、ctx、preview 的测试（不随 skill 分发）
+└── test/                       # 机器闸与安装器、ctx、preview、export-docx 的测试（不随 skill 分发）
 ```
 
 **skill 之间的分工**：`dw-prd` 从零产出面向 AI 开发的 PRD（若后续由人类团队评审与开发，用 `dw-prd-human` 产按功能五段式人读 PRD 并导出 Word）；AI 版 PRD 是 `dw-workflow` Step 1 的输入；workflow 定顺序，走到每道门时加载那道门的 skill。每个 skill 的入口写明它管什么、相邻的事找谁。

@@ -18,7 +18,7 @@ authority_refs:
 - **端到端场景**：
   1. **从零产出并导出 Word**：产品或开发者唤起 `dw-prd-human` 描述一个要交给人类研发团队实现的功能需求；AI 复用 `dw-prd` 的批量提问、现状取证与 `preview.mjs` 原型能力完成澄清并生成可交互 HTML 原型，按“概述 → 通用规则 → 功能模块五段式 → 验收场景 → 待确认问题与已关闭 → 后续储备 → 版本记录”产出 Markdown 源稿，经用户过稿与人读口径复核后，运行 `export-docx.mjs` 导出带真实原型截图、多状态对比图与流程图的 `.docx` 文件交付评审。
   2. **已有内容转写或评审升版**：用户已有 `dw-prd` 产出的 AI 开发版 PRD 或已有交互原型，或者刚开完需求评审会拿到一串修改结论；唤起 `dw-prd-human` 选择转写模式或迭代升版模式，自动重组为按功能五段式人读稿，同步更新已关闭问题清单、追加版本记录，并通过 `export-docx.mjs --check` 拦截章节编号失效、表号断链、残留占位符等人工改稿常见错误后再导出新版 `.docx`。
-  3. **无外部渲染工具的离线降级**：在未安装 Chrome / Edge 或未安装 Mermaid CLI（`mmdc`）的机器上运行 `export-docx.mjs`，工具不报错崩溃，正常生成结构完整、样式规范的 `.docx`，把原型配图与 Mermaid 流程图位置替换为带屏名、状态与原图说明的灰色占位卡片，并在命令行输出与 `--json` 摘要里逐条列出降级项与补齐指引。
+  3. **无外部渲染工具的离线降级**：在未安装 Chrome / Edge 或未安装 Mermaid CLI（`mmdc`）的机器上运行 `export-docx.mjs`，工具不报错崩溃，正常生成结构完整、样式规范的 `.docx`，把原型配图与 Mermaid 流程图位置替换为带屏名、状态与原图说明的浅黄色占位卡片，并在命令行输出与 `--json` 摘要里逐条列出降级项与补齐指引。
 - **核心流程图**：
 
 ```mermaid
@@ -95,7 +95,7 @@ flowchart TD
 | FR-003 | 新增人读版 PRD 生成流程分册 `dw-system/skills/dw-prd-human/references/00-人读PRD生成流程.md`，支持三种入口模式（从零澄清成稿、从已有 `dw-prd` 稿或原型转写、评审会后迭代升版），以跨 skill 指针复用 `dw-prd` 的批量提问、现状取证、目标用户与 `preview.mjs` 原型机制，定义脱离 `dw-doc-governance` AI 元数据的默认无 frontmatter 落盘命名与过稿、复核、导出全流程，并配至少 2 个端到端流程案例。 |
 | FR-004 | 新增人读版写作与排版纪律分册 `dw-system/skills/dw-prd-human/references/写作与排版纪律.md`，规定自然中文规范词（不强求 RFC 2119）、复杂规则必配具体数字算例、提示语与日志必给精确文案模板、允许适度桥接现有系统菜单与表列位置而不代写程序架构、配图指令语法（`proto`、`proto-grid`、Mermaid 与本地图片）、协作留痕写作规范与章节表号编号一致性要求。 |
 | FR-005 | 新增人读版复核与质量清单分册 `dw-system/skills/dw-prd-human/references/人读PRD复核与质量清单.md`，定义成稿前自检清单与面向人读口径的双轴复核门（自洽轴重点核查前后规则矛盾、章节与表号引用错位、原型与正文不一致、算例边界缺失、多版本残留冲突；冲突轴对照既有卡片与源码，在无代码仓库或快速初稿场景下允许显式跳过冲突轴并留痕），附完整子代理 prompt 模板。 |
-| FR-006 | 新增导出与配图工具指南 `dw-system/skills/dw-prd-human/references/导出与配图工具.md`，文档化 `export-docx.mjs` 的命令行参数、配图指令格式、可选浏览器与 Mermaid 渲染器的跨平台探测与失败驱动安装说明、以及常见失败场景的「症状 → 原因 → 解法」排错表。 |
+| FR-006 | 新增导出与配图工具指南 `dw-system/skills/dw-prd-human/references/导出与配图工具.md`，文档化 `export-docx.mjs` 的命令行参数、可选浏览器与 Mermaid 渲染器的跨平台探测与失败驱动安装说明、以及常见失败场景的「症状 → 原因 → 解法」排错表（配图指令语法唯一归属 `references/写作与排版纪律.md`）。 |
 | FR-007 | 实现零第三方 npm 依赖的 Markdown 结构解析与机检模块（`scripts/lib/markdown.mjs` 与 `export-docx.mjs --check`），支持解析标题、段落、行内格式（加粗、斜体、行内代码、删除线、高亮、超链接）、多级有序与无序列表、GFM 表格、引用块、代码块、Mermaid 代码块、本地图片及 `proto` / `proto-grid` 指令；机检覆盖占位符残留、章节编号引用有效性、表号引用有效性、未闭合代码围栏、标题层级断层、本地图片存在性及传入 `--prototype` 时原型屏名存在性。 |
 | FR-008 | 实现零第三方 npm 依赖的标准 OOXML `.docx` 生成模块（`scripts/lib/docx.mjs`），产出可被 Microsoft Word、WPS、LibreOffice 等正常打开的 `.docx` 压缩包，具备统一中文字体与蓝黑分级标题、规范且每组自动重排的多级编号（杜绝全为 `1. 1. 1.` 错乱）、全宽带底纹且跨页重复表头的表格、表格与图片标题防跨页分离（`keepNext`）、引用与代码样式、等比缩放单图与多列对比图网格、页眉与页码页脚，以及清晰的降级占位卡片。 |
 | FR-009 | 实现跨平台无头渲染与降级模块（`scripts/lib/render.mjs`）：当本机存在 Chromium 系浏览器且未禁用渲染时，能够无损读取 `preview.mjs` 原型或独立单文件 HTML，在临时渲染页中隐藏批注工具栏与图钉、隔离目标屏并切换到指定状态（及执行可选点击序列）、自动测量尺寸并截取高分辨率 PNG；当本机存在 `mmdc` 时将 Mermaid 渲染为高分辨率 PNG；任一外部工具缺失、不可执行或渲染超时时，均不中断导出，而是降级为图文占位卡片并在摘要中记录降级原因与建议。 |
@@ -170,6 +170,7 @@ flowchart TD
     "fallbacks": [
       { "kind": "mermaid", "line": 35, "label": "全局业务流程图", "reason": "mmdc_unavailable", "hint": "..." }
     ],
+    "checkErrors": [],
     "checkWarnings": []
   }
   ```
@@ -199,15 +200,14 @@ flowchart TD
 
 | 模块 | 导出符号 | 入参与出参 |
 |---|---|---|
-| `scripts/lib/markdown.mjs` | `parseMarkdown(text)` | `(string) -> { title, blocks, headings, tableCaptions, unclosedFence }` |
-| `scripts/lib/markdown.mjs` | `checkMarkdown(parsed, options)` | `(parsed, { inputDir, prototypeHtml? }) -> { ok, errors, warnings, stats }` |
-| `scripts/lib/render.mjs` | `findBrowser(explicitPath?)` | `(string?) -> { bin: string } \| { reason: string }` |
-| `scripts/lib/render.mjs` | `findMmdc(explicitPath?)` | `(string?) -> { bin: string } \| { reason: string }` |
+| `scripts/lib/markdown.mjs` | `parseMarkdown(text)` | `(string) -> { title, blocks, headings, tableCaptions, directiveErrors, unclosedFence }` |
+| `scripts/lib/markdown.mjs` | `checkMarkdown(parsed, options)` | `(parsed, { inputDir, prototypePath?, prototypeHtml? }) -> { ok, errors, warnings, stats }` |
+| `scripts/lib/markdown.mjs` | `extractPrototypeScreens(html)`、`matchScreenState(states, wanted)` | 从容器原型解析屏目录与状态，并匹配状态类名（`lib/render.mjs` 同步再导出 `extractPrototypeScreens`） |
+| `scripts/lib/render.mjs` | `findBrowser(explicitPath?)`、`findMmdc(explicitPath?)`、`needsWinShell(bin, platform?)` | 跨平台探测 Chromium 与 `mmdc`（含 `~/.local/tools/mermaid-cli`），及 Windows `.cmd`/`.bat`/裸命令 shell 判定 |
 | `scripts/lib/render.mjs` | `readImageSize(buffer)` | `(Buffer) -> { width, height, ext, mime } \| null`（支持 PNG / JPEG / GIF） |
-| `scripts/lib/render.mjs` | `extractPrototypeScreens(html)` | `(string) -> Array<{ index, name, isDesktop, states }>` |
-| `scripts/lib/render.mjs` | `captureProtoShot(spec, options)` | `async -> { ok: true, file, buffer, width, height } \| { ok: false, reason, hint }` |
-| `scripts/lib/render.mjs` | `renderMermaid(code, options)` | `async -> { ok: true, file, buffer, width, height } \| { ok: false, reason, hint }` |
-| `scripts/lib/docx.mjs` | `createZip(entries)` | `(Array<{ name: string, data: Buffer }>) -> Buffer` |
+| `scripts/lib/render.mjs` | `captureProtoShot(spec, options)` | `(spec, options) -> { ok: true, file, buffer, width, height } \| { ok: false, reason, hint }`（同步 `spawnSync`） |
+| `scripts/lib/render.mjs` | `renderMermaid(code, options)` | `(code, options) -> { ok: true, file, buffer, width, height } \| { ok: false, reason, hint }`（同步 `spawnSync`） |
+| `scripts/lib/docx.mjs` | `crc32(buf)`、`createZip(entries)`、`scaleImageEmu(...)` | CRC32、PKZIP 打包与等比图片尺寸换算 |
 | `scripts/lib/docx.mjs` | `buildDocx(model)` | `({ title, blocks, resolvedAssets }) -> Buffer`（标准 `.docx` 字节流） |
 | `scripts/export-docx.mjs` | `exportDocx(options)`、`runCli(argv)` | 编程调用入口与 CLI 入口，导入模块本身不产生副作用 |
 
@@ -217,11 +217,12 @@ flowchart TD
 |---|---|
 | `browser_unavailable` | 未找到可运行的 Chrome / Chromium / Edge，或显式 `--chrome` 不可执行 |
 | `browser_render_failed` | 无头浏览器启动失败、超时或未产出有效 PNG |
-| `prototype_missing` | `proto` 指令未指定 `file` 且命令行未传 `--prototype`，或文件不存在 |
+| `prototype_missing` | `proto` 指令未指定 `file` 且命令行未传 `--prototype`，或文件不存在/无法读取 |
 | `prototype_screen_not_found` | `preview.mjs` 容器原型中找不到指令指定的 `screen` |
+| `prototype_state_not_found` | `preview.mjs` 容器原型目标屏中找不到指令指定的 `state` |
 | `mmdc_unavailable` | 未找到可运行的 `mmdc` 命令 |
 | `mmdc_render_failed` | `mmdc` 返回非零退出码、超时或未产出有效 PNG |
-| `image_missing` | Markdown 本地图片文件不存在或格式不受支持 |
+| `image_missing` | Markdown 本地图片文件不存在、无法读取、为外链 URL 或格式不受支持 |
 | `render_disabled` | 调用方显式传入 `--no-render` |
 
 ---
@@ -239,16 +240,16 @@ flowchart TD
 为了同时兼容 `dw-prd` 的 `preview.mjs` 多屏容器原型和类似 `一键生成底稿-原型V7.9.html` 的独立单文件 HTML 原型，截屏按以下确定性流程执行，**绝不修改原始原型文件**：
 
 1. 在本次导出的临时目录中读取原原型 HTML 文本，基于 HTML 内容判定形态：
-   - **容器形态**（包含 `data-anno-canvas` 与 `.device-wrap`）：按 `screen`（精确匹配 `.device-name` 文本，或匹配 1-based 数字序号）定位目标 `.device-wrap`。
+   - **容器形态**（包含 `.device-wrap` 屏结构）：按 `screen`（精确匹配 `.device-name` 文本，或匹配 1-based 数字序号）定位目标 `.device-wrap`，并核验指定的 `state` 是否存在于该屏的 `.status` 层（找不到时返回 `prototype_state_not_found` 降级而非静默截默认态）。
    - **独立形态**（无 `.device-wrap`）：整页作为渲染目标。
-2. 生成临时渲染 HTML（写入临时目录，且若原始 HTML 含相对资源，用 `<base href="file:///原型所在目录/">` 保持相对路径可解析）：
-   - 注入 `<style id="dw-export-clean">`：隐藏批注框架全部外围元素（`.anno-toolbar, .anno-header, .anno-nav, .anno-pin, .anno-drawer, .anno-backdrop, .anno-toast, .screen-notes, .device-name, [data-anno-ui]`），取消画布灰色背景与外边距；容器形态下仅显示目标 `.device-wrap`，将其设为 `display:block; margin:0; padding:0`。
-   - 注入 `<script id="dw-export-prep">`（`DOMContentLoaded` 后执行）：
-     - 若为容器形态：定位目标 `.device-wrap`（先标上 `data-export-target="1"`），若指定了非默认 `state`，规范化状态类名（如 `empty` → 在 `.status.empty` 与 `.status.state-empty` 中命中实际存在的那一个），优先调用容器导出的 `window.setScreenState(screenEl, stateClass)`，不存在时直接切换 `.status` 的显隐类。
-     - 若指定了 `click` 序列（如 `#btnEntry|.navitem[data-p='p1']`）：按顺序查找选择器并触发 `.click()`，每步间隔 80ms 以兼容简单 UI 切换。
-     - 完成后测量目标容器（容器形态取 `.device`，独立形态取指定宽高或默认 `1440x900`）的渲染矩形，将尺寸写进 `document.title = 'DW_EXPORT_SIZE:' + w + 'x' + h`（宽限 `360–1920`，高限 `240–2400` 防异常撑爆）。
-3. 第一步探测实际内容高度（仅容器形态且未显式给 `width`/`height` 时执行 `--dump-dom`，超时 20s），读出 `DW_EXPORT_SIZE:WxH`；第二步执行无头截图：
-   `chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --force-device-scale-factor=2 --window-size=W,H --virtual-time-budget=2500 --screenshot=<out.png> <fileURL>`（超时 30s）。
+2. 生成临时渲染 HTML（写入临时目录，若原始 HTML 含相对资源则在 `<head>` 顶部写入转义后的 `<base href="file:///原型所在目录/">`）：
+   - 在 `</head>` 前注入 `<style id="dw-export-clean">`（在层叠顺序上压过 `anno.css` 与原型自定义样式）：隐藏批注框架与外围导航元素（`header.prototype-meta, .anno-notes-panel, .screen-notes, .device-name, [class^="anno-"], [class*=" anno-"], [data-anno-rt]`），取消画布背景与外边距；容器形态下仅显示目标 `.device-wrap`。
+   - 注入 `<script id="dw-export-prep">`（配置 JSON 经 `\u003c` 转义，在 `DOMContentLoaded` 后执行）：
+     - 若为容器形态：标记目标 `.device-wrap` 为 `data-export-target="1"`；若指定了非默认 `state`，将命中类名规范化为带 `state-` 前缀形式后调用 `window.setScreenState(screenEl, stateClass)`，随后经 `getComputedStyle` 校验目标 `.status` 层是否实际可见（兼容非内置自定义状态或无 `setScreenState` 场景），若仍隐藏再强制将其余 `.status` 置 `none`、目标层置 `flex`。
+     - 若指定了 `click` 序列（如 `#btnEntry|.navitem[data-p='p1']`）：按顺序查找选择器并触发 `.click()`，步间留短延迟（100ms，末步 150ms）以兼容简单 UI 切换。
+     - 完成后测量目标容器（容器形态取 `.device`，独立形态取指定宽高或默认 `1440×900`）的渲染矩形，将尺寸写进 `document.title = 'DW_EXPORT_SIZE:' + w + 'x' + h`（宽限 `360–1920`，高限 `240–2400` 防异常撑爆）。
+3. 第一步探测实际内容高度（仅容器形态且未显式给 `width`/`height` 时执行 `--dump-dom`，超时 25s），读出 `DW_EXPORT_SIZE:WxH`；第二步执行无头截图：
+   `chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --force-device-scale-factor=2 --window-size=W,H --virtual-time-budget=2500 --screenshot=<out.png> <fileURL>`（超时 35s）。
 4. 读取生成的 PNG 并经 `readImageSize` 核实为合法 PNG 文件头且宽高 > 0；任一步失败返回 `{ ok: false, reason, hint }`，由编排层降级为占位卡片。
 
 ### 4.3 纯 Node.js OOXML `.docx` 生成机制（`lib/docx.mjs`）
@@ -257,18 +258,18 @@ flowchart TD
    - `[Content_Types].xml`
    - `_rels/.rels`
    - `word/_rels/document.xml.rels`
-   - `word/styles.xml`（定义 `Normal`、`Title`、`Heading1`、`Heading2`、`Heading3`、`TableCaption`、`FigureCaption`、`Quote`、`CodeBlock`）
-   - `word/numbering.xml`（定义无序列表 `abstractNumId=1` 与有序列表 `abstractNumId=2`，为文档中每个顶层列表块生成独立 `<w:num>` 并带 `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>`，确保每个新列表从 `1.` 独立递增、子级采用 `(1)` 与 `①`，彻底避免 Word 列表连号或全变成 `1. 1. 1.`）
+   - `word/styles.xml`（定义 `Normal`、`DocTitle`、`Heading1`、`Heading2`、`Heading3`、`TableCaption`、`FigureCaption`；引用块与代码块以单格表格加底纹与左边框内联渲染）
+   - `word/numbering.xml`（定义无序列表 `abstractNumId=1` 与有序列表 `abstractNumId=2`，为文档中每个顶层有序列表及无序父项下各组嵌套有序子列表分配独立 `<w:num>` 并带 `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>`，确保多级编号按 `1.` → `(1)` → `a)` 独立递增，松散列表与 2–4 空格缩进均不断裂连号）
    - `word/header1.xml`（右对齐浅灰文档标题）与 `word/footer1.xml`（居中页码 `第 <PAGE> 页 / 共 <NUMPAGES> 页`）
-   - `word/document.xml`（正文全部段落、表格、图片、网格、占位卡片与 A4 页面节属性）
+   - `word/document.xml`（正文全部段落、表格、图片、网格、占位卡片与 A4 页面节属性；严格遵守 ECMA-376 `<w:pPr>`、`<w:rPr>` 与 `<w:tblPr>` 子元素顺序且单个 `<w:rPr>` 内至多输出一个 `<w:color>`）
    - `word/media/image1.png ...`（全部嵌入图片二进制）
 2. **标题层级映射**：
-   - 第一个 `# ` 映射为 `Title` 样式（22pt 粗体，深蓝底边分割线）；后续 `# ` 或 `## ` 映射为 `Heading1`（15pt 粗体 `#1F4E79`，`outlineLvl=0`，`keepNext`）；`### ` 映射为 `Heading2`（12.5pt 粗体 `#2B579A`，`outlineLvl=1`，`keepNext`）；`#### ` 及以下映射为 `Heading3`（11pt 粗体 `#1F2329`，`outlineLvl=2`，`keepNext`）。
+   - 第一个 `# ` 映射为 `DocTitle` 样式（20pt 粗体，深蓝 `#1D4ED8` 底边分割线）；后续 `# ` 或 `## ` 映射为 `Heading1`（15pt 粗体 `#1D4ED8`，`outlineLvl=0`，`keepNext`）；`### ` 映射为 `Heading2`（12.5pt 粗体 `#2B579A`，`outlineLvl=1`，`keepNext`）；`#### ` 及以下映射为 `Heading3`（11pt 粗体 `#1F2329`，`outlineLvl=2`，`keepNext`）。
 3. **表格与图片排版**：
    - 数据表格总宽固定为 A4 可用宽度 `9026 dxa`（1 英寸左右边距），按列内容权重自动分配合理列宽（首列序号列或短标签列不平均撑大，避免中文单字竖排断行）；表头行设置 `<w:tblHeader/>` 与 `#EDF2F7` 底纹；每行设置 `<w:cantSplit/>`；表前 `表 X-Y …` 标题设居中加粗与 `keepNext`。
-   - 单张图片按原始宽高比等比缩放，最大宽度 `5303520 EMU`（约 14.7 cm），最大高度 `6800000 EMU`（约 18.9 cm，避免单张超高图溢出一整页），居中排布；若带 `caption`，图片段落加 `keepNext`，下方紧跟浅灰小字居中图注。
-   - `proto-grid` 按 `cols`（2 或 3）构建无边框等宽网格表格，每个单元格内放等比缩放后的子图 + 居中子标签，整个网格下方放总图注。
-   - 降级占位卡片渲染为单格带浅灰底纹 `#F8FAFC` 与虚线/细边框 `#CBD5E1` 的提示框，内含醒目标题、目标屏名/状态或 Mermaid 源码摘要以及补齐渲染的提示文案。
+   - 单张图片按原始宽高比等比缩放，最大宽度 `5303520 EMU`（约 14.7 cm），最大高度 `6600000 EMU`（约 18.3 cm，避免单张超高图溢出一整页），居中排布且不独立钳制单边下限以防宽扁或细长图变形；若带 `caption`，图片段落加 `keepNext`，下方紧跟浅灰小字居中图注。
+   - `proto-grid` 按 `cols`（2 或 3）构建无边框等宽网格表格（总宽精确等于 `9026 dxa`），每个单元格内放等比缩放后的子图 + 居中子标签，末行带 `keepNext` 紧连下方总图注。
+   - 降级占位卡片渲染为单格带浅黄底纹 `#FFFBEB` 与琥珀左边框 `#D97706` 的提示框，内含醒目标题、目标屏名/状态或 Mermaid 源码摘要以及补齐渲染的提示文案。
 4. **PKZIP 归档**：
    - 使用标准 CRC32 + `zlib.deflateRawSync` 写入每个文件（图片已压缩采用 STORE 方法 `0` 避免二次压缩膨胀与提速，XML 采用 DEFLATE 方法 `8`），文件名标记 UTF-8 位（`0x0800`）。
 
@@ -277,13 +278,16 @@ flowchart TD
 | 规则码 | 级别 | 判据 |
 |---|---|---|
 | `unclosed_fence` | error | 存在未闭合的代码围栏（` ``` `） |
-| `placeholder_left` | error | 非代码块正文中存在未替换的 `【...】`、独立词 `TBD` 或 `TODO` |
-| `broken_section_ref` | error | 正文出现 `见 X 章`、`见第 X 章`、`见 X.Y`（非代码块内），但文档所有标题中找不到序号为 `X` 或 `X.Y` 的章节 |
+| `placeholder_left` | error | 非代码块正文中存在未替换的 `{{...}}`、独立词 `TBD` / `TODO` / `FIXME` 或显式空/待填类括号（如 `【】`、`【待补充…】`、`【填写：…】`）；常规中文按钮写法（如 `【保存】`、`【填写原因】`）不误报 |
+| `broken_section_ref` | error | 正文出现 `见 X 章`、`见第 X 章`、`见 X.Y`、`见第 X.Y 节`（非代码块内），但文档所有标题中找不到序号为 `X` 或 `X.Y` 的章节 |
 | `broken_table_ref` | error | 正文出现 `见表 X-Y`，但文档中找不到对应 `表 X-Y` 标题 |
-| `invalid_proto_directive` | error | `proto` 或 `proto-grid` 指令语法损坏、缺少必需属性或 `cols` 不在 2–3 范围 |
-| `missing_local_image` | error | Markdown 本地图片路径指向的文件不存在（外部 `http(s)://` URL 报 warning，不作为本地缺失错误） |
-| `missing_proto_file` | error | 存在 `proto`/`proto-grid` 指令，但既未写 `file=` 且传入 `--prototype` 时目标文件不存在 |
-| `missing_proto_screen` | error | 传入了存在的 `preview.mjs` 容器原型，但指令指定的 `screen` 在原型屏列表中不存在 |
+| `invalid_proto_directive` | error | `proto` 或 `proto-grid` 指令语法损坏、缺少必需定位属性或 `cols` 不在 2–3 范围 |
+| `missing_local_image` | error | Markdown 本地图片路径指向的文件不存在 |
+| `missing_proto_file` | error | 指令显式写了 `file=` 但对应文件不存在，或命令行传了 `--prototype` 但该文件不存在 |
+| `missing_proto_screen` | error | 传入了有效的 `preview.mjs` 容器原型，但指令指定的 `screen` 在原型屏列表中不存在 |
+| `missing_proto_state` | error | 传入了有效的 `preview.mjs` 容器原型且屏存在，但指令指定的 `state` 在该屏 `.status` 层中不存在 |
+| `prototype_not_specified` | warning | 正文含未写 `file=` 的 `proto` 指令，但调用方未传 `--prototype`（跳过屏名与状态校验） |
+| `external_image_url` | warning | Markdown 图片为外链 `http(s)://` URL（导出时不联网下载，将降级为占位卡片） |
 | `heading_level_jump` | warning | 标题层级向下跳跃超过 1 级（例如 H2 直接跳到 H4） |
 
 ---
@@ -344,6 +348,12 @@ flowchart TD
 
 ---
 
+## 9. AI 契约补充
+
+不适用：本次交付的 `export-docx.mjs` 为纯确定性命令行工具，不包含模型自主调用或运行期 LLM 契约。
+
+---
+
 ## 10. 状态机
 
 不适用：`export-docx.mjs` 为无状态单次批处理命令行工具，无跨进程持久状态流转。
@@ -365,7 +375,7 @@ flowchart TD
 | AC-009 | `dw-workflow/SKILL.md`、`dw-prd/SKILL.md`、`AGENTS.md`、`README.md`、`README_zh.md`、`INSTALL.md`、`INSTALL_zh.md`、`docs/REQUIREMENTS.md`、`docs/index.md`、`engineering-context/`（登记表、地图卡、`人读PRD导出.md` 域卡、刷新 `skill文档.md`）与 `CHANGELOG.md`（`## 未发布`）均已同步 | FR-011 |
 | AC-010 | `test/cards-mandatory.test.mjs` 已纳入 `dw-prd-human`；新增 `test/prd-human-skill.test.mjs` 与 `test/prd-human-export.test.mjs` 并对每条新闸完成反向自检；全仓 `node --test test/*.test.mjs` 零失败 | FR-012 |
 | AC-011 | 在任务 worktree 内执行 `./install.mjs .tmp/dw-prd-human/install-check --source-dir=. --yes --no-companions --no-codegraph --no-ctx-link` 真装一次，验证 `.agents/skills/dw-prd-human/` 完整复制且可脱离仓库直接运行 `export-docx.mjs --help` 与导出 | FR-001, FR-010, FR-011 |
-| AC-012 | `ctx lint-cards` 与 `ctx probe` 在任务 worktree 内运行通过无新增违规 | FR-011 |
+| AC-012 | `ctx lint-cards` 在任务 worktree 内运行通过且零新增违规（`ctx probe` 因本仓 `probe-set.md` 存量模板占位缺口，见 `docs/TODO.md`，预期返回门禁自检通过与 `NO-PROBE`） | FR-011 |
 | AC-013 | 本次涉及 P（代码）与 K（skill 文档）对象面，按 `dw-review-gate` 跑完完整评审门（规范轴、忠实轴、残留轴、文档轴、skill 原则轴），P0 与 P1 全部清零，评审报告落盘至 `docs/report/` 并登记进 `docs/index.md` | — |
 | AC-014 | §8.1 兼容取舍与 §13 过稿记录均由拍板人 `weidwonder` 确认留痕 | — |
 

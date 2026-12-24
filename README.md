@@ -107,7 +107,7 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 │       ├── dw-doc-governance/  # where documents live, how long they live, how they retire; decision records
 │       └── dw-prose/           # how to write normative text, comments, cards and prompts
 ├── docs/                       # this repo's own requirements, TODO, specs, plans, reports, decision records
-└── test/                       # machine gates and tests for the installer, ctx and preview (not shipped)
+└── test/                       # machine gates and tests for the installer, ctx, preview and export-docx (not shipped)
 ```
 
 **How the skills divide the work**: `dw-prd` turns a raw idea into an AI-ready PRD (or use `dw-prd-human` when producing a human-readable Word PRD for human reviewers and engineers); an AI-ready PRD feeds `dw-workflow` Step 1; the workflow fixes the order and loads each gate's own skill when it gets there. Every skill's entry states what it owns and which neighbour owns the rest.

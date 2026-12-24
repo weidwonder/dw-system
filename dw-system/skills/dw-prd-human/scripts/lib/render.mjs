@@ -4,9 +4,12 @@
 // 结构化降级结果，不抛未捕获异常阻断导出。
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { extractPrototypeScreens } from './markdown.mjs'
+import { extractPrototypeScreens, matchScreenState } from './markdown.mjs'
+
+export { extractPrototypeScreens }
 
 /**
  * 从 PNG / JPEG / GIF 二进制头读取像素宽高与格式。
@@ -15,7 +18,6 @@ import { extractPrototypeScreens } from './markdown.mjs'
 export function readImageSize(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 10) return null
 
-  // PNG: 89 50 4E 47 0D 0A 1A 0A，IHDR 宽高位于字节 16..24
   if (
     buf.length >= 24 &&
     buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
@@ -27,7 +29,6 @@ export function readImageSize(buf) {
     return null
   }
 
-  // GIF: GIF87a / GIF89a
   if (
     buf.length >= 10 &&
     buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38 &&
@@ -39,7 +40,6 @@ export function readImageSize(buf) {
     return null
   }
 
-  // JPEG: FF D8 开头，沿段标记定位 SOF0..SOF15
   if (buf[0] === 0xff && buf[1] === 0xd8) {
     let offset = 2
     while (offset + 4 < buf.length) {
@@ -47,7 +47,6 @@ export function readImageSize(buf) {
       if (offset >= buf.length) break
       const marker = buf[offset]
       offset += 1
-      // 无长度字段的独立标记
       if ((marker >= 0xd0 && marker <= 0xd9) || marker === 0x01) continue
       if (offset + 2 > buf.length) break
       const segLen = buf.readUInt16BE(offset)
@@ -68,6 +67,29 @@ export function readImageSize(buf) {
   }
 
   return null
+}
+
+/**
+ * 跨平台执行子进程：Windows 上 Node >=20.12 直接 spawn `.cmd`/`.bat` 必报 EINVAL，
+ * 因此对 `.cmd`/`.bat` 与无后缀裸命令启用 `shell: true`，而对 `.exe` 绝对路径保持 `shell: false`
+ * 以避免 `Program Files` 空格被拆开。
+ */
+export function needsWinShell(bin, platform = process.platform) {
+  if (platform !== 'win32') return false
+  if (/\.(?:cmd|bat)$/i.test(bin)) return true
+  return !/[\\/]/.test(bin) && !/\.exe$/i.test(bin)
+}
+
+function spawnExternal(bin, args, opts = {}) {
+  return spawnSync(bin, args, {
+    encoding: 'utf8',
+    shell: needsWinShell(bin),
+    ...opts,
+  })
+}
+
+function hasPathSep(p) {
+  return /[\\/]/.test(String(p || ''))
 }
 
 function browserCandidates() {
@@ -102,7 +124,7 @@ function browserCandidates() {
 }
 
 function checkExecutable(bin, args = ['--version']) {
-  const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 10000 })
+  const r = spawnExternal(bin, args, { timeout: 10000 })
   if (r.status === 0) return { ok: true, output: (r.stdout || r.stderr || '').trim() }
   const detail = r.error ? r.error.message : `退出码 ${r.status}`
   return { ok: false, detail }
@@ -110,11 +132,11 @@ function checkExecutable(bin, args = ['--version']) {
 
 /**
  * 探测可用的 Chromium 系无头浏览器。
- * 传入 explicitPath 时只校验该路径，不静默回退到其他浏览器。
+ * 传入 explicitPath 时只校验该路径或命令，不静默回退到其他浏览器。
  */
 export function findBrowser(explicitPath = '') {
   if (explicitPath) {
-    if (!existsSync(explicitPath)) {
+    if (hasPathSep(explicitPath) && !existsSync(explicitPath)) {
       return { reason: `指定的浏览器不存在：${explicitPath}` }
     }
     const check = checkExecutable(explicitPath)
@@ -124,7 +146,7 @@ export function findBrowser(explicitPath = '') {
 
   const tried = []
   for (const bin of browserCandidates()) {
-    if (!existsSync(bin)) continue
+    if (hasPathSep(bin) && !existsSync(bin)) continue
     const check = checkExecutable(bin)
     if (check.ok) return { bin }
     tried.push(`${bin}（${check.detail}）`)
@@ -138,18 +160,27 @@ export function findBrowser(explicitPath = '') {
 
 /**
  * 探测可用的 Mermaid CLI（mmdc）。
- * 传入 explicitPath 时只校验该路径，不静默回退。
+ * 传入 explicitPath 时只校验该路径或命令，不静默回退。
  */
 export function findMmdc(explicitPath = '') {
   if (explicitPath) {
+    if (hasPathSep(explicitPath) && !existsSync(explicitPath)) {
+      return { reason: `指定的 mmdc 不存在：${explicitPath}` }
+    }
     const check = checkExecutable(explicitPath)
     if (check.ok) return { bin: explicitPath }
     return { reason: `指定的 mmdc 无法运行：${explicitPath}（${check.detail}）` }
   }
+  const cmdName = process.platform === 'win32' ? 'mmdc.cmd' : 'mmdc'
   const candidates = []
   if (process.env.MMDC_BIN) candidates.push(process.env.MMDC_BIN)
-  candidates.push(process.platform === 'win32' ? 'mmdc.cmd' : 'mmdc')
+  candidates.push(cmdName)
+  // 同时探测文档推荐的独立工具目录，装完即可自动发现
+  const localToolBin = path.join(homedir(), '.local', 'tools', 'mermaid-cli', 'node_modules', '.bin', cmdName)
+  if (existsSync(localToolBin)) candidates.push(localToolBin)
+
   for (const cmd of candidates) {
+    if (hasPathSep(cmd) && !existsSync(cmd)) continue
     const check = checkExecutable(cmd)
     if (check.ok) return { bin: cmd }
   }
@@ -157,11 +188,11 @@ export function findMmdc(explicitPath = '') {
 }
 
 function buildCaptureHtml(rawHtml, protoDir, { isContainer, targetIndex, state, click, explicitW, explicitH }) {
-  const baseHref = pathToFileURL(protoDir + path.sep).href
+  const baseHref = pathToFileURL(protoDir + path.sep).href.replace(/"/g, '&quot;')
   const cleanCss = isContainer
     ? `
 html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; overflow: hidden !important; }
-header.prototype-meta, .anno-notes-panel, .screen-notes, .device-name, [class^="anno-"], [class*=" anno-"] { display: none !important; visibility: hidden !important; }
+header.prototype-meta, .anno-notes-panel, .screen-notes, .device-name, [data-anno-rt], [class^="anno-"], [class*=" anno-"] { display: none !important; visibility: hidden !important; }
 main.stage { margin: 0 !important; padding: 0 !important; max-width: none !important; width: auto !important; }
 .devices { display: block !important; margin: 0 !important; padding: 0 !important; gap: 0 !important; }
 .device-wrap { display: none !important; margin: 0 !important; padding: 0 !important; }
@@ -170,6 +201,7 @@ main.stage { margin: 0 !important; padding: 0 !important; max-width: none !impor
 `
     : `html, body { overflow: hidden !important; }`
 
+  // 防止 JSON 内出现 `</script>` 提前闭合注入脚本
   const prepPayload = JSON.stringify({
     isContainer,
     targetIndex,
@@ -177,7 +209,7 @@ main.stage { margin: 0 !important; padding: 0 !important; max-width: none !impor
     click: click || '',
     explicitW: explicitW || 0,
     explicitH: explicitH || 0,
-  })
+  }).replace(/</g, '\\u003c')
 
   const prepScript = `
 (function () {
@@ -195,20 +227,33 @@ main.stage { margin: 0 !important; padding: 0 !important; max-width: none !impor
     var candidates = [normalized];
     if (normalized.indexOf('state-') === 0) candidates.push(normalized.slice(6));
     else candidates.push('state-' + normalized);
-    var matched = '';
+    var matchedEl = null;
+    var matchedCls = '';
     var layers = screen.querySelectorAll(':scope > .status');
     for (var i = 0; i < layers.length; i++) {
       for (var c = 0; c < candidates.length; c++) {
-        if (layers[i].classList.contains(candidates[c])) { matched = candidates[c]; break; }
+        if (layers[i].classList.contains(candidates[c])) {
+          matchedEl = layers[i];
+          matchedCls = candidates[c];
+          break;
+        }
       }
-      if (matched) break;
+      if (matchedEl) break;
     }
-    if (matched && typeof window.setScreenState === 'function') {
-      try { window.setScreenState(screen, matched); return; } catch (_) {}
+    if (!matchedEl) return;
+    // structure.css 要求在 .screen 上挂 state-<状态名> 才会切出对应 .status 层
+    var screenCls = matchedCls.indexOf('state-') === 0 ? matchedCls : ('state-' + matchedCls);
+    if (typeof window.setScreenState === 'function') {
+      try { window.setScreenState(screen, screenCls); } catch (_) {}
     }
-    if (matched) {
+    // 若为自定义状态名或容器无内置切换脚本，回退到显式切换并保持 flex 布局
+    if (window.getComputedStyle(matchedEl).display === 'none') {
       for (var j = 0; j < layers.length; j++) {
-        layers[j].style.display = layers[j].classList.contains(matched) ? 'block' : 'none';
+        if (layers[j] === matchedEl) {
+          layers[j].style.setProperty('display', 'flex', 'important');
+        } else {
+          layers[j].style.setProperty('display', 'none', 'important');
+        }
       }
     }
   }
@@ -264,19 +309,26 @@ main.stage { margin: 0 !important; padding: 0 !important; max-width: none !impor
 })();
 `
 
-  const injectHead = `<base href="${baseHref}" /><style id="dw-export-clean">${cleanCss}</style>`
-  const injectBody = `<script id="dw-export-prep">${prepScript}<` + `/script>`
+  const baseTag = `<base href="${baseHref}" />`
+  const styleTag = `<style id="dw-export-clean">${cleanCss}</style>`
+  const scriptTag = `<script id="dw-export-prep">${prepScript}<` + `/script>`
 
   let out = rawHtml
+  // <base> 置于 <head> 顶部，<style id="dw-export-clean"> 置于 </head> 末尾以在层叠顺序压过 anno.css 与 CUSTOM-CSS
   if (/<head[^>]*>/i.test(out)) {
-    out = out.replace(/<head[^>]*>/i, (m) => `${m}\n${injectHead}`)
+    out = out.replace(/<head[^>]*>/i, (m) => `${m}\n${baseTag}`)
   } else {
-    out = `${injectHead}\n${out}`
+    out = `${baseTag}\n${out}`
+  }
+  if (/<\/head>/i.test(out)) {
+    out = out.replace(/<\/head>/i, () => `${styleTag}\n</head>`)
+  } else {
+    out = `${styleTag}\n${out}`
   }
   if (/<\/body>/i.test(out)) {
-    out = out.replace(/<\/body>/i, () => `${injectBody}\n</body>`)
+    out = out.replace(/<\/body>/i, () => `${scriptTag}\n</body>`)
   } else {
-    out = `${out}\n${injectBody}`
+    out = `${out}\n${scriptTag}`
   }
   return out
 }
@@ -303,15 +355,26 @@ export function captureProtoShot(spec, options) {
     }
   }
 
-  const rawHtml = readFileSync(protoPath, 'utf8')
+  let rawHtml
+  try {
+    rawHtml = readFileSync(protoPath, 'utf8')
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'prototype_missing',
+      hint: `无法读取原型文件（${protoPath}）：${err.message}`,
+    }
+  }
+
   const screens = extractPrototypeScreens(rawHtml)
   const isContainer = screens.length > 0
 
   let targetIndex = 0
   let defaultDesktop = true
   if (isContainer) {
+    let matched = screens[0]
     if (spec.screen) {
-      const matched = /^\d+$/.test(spec.screen)
+      matched = /^\d+$/.test(spec.screen)
         ? screens[Number(spec.screen) - 1]
         : screens.find((s) => s.name === spec.screen)
       if (!matched) {
@@ -322,12 +385,18 @@ export function captureProtoShot(spec, options) {
           hint: `原型中未找到屏「${spec.screen}」，可用屏：${names}`,
         }
       }
-      targetIndex = matched.index - 1
-      defaultDesktop = matched.isDesktop
-    } else {
-      targetIndex = 0
-      defaultDesktop = screens[0].isDesktop
     }
+    if (spec.state && spec.state !== 'default' && spec.state !== 'is-default') {
+      if (!matchScreenState(matched.states, spec.state)) {
+        return {
+          ok: false,
+          reason: 'prototype_state_not_found',
+          hint: `屏「${matched.name || matched.index}」中未找到状态「${spec.state}」，可用状态：${matched.states.join('、') || '（无）'}`,
+        }
+      }
+    }
+    targetIndex = matched.index - 1
+    defaultDesktop = matched.isDesktop
   }
 
   const prepHtml = buildCaptureHtml(rawHtml, path.dirname(protoPath), {
@@ -345,9 +414,8 @@ export function captureProtoShot(spec, options) {
   let winW = spec.width || (defaultDesktop ? 1440 : 420)
   let winH = spec.height || 900
 
-  // 容器形态未显式指定宽高时，先探一次实际渲染盒子尺寸，避免底部截断或多余留白
   if (isContainer && (!spec.width || !spec.height)) {
-    const probe = spawnSync(
+    const probe = spawnExternal(
       browserBin,
       [
         '--headless=new',
@@ -358,7 +426,7 @@ export function captureProtoShot(spec, options) {
         '--dump-dom',
         targetUrl,
       ],
-      { encoding: 'utf8', timeout: 25000, maxBuffer: 32 * 1024 * 1024 },
+      { timeout: 25000, maxBuffer: 32 * 1024 * 1024 },
     )
     if (probe.status === 0 && probe.stdout) {
       const m = probe.stdout.match(/<title>DW_EXPORT_SIZE:(\d+)x(\d+)<\/title>/i)
@@ -369,7 +437,7 @@ export function captureProtoShot(spec, options) {
     }
   }
 
-  const shot = spawnSync(
+  const shot = spawnExternal(
     browserBin,
     [
       '--headless=new',
@@ -382,7 +450,7 @@ export function captureProtoShot(spec, options) {
       `--screenshot=${outFile}`,
       targetUrl,
     ],
-    { encoding: 'utf8', timeout: 35000, maxBuffer: 16 * 1024 * 1024 },
+    { timeout: 35000, maxBuffer: 16 * 1024 * 1024 },
   )
 
   if (shot.status !== 0 || !existsSync(outFile)) {
@@ -436,10 +504,10 @@ export function renderMermaid(code, options) {
     env.PUPPETEER_EXECUTABLE_PATH = browserBin
   }
 
-  const r = spawnSync(
+  const r = spawnExternal(
     mmdcBin,
     args,
-    { encoding: 'utf8', env, timeout: 35000, maxBuffer: 16 * 1024 * 1024 },
+    { env, timeout: 35000, maxBuffer: 16 * 1024 * 1024 },
   )
   if (r.status !== 0 || !existsSync(outFile)) {
     const detail = r.error ? r.error.message : (r.stderr || `退出码 ${r.status}`).trim().slice(0, 200)

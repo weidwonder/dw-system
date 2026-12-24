@@ -1,5 +1,5 @@
 // 纯 Node.js OOXML (.docx) 构建器与 PKZIP 打包器（零第三方依赖）。
-// 输出符合 Office Open XML 规范的 Word 文档：统一中文商务排版、分级标题、
+// 输出严格符合 ECMA-376 Office Open XML 规范的 Word 文档：统一中文商务排版、分级标题、
 // 每组独立重排的多级编号、跨页重复表头表格、图表防跨页分离、等比缩放单图与
 // 多列对比图网格、降级占位卡片以及页眉页码页脚。
 import { deflateRawSync } from 'node:zlib'
@@ -18,7 +18,7 @@ const CRC_TABLE = (() => {
   return table
 })()
 
-function crc32(buf) {
+export function crc32(buf) {
   let c = 0xffffffff
   for (let i = 0; i < buf.length; i += 1) {
     c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
@@ -43,14 +43,13 @@ export function createZip(entries) {
     const comp = useStore ? raw : deflateRawSync(raw)
     const method = useStore ? 0 : 8
 
-    // Local file header (30 bytes)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
-    local.writeUInt16LE(20, 4)        // version needed
-    local.writeUInt16LE(0x0800, 6)    // UTF-8 filename flag
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x0800, 6)
     local.writeUInt16LE(method, 8)
-    local.writeUInt16LE(0, 10)        // mod time
-    local.writeUInt16LE(0x5421, 12)   // mod date (fixed deterministic)
+    local.writeUInt16LE(0, 10)
+    local.writeUInt16LE(0x5421, 12)
     local.writeUInt32LE(crc, 14)
     local.writeUInt32LE(comp.length, 18)
     local.writeUInt32LE(raw.length, 22)
@@ -59,12 +58,11 @@ export function createZip(entries) {
 
     localChunks.push(local, nameBuf, comp)
 
-    // Central directory header (46 bytes)
     const central = Buffer.alloc(46)
     central.writeUInt32LE(0x02014b50, 0)
-    central.writeUInt16LE(20, 4)      // version made by
-    central.writeUInt16LE(20, 6)      // version needed
-    central.writeUInt16LE(0x0800, 8)  // UTF-8 filename flag
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0x0800, 8)
     central.writeUInt16LE(method, 10)
     central.writeUInt16LE(0, 12)
     central.writeUInt16LE(0x5421, 14)
@@ -116,23 +114,59 @@ const MAX_SINGLE_IMG_W_EMU = 5303520 // ~14.7 cm
 const MAX_SINGLE_IMG_H_EMU = 6600000 // ~18.3 cm
 const EMU_PER_PX = 9525              // 96 DPI 基准
 
-function scaleImageEmu(pxW, pxH, maxWEmu, maxHEmu) {
+/** 等比缩放图片尺寸到目标框内，始终保持原始纵横比不变形。 */
+export function scaleImageEmu(pxW, pxH, maxWEmu, maxHEmu) {
   const safeW = Math.max(1, Number(pxW) || 800)
   const safeH = Math.max(1, Number(pxH) || 450)
-  // 高清截屏为 2x scale，按逻辑像素换算更接近真实阅读清晰度
-  let wEmu = Math.round((safeW / 2) * EMU_PER_PX)
-  let hEmu = Math.round((safeH / 2) * EMU_PER_PX)
-  if (wEmu > maxWEmu) {
-    const ratio = maxWEmu / wEmu
-    wEmu = maxWEmu
-    hEmu = Math.round(hEmu * ratio)
-  }
-  if (hEmu > maxHEmu) {
-    const ratio = maxHEmu / hEmu
-    hEmu = maxHEmu
-    wEmu = Math.round(wEmu * ratio)
-  }
-  return { cx: Math.max(914400, wEmu), cy: Math.max(457200, hEmu) }
+  // 高清截屏为 2x scale，按逻辑像素换算；极小图（如测试 1×1）按 1x 避免趋零
+  const div = (safeW >= 32 && safeH >= 32) ? 2 : 1
+  let wEmu = (safeW / div) * EMU_PER_PX
+  let hEmu = (safeH / div) * EMU_PER_PX
+  const ratio = Math.min(1, maxWEmu / wEmu, maxHEmu / hEmu)
+  wEmu = Math.max(1, Math.round(wEmu * ratio))
+  hEmu = Math.max(1, Math.round(hEmu * ratio))
+  return { cx: wEmu, cy: hEmu }
+}
+
+/** 严格按 ECMA-376 CT_PPr 顺序组装段落属性。 */
+function buildPPr({ pStyle, keepNext, keepLines, numPr, pBdr, shd, spacing, ind, jc, outlineLvl } = {}) {
+  const parts = []
+  if (pStyle) parts.push(`<w:pStyle w:val="${pStyle}"/>`)
+  if (keepNext) parts.push('<w:keepNext/>')
+  if (keepLines) parts.push('<w:keepLines/>')
+  if (numPr) parts.push(numPr)
+  if (pBdr) parts.push(pBdr)
+  if (shd) parts.push(shd)
+  if (spacing) parts.push(spacing)
+  if (ind) parts.push(ind)
+  if (jc) parts.push(`<w:jc w:val="${jc}"/>`)
+  if (outlineLvl !== undefined) parts.push(`<w:outlineLvl w:val="${outlineLvl}"/>`)
+  return parts.length ? `<w:pPr>${parts.join('')}</w:pPr>` : ''
+}
+
+/** 严格按 ECMA-376 CT_RPr 顺序组装文字属性，且确保 `<w:color>` 至多出现一次。 */
+function buildRPr({ rFonts, bold, italic, strike, color, sz, highlight, underline, shd } = {}) {
+  const parts = []
+  if (rFonts) parts.push(rFonts)
+  if (bold) parts.push('<w:b/>')
+  if (italic) parts.push('<w:i/>')
+  if (strike) parts.push('<w:strike/>')
+  if (color) parts.push(`<w:color w:val="${color}"/>`)
+  if (sz) parts.push(`<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`)
+  if (highlight) parts.push(`<w:highlight w:val="${highlight}"/>`)
+  if (underline) parts.push(`<w:u w:val="${underline}"/>`)
+  if (shd) parts.push(shd)
+  return parts.length ? `<w:rPr>${parts.join('')}</w:rPr>` : ''
+}
+
+/** 严格按 ECMA-376 CT_TblPr 顺序组装表格属性：tblW → tblBorders → shd → tblLayout → tblCellMar。 */
+function buildTblPr({ widthDxa, borders, shd, layout, cellMar }) {
+  const parts = [`<w:tblW w:w="${widthDxa}" w:type="dxa"/>`]
+  if (borders) parts.push(`<w:tblBorders>${borders}</w:tblBorders>`)
+  if (shd) parts.push(shd)
+  if (layout) parts.push(`<w:tblLayout w:type="${layout}"/>`)
+  if (cellMar) parts.push(`<w:tblCellMar>${cellMar}</w:tblCellMar>`)
+  return `<w:tblPr>${parts.join('')}</w:tblPr>`
 }
 
 function buildStylesXml() {
@@ -140,17 +174,14 @@ function buildStylesXml() {
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:docDefaults>
     <w:rPrDefault>
-      <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="微软雅黑" w:cs="Calibri"/>
-        <w:color w:val="1F2329"/>
-        <w:sz w:val="21"/>
-        <w:szCs w:val="21"/>
-      </w:rPr>
+      ${buildRPr({
+        rFonts: '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="微软雅黑" w:cs="Calibri"/>',
+        color: '1F2329',
+        sz: '21',
+      })}
     </w:rPrDefault>
     <w:pPrDefault>
-      <w:pPr>
-        <w:spacing w:before="40" w:after="100" w:line="320" w:lineRule="auto"/>
-      </w:pPr>
+      ${buildPPr({ spacing: '<w:spacing w:before="40" w:after="100" w:line="320" w:lineRule="auto"/>' })}
     </w:pPrDefault>
   </w:docDefaults>
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
@@ -161,99 +192,70 @@ function buildStylesXml() {
     <w:name w:val="Title"/>
     <w:basedOn w:val="Normal"/>
     <w:qFormat/>
-    <w:pPr>
-      <w:keepNext/>
-      <w:spacing w:before="120" w:after="240" w:line="360" w:lineRule="auto"/>
-      <w:pBdr><w:bottom w:val="single" w:sz="12" w:space="8" w:color="1D4ED8"/></w:pBdr>
-    </w:pPr>
-    <w:rPr>
-      <w:b/>
-      <w:color w:val="111827"/>
-      <w:sz w:val="40"/>
-      <w:szCs w:val="40"/>
-    </w:rPr>
+    ${buildPPr({
+      keepNext: true,
+      pBdr: '<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="8" w:color="1D4ED8"/></w:pBdr>',
+      spacing: '<w:spacing w:before="120" w:after="240" w:line="360" w:lineRule="auto"/>',
+    })}
+    ${buildRPr({ bold: true, color: '111827', sz: '40' })}
   </w:style>
   <w:style w:type="paragraph" w:styleId="Heading1">
     <w:name w:val="heading 1"/>
     <w:basedOn w:val="Normal"/>
     <w:next w:val="Normal"/>
     <w:qFormat/>
-    <w:pPr>
-      <w:keepNext/>
-      <w:keepLines/>
-      <w:spacing w:before="280" w:after="120" w:line="320" w:lineRule="auto"/>
-      <w:outlineLvl w:val="0"/>
-    </w:pPr>
-    <w:rPr>
-      <w:b/>
-      <w:color w:val="1D4ED8"/>
-      <w:sz w:val="30"/>
-      <w:szCs w:val="30"/>
-    </w:rPr>
+    ${buildPPr({
+      keepNext: true,
+      keepLines: true,
+      spacing: '<w:spacing w:before="280" w:after="120" w:line="320" w:lineRule="auto"/>',
+      outlineLvl: 0,
+    })}
+    ${buildRPr({ bold: true, color: '1D4ED8', sz: '30' })}
   </w:style>
   <w:style w:type="paragraph" w:styleId="Heading2">
     <w:name w:val="heading 2"/>
     <w:basedOn w:val="Normal"/>
     <w:next w:val="Normal"/>
     <w:qFormat/>
-    <w:pPr>
-      <w:keepNext/>
-      <w:keepLines/>
-      <w:spacing w:before="220" w:after="90" w:line="300" w:lineRule="auto"/>
-      <w:outlineLvl w:val="1"/>
-    </w:pPr>
-    <w:rPr>
-      <w:b/>
-      <w:color w:val="2B579A"/>
-      <w:sz w:val="25"/>
-      <w:szCs w:val="25"/>
-    </w:rPr>
+    ${buildPPr({
+      keepNext: true,
+      keepLines: true,
+      spacing: '<w:spacing w:before="220" w:after="90" w:line="300" w:lineRule="auto"/>',
+      outlineLvl: 1,
+    })}
+    ${buildRPr({ bold: true, color: '2B579A', sz: '25' })}
   </w:style>
   <w:style w:type="paragraph" w:styleId="Heading3">
     <w:name w:val="heading 3"/>
     <w:basedOn w:val="Normal"/>
     <w:next w:val="Normal"/>
     <w:qFormat/>
-    <w:pPr>
-      <w:keepNext/>
-      <w:keepLines/>
-      <w:spacing w:before="160" w:after="60" w:line="280" w:lineRule="auto"/>
-      <w:outlineLvl w:val="2"/>
-    </w:pPr>
-    <w:rPr>
-      <w:b/>
-      <w:color w:val="1F2329"/>
-      <w:sz w:val="22"/>
-      <w:szCs w:val="22"/>
-    </w:rPr>
+    ${buildPPr({
+      keepNext: true,
+      keepLines: true,
+      spacing: '<w:spacing w:before="160" w:after="60" w:line="280" w:lineRule="auto"/>',
+      outlineLvl: 2,
+    })}
+    ${buildRPr({ bold: true, color: '1F2329', sz: '22' })}
   </w:style>
   <w:style w:type="paragraph" w:styleId="TableCaption">
     <w:name w:val="Table Caption"/>
     <w:basedOn w:val="Normal"/>
-    <w:pPr>
-      <w:keepNext/>
-      <w:jc w:val="center"/>
-      <w:spacing w:before="140" w:after="60" w:line="260" w:lineRule="auto"/>
-    </w:pPr>
-    <w:rPr>
-      <w:b/>
-      <w:color w:val="1F2329"/>
-      <w:sz w:val="20"/>
-      <w:szCs w:val="20"/>
-    </w:rPr>
+    ${buildPPr({
+      keepNext: true,
+      spacing: '<w:spacing w:before="140" w:after="60" w:line="260" w:lineRule="auto"/>',
+      jc: 'center',
+    })}
+    ${buildRPr({ bold: true, color: '1F2329', sz: '20' })}
   </w:style>
   <w:style w:type="paragraph" w:styleId="FigureCaption">
     <w:name w:val="Figure Caption"/>
     <w:basedOn w:val="Normal"/>
-    <w:pPr>
-      <w:jc w:val="center"/>
-      <w:spacing w:before="60" w:after="160" w:line="260" w:lineRule="auto"/>
-    </w:pPr>
-    <w:rPr>
-      <w:color w:val="57606A"/>
-      <w:sz w:val="18"/>
-      <w:szCs w:val="18"/>
-    </w:rPr>
+    ${buildPPr({
+      spacing: '<w:spacing w:before="60" w:after="160" w:line="260" w:lineRule="auto"/>',
+      jc: 'center',
+    })}
+    ${buildRPr({ color: '57606A', sz: '18' })}
   </w:style>
 </w:styles>`
 }
@@ -306,12 +308,12 @@ function buildHeaderXml(titleText) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:p>
-    <w:pPr>
-      <w:jc w:val="right"/>
-      <w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="E5E7EB"/></w:pBdr>
-    </w:pPr>
+    ${buildPPr({
+      pBdr: '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="E5E7EB"/></w:pBdr>',
+      jc: 'right',
+    })}
     <w:r>
-      <w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:color w:val="8C959F"/><w:sz w:val="17"/></w:rPr>
+      ${buildRPr({ rFonts: '<w:rFonts w:eastAsia="微软雅黑"/>', color: '8C959F', sz: '17' })}
       <w:t xml:space="preserve">${xmlEscape(titleText || '产品需求文档')}</w:t>
     </w:r>
   </w:p>
@@ -319,19 +321,20 @@ function buildHeaderXml(titleText) {
 }
 
 function buildFooterXml() {
+  const fRPr = buildRPr({ rFonts: '<w:rFonts w:eastAsia="微软雅黑"/>', color: '8C959F', sz: '17' })
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:p>
-    <w:pPr><w:jc w:val="center"/></w:pPr>
-    <w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:color w:val="8C959F"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve">第 </w:t></w:r>
+    ${buildPPr({ jc: 'center' })}
+    <w:r>${fRPr}<w:t xml:space="preserve">第 </w:t></w:r>
     <w:r><w:fldChar w:fldCharType="begin"/></w:r>
     <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
     <w:r><w:fldChar w:fldCharType="end"/></w:r>
-    <w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:color w:val="8C959F"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve"> 页 / 共 </w:t></w:r>
+    <w:r>${fRPr}<w:t xml:space="preserve"> 页 / 共 </w:t></w:r>
     <w:r><w:fldChar w:fldCharType="begin"/></w:r>
     <w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>
     <w:r><w:fldChar w:fldCharType="end"/></w:r>
-    <w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:color w:val="8C959F"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve"> 页</w:t></w:r>
+    <w:r>${fRPr}<w:t xml:space="preserve"> 页</w:t></w:r>
   </w:p>
 </w:ftr>`
 }
@@ -342,7 +345,6 @@ function estimateColumnWidths(headers, rows) {
   const weights = new Array(cols).fill(4)
   const textWeight = (runs) => {
     const s = (runs || []).map((r) => r.text || '').join('')
-    // 中文字符按 2 倍计宽，英文数字按 1 倍
     let w = 0
     for (const ch of s) w += /[\u4e00-\u9fff]/.test(ch) ? 2 : 1
     return Math.min(48, Math.max(4, w))
@@ -360,27 +362,39 @@ function estimateColumnWidths(headers, rows) {
   const raw = weights.map((w) => Math.max(minCol, Math.round((w / totalWeight) * PAGE_CONTENT_DXA)))
   const sum = raw.reduce((a, b) => a + b, 0)
   const scaled = raw.map((w) => Math.round((w / sum) * PAGE_CONTENT_DXA))
-  // 把四舍五入尾差归到最宽那一列，确保列宽总和精确等于 PAGE_CONTENT_DXA
   const diff = PAGE_CONTENT_DXA - scaled.reduce((a, b) => a + b, 0)
   const maxIdx = scaled.indexOf(Math.max(...scaled))
   scaled[maxIdx] += diff
   return scaled
 }
 
+function equalColumnWidths(cols) {
+  const base = Math.floor(PAGE_CONTENT_DXA / cols)
+  const arr = new Array(cols).fill(base)
+  arr[cols - 1] += PAGE_CONTENT_DXA - base * cols
+  return arr
+}
+
 /**
  * 构建完整 `.docx` Buffer。
  * model: { title, blocks, resolvedAssets }
- * resolvedAssets: Map<blockIndex | stringKey, { ok: true, buffer, width, height, ext } | { ok: false, reason, hint, title, detail }>
  */
 export function buildDocx(model) {
   const { title = '产品需求文档', blocks = [], resolvedAssets = new Map() } = model
 
-  const mediaFiles = []       // { name, rId, buffer, ext }
-  const extraRels = []        // { id, type, target, external? }
-  const listNumInstances = [] // { numId, abstractNumId }
+  const mediaFiles = []
+  const extraRels = []
+  const listNumInstances = []
   let nextRelIdx = 10
   let nextDocPrId = 1
   let nextNumId = 1
+
+  const allocNumId = (abstractNumId) => {
+    const numId = nextNumId
+    nextNumId += 1
+    listNumInstances.push({ numId, abstractNumId })
+    return numId
+  }
 
   const registerImage = (asset) => {
     const ext = asset.ext === 'jpg' ? 'jpeg' : (asset.ext || 'png')
@@ -411,27 +425,19 @@ export function buildDocx(model) {
 
   const renderRuns = (runs, extraStyle = {}) => {
     return (runs || []).map((run) => {
-      const rPrParts = []
-      const isBold = Boolean(run.bold || extraStyle.bold)
-      const isItalic = Boolean(run.italic || extraStyle.italic)
-      if (isBold) rPrParts.push('<w:b/>')
-      if (isItalic) rPrParts.push('<w:i/>')
-      if (run.strike) rPrParts.push('<w:strike/>')
-      if (run.highlight) rPrParts.push('<w:highlight w:val="yellow"/>')
-      if (run.code) {
-        rPrParts.push('<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="微软雅黑"/>')
-        rPrParts.push('<w:color w:val="B42318"/>')
-        rPrParts.push('<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>')
-        rPrParts.push('<w:sz w:val="19"/>')
-      } else {
-        if (extraStyle.color) rPrParts.push(`<w:color w:val="${extraStyle.color}"/>`)
-        if (extraStyle.sz) rPrParts.push(`<w:sz w:val="${extraStyle.sz}"/><w:szCs w:val="${extraStyle.sz}"/>`)
-      }
-      const isExternalHref = run.href && /^(?:https?:|mailto:)/i.test(run.href)
-      if (isExternalHref) {
-        rPrParts.push('<w:color w:val="1D4ED8"/><w:u w:val="single"/>')
-      }
-      const rPr = rPrParts.length ? `<w:rPr>${rPrParts.join('')}</w:rPr>` : ''
+      const isExternalHref = Boolean(run.href && /^(?:https?:|mailto:)/i.test(run.href))
+      const color = isExternalHref ? '1D4ED8' : (run.code ? 'B42318' : (extraStyle.color || ''))
+      const rPr = buildRPr({
+        rFonts: run.code ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="微软雅黑"/>' : '',
+        bold: Boolean(run.bold || extraStyle.bold),
+        italic: Boolean(run.italic || extraStyle.italic),
+        strike: Boolean(run.strike),
+        color,
+        sz: run.code ? '19' : (extraStyle.sz || ''),
+        highlight: run.highlight ? 'yellow' : '',
+        underline: isExternalHref ? 'single' : '',
+        shd: run.code ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : '',
+      })
       const runXml = `<w:r>${rPr}<w:t xml:space="preserve">${xmlEscape(run.text || '')}</w:t></w:r>`
       if (isExternalHref) {
         const rId = registerLink(run.href)
@@ -465,34 +471,29 @@ export function buildDocx(model) {
 
   const renderPlaceholderCard = (heading, detailLines, hintText, widthDxa = PAGE_CONTENT_DXA) => {
     const paras = [
-      `<w:p><w:pPr><w:spacing w:before="40" w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="9A3412"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${xmlEscape(heading)}</w:t></w:r></w:p>`,
+      `<w:p>${buildPPr({ spacing: '<w:spacing w:before="40" w:after="60"/>' })}<w:r>${buildRPr({ bold: true, color: '9A3412', sz: '20' })}<w:t xml:space="preserve">${xmlEscape(heading)}</w:t></w:r></w:p>`,
       ...detailLines.filter(Boolean).map((line) =>
-        `<w:p><w:pPr><w:spacing w:before="20" w:after="40" w:line="260" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="微软雅黑"/><w:color w:val="475569"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${xmlEscape(line)}</w:t></w:r></w:p>`
+        `<w:p>${buildPPr({ spacing: '<w:spacing w:before="20" w:after="40" w:line="260" w:lineRule="auto"/>' })}<w:r>${buildRPr({ rFonts: '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="微软雅黑"/>', color: '475569', sz: '18' })}<w:t xml:space="preserve">${xmlEscape(line)}</w:t></w:r></w:p>`
       ),
       hintText
-        ? `<w:p><w:pPr><w:spacing w:before="40" w:after="20"/></w:pPr><w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve">${xmlEscape(hintText)}</w:t></w:r></w:p>`
+        ? `<w:p>${buildPPr({ spacing: '<w:spacing w:before="40" w:after="20"/>' })}<w:r>${buildRPr({ color: '64748B', sz: '17' })}<w:t xml:space="preserve">${xmlEscape(hintText)}</w:t></w:r></w:p>`
         : '',
     ].filter(Boolean).join('')
 
     return `<w:tbl>
-      <w:tblPr>
-        <w:tblW w:w="${widthDxa}" w:type="dxa"/>
-        <w:tblBorders>
-          <w:top w:val="dashed" w:sz="6" w:space="0" w:color="CBD5E1"/>
-          <w:left w:val="single" w:sz="18" w:space="0" w:color="D97706"/>
-          <w:bottom w:val="dashed" w:sz="6" w:space="0" w:color="CBD5E1"/>
-          <w:right w:val="dashed" w:sz="6" w:space="0" w:color="CBD5E1"/>
-        </w:tblBorders>
-        <w:tblCellMar><w:top w:w="120" w:type="dxa"/><w:left w:w="180" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/><w:right w:w="180" w:type="dxa"/></w:tblCellMar>
-      </w:tblPr>
+      ${buildTblPr({
+        widthDxa,
+        borders: '<w:top w:val="dashed" w:sz="6" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="18" w:space="0" w:color="D97706"/><w:bottom w:val="dashed" w:sz="6" w:space="0" w:color="CBD5E1"/><w:right w:val="dashed" w:sz="6" w:space="0" w:color="CBD5E1"/>',
+        cellMar: '<w:top w:w="120" w:type="dxa"/><w:left w:w="180" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/><w:right w:w="180" w:type="dxa"/>',
+      })}
       <w:tblGrid><w:gridCol w:w="${widthDxa}"/></w:tblGrid>
       <w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${widthDxa}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="FFFBEB"/></w:tcPr>${paras}</w:tc></w:tr>
-    </w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr></w:p>`
+    </w:tbl><w:p>${buildPPr({ spacing: '<w:spacing w:before="0" w:after="80"/>' })}</w:p>`
   }
 
   const renderFigureCaption = (captionText) => {
     if (!captionText) return ''
-    return `<w:p><w:pPr><w:pStyle w:val="FigureCaption"/></w:pPr><w:r><w:t xml:space="preserve">${xmlEscape(captionText)}</w:t></w:r></w:p>`
+    return `<w:p>${buildPPr({ pStyle: 'FigureCaption' })}<w:r><w:t xml:space="preserve">${xmlEscape(captionText)}</w:t></w:r></w:p>`
   }
 
   const bodyParts = []
@@ -511,19 +512,19 @@ export function buildDocx(model) {
       } else if (b.level === 3) {
         style = 'Heading2'
       }
-      bodyParts.push(`<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${renderRuns(b.runs)}</w:p>`)
+      bodyParts.push(`<w:p>${buildPPr({ pStyle: style })}${renderRuns(b.runs)}</w:p>`)
       continue
     }
 
     if (b.type === 'hr') {
-      bodyParts.push('<w:p><w:pPr><w:spacing w:before="80" w:after="120"/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="D0D7DE"/></w:pBdr></w:pPr></w:p>')
+      bodyParts.push(`<w:p>${buildPPr({ pBdr: '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="D0D7DE"/></w:pBdr>', spacing: '<w:spacing w:before="80" w:after="120"/>' })}</w:p>`)
       continue
     }
 
     if (b.type === 'paragraph') {
       if (b.captionKind === 'table') {
         const clean = b.text.replace(/^\*\*(.*)\*\*$/, '$1').trim()
-        bodyParts.push(`<w:p><w:pPr><w:pStyle w:val="TableCaption"/></w:pPr><w:r><w:t xml:space="preserve">${xmlEscape(clean)}</w:t></w:r></w:p>`)
+        bodyParts.push(`<w:p>${buildPPr({ pStyle: 'TableCaption' })}<w:r><w:t xml:space="preserve">${xmlEscape(clean)}</w:t></w:r></w:p>`)
       } else if (b.captionKind === 'figure') {
         const clean = b.text.replace(/^\*\*(.*)\*\*$/, '$1').trim()
         bodyParts.push(renderFigureCaption(clean))
@@ -534,19 +535,30 @@ export function buildDocx(model) {
     }
 
     if (b.type === 'list') {
-      // 每个顶层列表分配独立的 numId，确保编号始终从 1 重新递增；有序与无序各自独立
-      const orderedNumId = nextNumId
-      nextNumId += 1
-      listNumInstances.push({ numId: orderedNumId, abstractNumId: 2 })
-      const bulletNumId = nextNumId
-      nextNumId += 1
-      listNumInstances.push({ numId: bulletNumId, abstractNumId: 1 })
+      // 按层级维护有序编号上下文：无序项切换时重置同级及更深层的有序 numId，避免跨父项连号
+      const bulletNumId = allocNumId(1)
+      const orderedByDepth = new Map()
+      const ensureOrderedNumId = (depth) => {
+        if (!orderedByDepth.has(depth)) orderedByDepth.set(depth, allocNumId(2))
+        return orderedByDepth.get(depth)
+      }
 
       for (const it of b.items) {
-        const useNumId = it.ordered ? orderedNumId : bulletNumId
-        bodyParts.push(
-          `<w:p><w:pPr><w:numPr><w:ilvl w:val="${it.depth}"/><w:numId w:val="${useNumId}"/></w:numPr><w:spacing w:before="20" w:after="60" w:line="300" w:lineRule="auto"/></w:pPr>${renderRuns(it.runs)}</w:p>`
-        )
+        if (!it.ordered) {
+          for (const d of [...orderedByDepth.keys()]) {
+            if (d >= it.depth) orderedByDepth.delete(d)
+          }
+          bodyParts.push(
+            `<w:p>${buildPPr({ numPr: `<w:numPr><w:ilvl w:val="${it.depth}"/><w:numId w:val="${bulletNumId}"/></w:numPr>`, spacing: '<w:spacing w:before="20" w:after="60" w:line="300" w:lineRule="auto"/>' })}${renderRuns(it.runs)}</w:p>`
+          )
+        } else {
+          // 若存在已激活的同级或上层有序 numId，则复用以由 hybridMultilevel 自动重启子级；否则新建独立 numId
+          const ancestorDepth = [...orderedByDepth.keys()].filter((d) => d <= it.depth).sort((a, b) => a - b)[0]
+          const useNumId = ancestorDepth !== undefined ? orderedByDepth.get(ancestorDepth) : ensureOrderedNumId(it.depth)
+          bodyParts.push(
+            `<w:p>${buildPPr({ numPr: `<w:numPr><w:ilvl w:val="${it.depth}"/><w:numId w:val="${useNumId}"/></w:numPr>`, spacing: '<w:spacing w:before="20" w:after="60" w:line="300" w:lineRule="auto"/>' })}${renderRuns(it.runs)}</w:p>`
+          )
+        }
       }
       continue
     }
@@ -556,82 +568,68 @@ export function buildDocx(model) {
       const borderColor = isWarn ? 'D97706' : '2B579A'
       const fill = isWarn ? 'FFF8EB' : 'F4F8FC'
       const paras = b.lines.map((lineRuns) =>
-        `<w:p><w:pPr><w:spacing w:before="30" w:after="40" w:line="300" w:lineRule="auto"/></w:pPr>${renderRuns(lineRuns, { color: isWarn ? '7C2D12' : '1E3A5F' })}</w:p>`
+        `<w:p>${buildPPr({ spacing: '<w:spacing w:before="30" w:after="40" w:line="300" w:lineRule="auto"/>' })}${renderRuns(lineRuns, { color: isWarn ? '7C2D12' : '1E3A5F' })}</w:p>`
       ).join('')
       bodyParts.push(`<w:tbl>
-        <w:tblPr>
-          <w:tblW w:w="${PAGE_CONTENT_DXA}" w:type="dxa"/>
-          <w:tblBorders>
-            <w:top w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/>
-            <w:left w:val="single" w:sz="24" w:space="0" w:color="${borderColor}"/>
-          </w:tblBorders>
-          <w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:left w:w="180" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:right w:w="160" w:type="dxa"/></w:tblCellMar>
-        </w:tblPr>
+        ${buildTblPr({
+          widthDxa: PAGE_CONTENT_DXA,
+          borders: `<w:top w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:left w:val="single" w:sz="24" w:space="0" w:color="${borderColor}"/>`,
+          cellMar: '<w:top w:w="90" w:type="dxa"/><w:left w:w="180" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:right w:w="160" w:type="dxa"/>',
+        })}
         <w:tblGrid><w:gridCol w:w="${PAGE_CONTENT_DXA}"/></w:tblGrid>
         <w:tr><w:tc><w:tcPr><w:tcW w:w="${PAGE_CONTENT_DXA}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/></w:tcPr>${paras}</w:tc></w:tr>
-      </w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr></w:p>`)
+      </w:tbl><w:p>${buildPPr({ spacing: '<w:spacing w:before="0" w:after="80"/>' })}</w:p>`)
       continue
     }
 
     if (b.type === 'code') {
       const codeLines = String(b.code || '').split('\n')
+      const codeRPr = buildRPr({ rFonts: '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="微软雅黑"/>', color: '24292F', sz: '18' })
       const paras = codeLines.map((cl) =>
-        `<w:p><w:pPr><w:spacing w:before="0" w:after="20" w:line="250" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="微软雅黑"/><w:color w:val="24292F"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${xmlEscape(cl)}</w:t></w:r></w:p>`
+        `<w:p>${buildPPr({ spacing: '<w:spacing w:before="0" w:after="20" w:line="250" w:lineRule="auto"/>' })}<w:r>${codeRPr}<w:t xml:space="preserve">${xmlEscape(cl)}</w:t></w:r></w:p>`
       ).join('')
       bodyParts.push(`<w:tbl>
-        <w:tblPr>
-          <w:tblW w:w="${PAGE_CONTENT_DXA}" w:type="dxa"/>
-          <w:tblBorders>
-            <w:top w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
-            <w:left w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
-            <w:bottom w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
-            <w:right w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
-          </w:tblBorders>
-          <w:tblCellMar><w:top w:w="100" w:type="dxa"/><w:left w:w="160" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="160" w:type="dxa"/></w:tblCellMar>
-        </w:tblPr>
+        ${buildTblPr({
+          widthDxa: PAGE_CONTENT_DXA,
+          borders: '<w:top w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/><w:left w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/><w:right w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>',
+          cellMar: '<w:top w:w="100" w:type="dxa"/><w:left w:w="160" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="160" w:type="dxa"/>',
+        })}
         <w:tblGrid><w:gridCol w:w="${PAGE_CONTENT_DXA}"/></w:tblGrid>
         <w:tr><w:tc><w:tcPr><w:tcW w:w="${PAGE_CONTENT_DXA}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F6F8FA"/></w:tcPr>${paras}</w:tc></w:tr>
-      </w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr></w:p>`)
+      </w:tbl><w:p>${buildPPr({ spacing: '<w:spacing w:before="0" w:after="80"/>' })}</w:p>`)
       continue
     }
 
     if (b.type === 'table') {
       const colWidths = estimateColumnWidths(b.headers, b.rows)
       const gridXml = colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')
-      const alignTag = (a) => (a === 'center' || a === 'right' ? `<w:jc w:val="${a}"/>` : '<w:jc w:val="left"/>')
+      const alignVal = (a) => (a === 'center' || a === 'right' ? a : 'left')
 
       const headerCellsXml = b.headers.map((hRuns, cIdx) => `<w:tc>
         <w:tcPr><w:tcW w:w="${colWidths[cIdx]}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EDF2F7"/><w:vAlign w:val="center"/></w:tcPr>
-        <w:p><w:pPr>${alignTag(b.alignments[cIdx])}<w:spacing w:before="40" w:after="40" w:line="260" w:lineRule="auto"/></w:pPr>${renderRuns(hRuns, { bold: true, sz: '19' })}</w:p>
+        <w:p>${buildPPr({ spacing: '<w:spacing w:before="40" w:after="40" w:line="260" w:lineRule="auto"/>', jc: alignVal(b.alignments[cIdx]) })}${renderRuns(hRuns, { bold: true, sz: '19' })}</w:p>
       </w:tc>`).join('')
 
       const rowsXml = b.rows.map((rowCells, rIdx) => {
         const zebra = rIdx % 2 === 1 ? '<w:shd w:val="clear" w:color="auto" w:fill="FAFBFC"/>' : ''
         const cellsXml = rowCells.map((cRuns, cIdx) => `<w:tc>
           <w:tcPr><w:tcW w:w="${colWidths[cIdx]}" w:type="dxa"/>${zebra}<w:vAlign w:val="center"/></w:tcPr>
-          <w:p><w:pPr>${alignTag(b.alignments[cIdx])}<w:spacing w:before="30" w:after="30" w:line="260" w:lineRule="auto"/></w:pPr>${renderRuns(cRuns, { sz: '19' })}</w:p>
+          <w:p>${buildPPr({ spacing: '<w:spacing w:before="30" w:after="30" w:line="260" w:lineRule="auto"/>', jc: alignVal(b.alignments[cIdx]) })}${renderRuns(cRuns, { sz: '19' })}</w:p>
         </w:tc>`).join('')
         return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cellsXml}</w:tr>`
       }).join('')
 
       bodyParts.push(`<w:tbl>
-        <w:tblPr>
-          <w:tblW w:w="${PAGE_CONTENT_DXA}" w:type="dxa"/>
-          <w:tblLayout w:type="fixed"/>
-          <w:tblBorders>
-            <w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>
-            <w:left w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
-            <w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>
-            <w:right w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
-            <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>
-            <w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>
-          </w:tblBorders>
-          <w:tblCellMar><w:top w:w="70" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar>
-        </w:tblPr>
+        ${buildTblPr({
+          widthDxa: PAGE_CONTENT_DXA,
+          borders: '<w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>',
+          layout: 'fixed',
+          cellMar: '<w:top w:w="70" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:right w:w="100" w:type="dxa"/>',
+        })}
         <w:tblGrid>${gridXml}</w:tblGrid>
         <w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>${headerCellsXml}</w:tr>
         ${rowsXml}
-      </w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="100"/></w:pPr></w:p>`)
+      </w:tbl><w:p>${buildPPr({ spacing: '<w:spacing w:before="0" w:after="100"/>' })}</w:p>`)
       continue
     }
 
@@ -641,8 +639,7 @@ export function buildDocx(model) {
       if (asset && asset.ok) {
         const rId = registerImage(asset)
         const { cx, cy } = scaleImageEmu(asset.width, asset.height, MAX_SINGLE_IMG_W_EMU, MAX_SINGLE_IMG_H_EMU)
-        const keep = caption ? '<w:keepNext/>' : ''
-        bodyParts.push(`<w:p><w:pPr>${keep}<w:jc w:val="center"/><w:spacing w:before="120" w:after="${caption ? 40 : 120}"/></w:pPr>${renderDrawingXml(rId, cx, cy, caption || b.type)}</w:p>`)
+        bodyParts.push(`<w:p>${buildPPr({ keepNext: Boolean(caption), spacing: `<w:spacing w:before="120" w:after="${caption ? 40 : 120}"/>`, jc: 'center' })}${renderDrawingXml(rId, cx, cy, caption || b.type)}</w:p>`)
         if (caption) bodyParts.push(renderFigureCaption(caption))
       } else {
         const heading = asset?.title || (b.type === 'mermaid' ? '【流程图占位】' : b.type === 'proto' ? `【原型配图占位：${b.screen || '界面'}】` : `【图片占位：${b.src}】`)
@@ -656,15 +653,19 @@ export function buildDocx(model) {
 
     if (b.type === 'proto_grid') {
       const cols = b.cols || 2
-      const cellDxa = Math.floor(PAGE_CONTENT_DXA / cols)
-      const gridCols = new Array(cols).fill(`<w:gridCol w:w="${cellDxa}"/>`).join('')
+      const cellWidths = equalColumnWidths(cols)
+      const gridCols = cellWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')
       const maxCellImgW = Math.floor((MAX_SINGLE_IMG_W_EMU - (cols - 1) * 180000) / cols)
       const maxCellImgH = 3800000
       const rowsXml = []
+      const totalRows = Math.ceil(b.items.length / cols)
 
-      for (let start = 0; start < b.items.length; start += cols) {
+      for (let rIdx = 0; rIdx < totalRows; rIdx += 1) {
+        const start = rIdx * cols
+        const isLastRowWithCaption = Boolean(b.caption) && rIdx === totalRows - 1
         const cells = []
         for (let c = 0; c < cols; c += 1) {
+          const cellDxa = cellWidths[c]
           const itemIdx = start + c
           const item = b.items[itemIdx]
           if (!item) {
@@ -676,13 +677,13 @@ export function buildDocx(model) {
           if (asset && asset.ok) {
             const rId = registerImage(asset)
             const { cx, cy } = scaleImageEmu(asset.width, asset.height, maxCellImgW, maxCellImgH)
-            cellContent = `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr>${renderDrawingXml(rId, cx, cy, item.label || item.screen)}</w:p>`
+            cellContent = `<w:p>${buildPPr({ keepNext: Boolean(item.label) || isLastRowWithCaption, spacing: '<w:spacing w:before="40" w:after="40"/>', jc: 'center' })}${renderDrawingXml(rId, cx, cy, item.label || item.screen)}</w:p>`
           } else {
             const pTitle = `【原型占位：${item.screen || item.label || '界面'} / ${item.state || 'default'}】`
-            cellContent = `<w:p><w:pPr><w:jc w:val="center"/><w:shd w:val="clear" w:color="auto" w:fill="FFFBEB"/><w:spacing w:before="80" w:after="80"/></w:pPr><w:r><w:rPr><w:color w:val="9A3412"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${xmlEscape(pTitle)}</w:t></w:r></w:p>`
+            cellContent = `<w:p>${buildPPr({ keepNext: Boolean(item.label) || isLastRowWithCaption, shd: '<w:shd w:val="clear" w:color="auto" w:fill="FFFBEB"/>', spacing: '<w:spacing w:before="80" w:after="80"/>', jc: 'center' })}<w:r>${buildRPr({ color: '9A3412', sz: '18' })}<w:t xml:space="preserve">${xmlEscape(pTitle)}</w:t></w:r></w:p>`
           }
           if (item.label) {
-            cellContent += `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="60"/></w:pPr><w:r><w:rPr><w:color w:val="57606A"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve">${xmlEscape(item.label)}</w:t></w:r></w:p>`
+            cellContent += `<w:p>${buildPPr({ keepNext: isLastRowWithCaption, spacing: '<w:spacing w:before="20" w:after="60"/>', jc: 'center' })}<w:r>${buildRPr({ color: '57606A', sz: '17' })}<w:t xml:space="preserve">${xmlEscape(item.label)}</w:t></w:r></w:p>`
           }
           cells.push(`<w:tc><w:tcPr><w:tcW w:w="${cellDxa}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${cellContent}</w:tc>`)
         }
@@ -690,20 +691,17 @@ export function buildDocx(model) {
       }
 
       bodyParts.push(`<w:tbl>
-        <w:tblPr>
-          <w:tblW w:w="${PAGE_CONTENT_DXA}" w:type="dxa"/>
-          <w:tblLayout w:type="fixed"/>
-          <w:tblBorders>
-            <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/>
-            <w:insideH w:val="none"/><w:insideV w:val="none"/>
-          </w:tblBorders>
-          <w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>
-        </w:tblPr>
+        ${buildTblPr({
+          widthDxa: PAGE_CONTENT_DXA,
+          borders: '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>',
+          layout: 'fixed',
+          cellMar: '<w:top w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/>',
+        })}
         <w:tblGrid>${gridCols}</w:tblGrid>
         ${rowsXml.join('')}
       </w:tbl>`)
       if (b.caption) bodyParts.push(renderFigureCaption(b.caption))
-      else bodyParts.push('<w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr></w:p>')
+      else bodyParts.push(`<w:p>${buildPPr({ spacing: '<w:spacing w:before="0" w:after="80"/>' })}</w:p>`)
     }
   }
 

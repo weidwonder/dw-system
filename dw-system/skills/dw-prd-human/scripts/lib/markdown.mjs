@@ -36,6 +36,19 @@ export function extractPrototypeScreens(html) {
   return screens
 }
 
+/** 核对请求的状态名是否存在于屏声明的状态类数组中（兼容有无 `state-` 前缀）。 */
+export function matchScreenState(states, wanted) {
+  const norm = String(wanted || '').trim()
+  if (!norm || norm === 'default' || norm === 'is-default') return 'is-default'
+  const candidates = [norm]
+  if (norm.startsWith('state-')) candidates.push(norm.slice(6))
+  else candidates.push(`state-${norm}`)
+  for (const c of candidates) {
+    if (states.includes(c)) return c
+  }
+  return null
+}
+
 function decodeBasicEntities(text) {
   return text
     .replace(/&nbsp;/g, ' ')
@@ -152,6 +165,8 @@ function parseTableAlignments(line, colCount) {
   return out
 }
 
+const WORD_OR_CJK = /[0-9A-Za-z_\u4e00-\u9fff%]/
+
 /** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接）。 */
 export function parseInline(text) {
   const runs = []
@@ -256,12 +271,16 @@ export function parseInline(text) {
       }
     }
 
-    // *斜体*（避免把数学乘号 `70%*1000` 误判成斜体：要求首尾非空白且前后不紧贴数字）
+    // *斜体*：排除公式乘号（如 `发生额*覆盖率*系数`、`a*b*c`、`70%*1000`）
     if (s[i] === '*' && s[i + 1] && s[i + 1] !== ' ' && s[i + 1] !== '*') {
       const prev = i > 0 ? s[i - 1] : ''
-      if (!/[0-9%]/.test(prev)) {
-        const end = s.indexOf('*', i + 1)
-        if (end > i + 1 && s[end - 1] !== ' ' && s[end + 1] !== '*') {
+      const end = s.indexOf('*', i + 1)
+      if (end > i + 1 && s[end - 1] !== ' ' && s[end + 1] !== '*') {
+        const after = end + 1 < s.length ? s[end + 1] : ''
+        const looksLikeMultiply =
+          /[0-9%]/.test(prev) ||
+          (WORD_OR_CJK.test(prev) && WORD_OR_CJK.test(after))
+        if (!looksLikeMultiply) {
           flushPlain()
           runs.push({ text: s.slice(i + 1, end), italic: true })
           i = end + 1
@@ -283,6 +302,25 @@ function stripInlineCode(text) {
   return String(text ?? '').replace(/`[^`]*`/g, '')
 }
 
+const CJK_OR_CN_PUNCT = /[\u4e00-\u9fff，。、；：？！（）【】《》“”‘’—…]/
+
+/** 多行普通段落拼接：中文边界零空格，西文边界补空格防粘连。 */
+function joinParagraphLines(pLines) {
+  let out = ''
+  for (const part of pLines) {
+    if (!out) {
+      out = part
+      continue
+    }
+    const lastCh = out[out.length - 1]
+    const firstCh = part[0]
+    out += (CJK_OR_CN_PUNCT.test(lastCh) && CJK_OR_CN_PUNCT.test(firstCh)) ? part : ` ${part}`
+  }
+  return out
+}
+
+const LIST_ITEM_RE = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.+)$/
+
 function isBlockStarter(lines, idx) {
   const line = lines[idx]
   const trimmed = line.trim()
@@ -292,7 +330,7 @@ function isBlockStarter(lines, idx) {
   if (/^<!--\s*proto(?:-grid)?\s*:/.test(trimmed)) return true
   if (/^!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)\s*$/.test(trimmed)) return true
   if (/^>\s?/.test(trimmed)) return true
-  if (/^(\s*)(?:[-*+]|\d+[.)])\s+/.test(line)) return true
+  if (LIST_ITEM_RE.test(line)) return true
   if (/^(?:[-*_]\s*){3,}$/.test(trimmed)) return true
   if (trimmed.includes('|') && idx + 1 < lines.length && isTableSeparator(lines[idx + 1])) return true
   return false
@@ -350,10 +388,10 @@ export function parseMarkdown(rawText) {
 
     // 2. 多图对比网格指令 <!-- proto-grid: ... -->
     if (/^<!--\s*proto-grid\s*:/.test(trimmed)) {
-      const rawLines = []
+      const rawEntries = []
       let closed = false
       while (i < lines.length) {
-        rawLines.push(lines[i])
+        rawEntries.push({ lineNo: i + 1, text: lines[i] })
         if (lines[i].includes('-->')) {
           closed = true
           i += 1
@@ -365,49 +403,59 @@ export function parseMarkdown(rawText) {
         directiveErrors.push({ line: lineNo, message: 'proto-grid 指令未以 --> 闭合' })
         continue
       }
-      const joined = rawLines.join('\n')
-      const inner = joined.replace(/^[\s\S]*?<!--\s*proto-grid\s*:/, '').replace(/-->[\s\S]*$/, '')
-      const innerLines = inner.split('\n').map((l) => l.trim()).filter(Boolean)
-      const headerRaw = innerLines[0] || ''
-      const { attrs: hAttrs, error: hErr } = parseDirectiveAttrs(headerRaw)
+      // 保留真实源码行号，剥离首行前缀与尾行闭合符
+      const cleaned = rawEntries.map((entry, idx) => {
+        let t = entry.text
+        if (idx === 0) t = t.replace(/^[\s\S]*?<!--\s*proto-grid\s*:/, '')
+        if (idx === rawEntries.length - 1) t = t.replace(/-->[\s\S]*$/, '')
+        return { lineNo: entry.lineNo, text: t.trim() }
+      }).filter((e) => e.text.length > 0)
+
+      const headerEntry = cleaned[0] || { lineNo, text: '' }
+      const { attrs: hAttrs, error: hErr } = parseDirectiveAttrs(headerEntry.text)
       if (hErr) {
-        directiveErrors.push({ line: lineNo, message: `proto-grid 头部解析失败：${hErr}` })
+        directiveErrors.push({ line: headerEntry.lineNo, message: `proto-grid 头部解析失败：${hErr}` })
         continue
       }
+      let headerFailed = false
       for (const k of Object.keys(hAttrs)) {
         if (!PROTO_GRID_HEADER_KEYS.has(k)) {
-          directiveErrors.push({ line: lineNo, message: `proto-grid 头部存在不支持的属性「${k}」` })
+          directiveErrors.push({ line: headerEntry.lineNo, message: `proto-grid 头部存在不支持的属性「${k}」` })
+          headerFailed = true
         }
       }
       const cols = hAttrs.cols === undefined ? 2 : Number(hAttrs.cols)
       if (!Number.isInteger(cols) || cols < 2 || cols > 3) {
-        directiveErrors.push({ line: lineNo, message: `proto-grid 的 cols 必须为 2 或 3（当前：${hAttrs.cols}）` })
+        directiveErrors.push({ line: headerEntry.lineNo, message: `proto-grid 的 cols 必须为 2 或 3（当前：${hAttrs.cols}）` })
         continue
       }
+      if (headerFailed) continue
+
       const items = []
       let itemFailed = false
-      for (let k = 1; k < innerLines.length; k += 1) {
-        const { attrs: iAttrs, error: iErr } = parseDirectiveAttrs(innerLines[k])
+      for (let k = 1; k < cleaned.length; k += 1) {
+        const entry = cleaned[k]
+        const { attrs: iAttrs, error: iErr } = parseDirectiveAttrs(entry.text)
         if (iErr) {
-          directiveErrors.push({ line: lineNo + k, message: `proto-grid 第 ${k} 项解析失败：${iErr}` })
+          directiveErrors.push({ line: entry.lineNo, message: `proto-grid 第 ${k} 项解析失败：${iErr}` })
           itemFailed = true
           continue
         }
         for (const key of Object.keys(iAttrs)) {
           if (!PROTO_GRID_ITEM_KEYS.has(key)) {
-            directiveErrors.push({ line: lineNo + k, message: `proto-grid 第 ${k} 项存在不支持的属性「${key}」` })
+            directiveErrors.push({ line: entry.lineNo, message: `proto-grid 第 ${k} 项存在不支持的属性「${key}」` })
             itemFailed = true
           }
         }
         const width = parsePositiveInt(iAttrs.width)
         const height = parsePositiveInt(iAttrs.height)
         if (Number.isNaN(width) || Number.isNaN(height)) {
-          directiveErrors.push({ line: lineNo + k, message: `proto-grid 第 ${k} 项的 width/height 必须为正整数` })
+          directiveErrors.push({ line: entry.lineNo, message: `proto-grid 第 ${k} 项的 width/height 必须为正整数` })
           itemFailed = true
           continue
         }
-        if (!iAttrs.screen && !iAttrs.click && !iAttrs.file && !hAttrs.file && !iAttrs.label) {
-          directiveErrors.push({ line: lineNo + k, message: `proto-grid 第 ${k} 项缺少 screen / click / file 定位属性` })
+        if (!iAttrs.screen && !iAttrs.click && !iAttrs.file && !hAttrs.file) {
+          directiveErrors.push({ line: entry.lineNo, message: `proto-grid 第 ${k} 项缺少 screen / click / file 定位属性` })
           itemFailed = true
           continue
         }
@@ -419,7 +467,7 @@ export function parseMarkdown(rawText) {
           width,
           height,
           click: iAttrs.click || '',
-          line: lineNo + k,
+          line: entry.lineNo,
         })
       }
       if (items.length === 0 && !itemFailed) {
@@ -582,17 +630,45 @@ export function parseMarkdown(rawText) {
       continue
     }
 
-    // 9. 列表（支持缩进多级嵌套及有序/无序混排）
-    const listMatch = line.match(/^(\s*)(?:([-*+])|(\d+)[.)])\s+(.+)$/)
+    // 9. 列表（支持 2/3/4 空格缩进栈、有序/无序混排、以及项间单空行松散列表）
+    const listMatch = line.match(LIST_ITEM_RE)
     if (listMatch) {
       const items = []
       const firstOrdered = Boolean(listMatch[3])
+      const baseIndent = listMatch[1].replace(/\t/g, '  ').length
+      const indentStack = []
       while (i < lines.length) {
-        const lm = lines[i].match(/^(\s*)(?:([-*+])|(\d+)[.)])\s+(.+)$/)
-        if (!lm) break
+        let lm = lines[i].match(LIST_ITEM_RE)
+        let crossedBlank = false
+        if (!lm) {
+          // 允许松散列表中的单个空行，前提是下一行紧接同类顶层项或更深层子项
+          if (lines[i].trim() === '' && i + 1 < lines.length) {
+            const nextLm = lines[i + 1].match(LIST_ITEM_RE)
+            if (nextLm) {
+              const nextIndent = nextLm[1].replace(/\t/g, '  ').length
+              const nextOrdered = Boolean(nextLm[3])
+              if (nextIndent > baseIndent || nextOrdered === firstOrdered) {
+                i += 1
+                lm = nextLm
+                crossedBlank = true
+              }
+            }
+          }
+          if (!lm) break
+        }
         const indent = lm[1].replace(/\t/g, '  ').length
-        const depth = Math.min(2, Math.floor(indent / 2))
         const ordered = Boolean(lm[3])
+        // 顶层从有序切换为无序（或反之）应结束当前列表块，避免两个独立列表粘连
+        if (!crossedBlank && items.length > 0 && indent <= baseIndent && ordered !== firstOrdered) {
+          break
+        }
+        while (indentStack.length > 0 && indent < indentStack[indentStack.length - 1]) {
+          indentStack.pop()
+        }
+        if (indentStack.length === 0 || indent > indentStack[indentStack.length - 1]) {
+          indentStack.push(indent)
+        }
+        const depth = Math.min(2, indentStack.length - 1)
         const text = lm[4].trim()
         items.push({ depth, ordered, text, runs: parseInline(text), line: i + 1 })
         i += 1
@@ -607,7 +683,7 @@ export function parseMarkdown(rawText) {
       pLines.push(lines[i].trim())
       i += 1
     }
-    const pText = pLines.join('')
+    const pText = joinParagraphLines(pLines)
     const bare = pText.replace(/^\*\*(.*)\*\*$/, '$1').trim()
     let isCaption = false
     let captionKind = null
@@ -644,15 +720,16 @@ export function parseMarkdown(rawText) {
   return { title, blocks, headings, tableCaptions, directiveErrors, unclosedFence }
 }
 
-// 仅拦截真实模板占位符，避免误伤中文按钮名称如【试算样本量】【保存】
-const PLACEHOLDER_RE = /\{\{[^}]*\}\}|【\s*(?:|…|\.\.\.|待填[^】]*|待补[^】]*|待定[^】]*|请填[^】]*|填写[^】]*|如[：:][^】]*|示例[^】]*|此处[^】]*|[Xx]{2,})\s*】|\b(?:TBD|TODO|FIXME)\b/g
+// 仅拦截真实模板占位符，避免误伤中文按钮名称如【试算样本量】【保存】【填写原因】
+const PLACEHOLDER_RE = /\{\{[^}]*\}\}|【\s*(?:|…|\.\.\.|待填[^】]*|待补[^】]*|待定[^】]*|请填[^】]*|填写[：:][^】]*|如[：:][^】]*|示例[：:][^】]*|此处[^】]*|[Xx]{2,})\s*】|\b(?:TBD|TODO|FIXME)\b/g
 const SECTION_CHAP_REF_RE = /(?:详?见)\s*第?\s*(\d+(?:\.\d+)*)\s*章/g
-const SECTION_NUM_REF_RE = /(?:详?见)\s*(\d+\.\d+(?:\.\d+)*)(?![.\d-])/g
+const SECTION_NUM_REF_RE = /(?:详?见)\s*第?\s*(\d+\.\d+(?:\.\d+)*)(?![.\d-])/g
 const TABLE_REF_RE = /(?:详?见|参照|如)\s*表\s*(\d+(?:-\d+)+)/g
 
 /** 对解析结果执行结构化静态机检。 */
 export function checkMarkdown(parsed, options = {}) {
   const { inputDir = process.cwd(), prototypePath = '', prototypeHtml = null } = options
+  const normalizedProtoPath = prototypePath ? path.resolve(prototypePath) : ''
   const errors = []
   const warnings = []
 
@@ -737,25 +814,57 @@ export function checkMarkdown(parsed, options = {}) {
 
   // 缓存原型屏列表，避免重复读同一份原型文件
   const protoScreenCache = new Map()
-  const getScreensForProto = (filePath) => {
-    if (protoScreenCache.has(filePath)) return protoScreenCache.get(filePath)
-    let html = null
-    if (prototypeHtml !== null && filePath === prototypePath) {
-      html = prototypeHtml
-    } else if (filePath && existsSync(filePath)) {
-      html = readFileSync(filePath, 'utf8')
-    }
+  const getScreensFromHtml = (cacheKey, html) => {
+    if (protoScreenCache.has(cacheKey)) return protoScreenCache.get(cacheKey)
     const screens = html ? extractPrototypeScreens(html) : null
-    protoScreenCache.set(filePath, screens)
+    protoScreenCache.set(cacheKey, screens)
     return screens
+  }
+  const getScreensForFile = (filePath) => {
+    if (protoScreenCache.has(filePath)) return protoScreenCache.get(filePath)
+    if (prototypeHtml !== null && normalizedProtoPath && filePath === normalizedProtoPath) {
+      return getScreensFromHtml(filePath, prototypeHtml)
+    }
+    let html = null
+    if (filePath && existsSync(filePath)) {
+      try {
+        html = readFileSync(filePath, 'utf8')
+      } catch {
+        html = null
+      }
+    }
+    return getScreensFromHtml(filePath, html)
   }
 
   const checkProtoTarget = (item, line) => {
-    const resolvedFile = item.file
-      ? path.resolve(inputDir, item.file)
-      : (prototypePath ? path.resolve(prototypePath) : '')
-
-    if (!resolvedFile) {
+    let screens = null
+    if (item.file) {
+      const resolvedFile = path.resolve(inputDir, item.file)
+      const usesInline = prototypeHtml !== null && normalizedProtoPath && resolvedFile === normalizedProtoPath
+      if (!usesInline && !existsSync(resolvedFile)) {
+        errors.push({
+          code: 'missing_proto_file',
+          line,
+          message: `原型文件不存在：${resolvedFile}`,
+          hint: '核对指令中的 file 路径是否正确',
+        })
+        return
+      }
+      screens = getScreensForFile(resolvedFile)
+    } else if (prototypeHtml !== null) {
+      screens = getScreensFromHtml('__inline__', prototypeHtml)
+    } else if (normalizedProtoPath) {
+      if (!existsSync(normalizedProtoPath)) {
+        errors.push({
+          code: 'missing_proto_file',
+          line,
+          message: `原型文件不存在：${normalizedProtoPath}`,
+          hint: '核对 --prototype 路径是否正确',
+        })
+        return
+      }
+      screens = getScreensForFile(normalizedProtoPath)
+    } else {
       warnings.push({
         code: 'prototype_not_specified',
         line,
@@ -764,27 +873,33 @@ export function checkMarkdown(parsed, options = {}) {
       })
       return
     }
-    if (prototypeHtml === null && !existsSync(resolvedFile)) {
-      errors.push({
-        code: 'missing_proto_file',
-        line,
-        message: `原型文件不存在：${resolvedFile}`,
-        hint: '核对 --prototype 或指令中的 file 路径是否正确',
-      })
-      return
-    }
-    const screens = getScreensForProto(resolvedFile)
-    if (screens && screens.length > 0 && item.screen) {
-      const byIndex = /^\d+$/.test(item.screen) ? screens[Number(item.screen) - 1] : null
-      const byName = screens.find((s) => s.name === item.screen)
-      if (!byIndex && !byName) {
-        const names = screens.map((s) => `${s.index}:${s.name || '(未命名)'}`).join('、')
-        errors.push({
-          code: 'missing_proto_screen',
-          line,
-          message: `原型中找不到屏「${item.screen}」`,
-          hint: `可用屏列表：${names}`,
-        })
+
+    if (screens && screens.length > 0) {
+      let matched = screens[0]
+      if (item.screen) {
+        const byIndex = /^\d+$/.test(item.screen) ? screens[Number(item.screen) - 1] : null
+        const byName = screens.find((s) => s.name === item.screen)
+        matched = byIndex || byName || null
+        if (!matched) {
+          const names = screens.map((s) => `${s.index}:${s.name || '(未命名)'}`).join('、')
+          errors.push({
+            code: 'missing_proto_screen',
+            line,
+            message: `原型中找不到屏「${item.screen}」`,
+            hint: `可用屏列表：${names}`,
+          })
+          return
+        }
+      }
+      if (item.state && item.state !== 'default' && item.state !== 'is-default') {
+        if (!matchScreenState(matched.states, item.state)) {
+          errors.push({
+            code: 'missing_proto_state',
+            line,
+            message: `屏「${matched.name || matched.index}」中找不到状态「${item.state}」`,
+            hint: `该屏已声明状态：${matched.states.join('、') || '（无）'}`,
+          })
+        }
       }
     }
   }

@@ -1,6 +1,6 @@
 ---
 name: dw-workflow
-description: "AI 辅助开发主流程：从已有 PRD 起步做需求落地、分流（Triage）、Overview、技术 spec、coding plan、测试方案、测试资产，或提到'开发流程 / 用 AI 把需求做成代码 / 走一下流程'时用；兼容取舍拍板、spec 过稿、改 skill / 技能文档、首次初始化项目、扫描 rules/skills/agents 冲突时同样用。它定两条总纲与步骤顺序，每道门的判据在各自的 skill：评审用 dw-review-gate，建 worktree 与合并用 dw-worktree，查代码事实用 dw-code-facts，修 bug 用 dw-bug-diagnosis，文档去留用 dw-doc-governance，文字怎么写用 dw-prose。从零产 AI 开发版 PRD 用 dw-prd，产面向人类研发团队阅读与 Word 导出的 PRD 用 dw-prd-human。"
+description: "AI 辅助开发主流程：从已有 PRD 起步做需求落地、分流（Triage）、Overview、技术 spec、coding plan、测试方案、测试资产，或提到'开发流程 / 用 AI 把需求做成代码 / 走一下流程'时用；兼容取舍拍板、spec 过稿、改 skill / 技能文档、首次初始化项目、扫描 rules/skills/agents 冲突时同样用。它定两条总纲与步骤顺序，每道门的判据在各自的 skill：评审用 dw-review-gate，建 worktree 与合并用 dw-worktree，查代码事实用 dw-code-facts，修 bug 用 dw-bug-diagnosis，文档去留用 dw-doc-governance，文字怎么写用 dw-prose。从零产 AI 开发版 PRD 用 dw-prd；产面向人类研发团队阅读与 Word 导出的 PRD 用 dw-prd-human。"
 ---
 
 # dw-workflow：总纲、路由与步骤顺序
@@ -31,7 +31,7 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 | 卡片形态、cite、`ctx` 调用、补卡与刷卡、变更日志、依赖声明、代码图谱 | `dw-code-facts` |
 | 查重、红回路、可证伪假设、防回归 | `dw-bug-diagnosis` |
 | 一段文字该写什么、该删什么 | `dw-prose` |
-| 从零产 PRD、UI 原型与批注 | `dw-prd` |
+| 从零产 AI 开发版 PRD、UI 原型与批注 | `dw-prd` |
 | 面向人类阅读与研发评审的 PRD、五段式模板与 Word 导出 | `dw-prd-human` |
 | 体积上限的数值 | 本体系仓库的 `test/doc-budgets.json` |
 

@@ -108,7 +108,12 @@ export function exportDocx(rawOpts) {
   }
   const inputDir = path.dirname(inputAbs)
   const protoAbs = rawOpts.prototype ? path.resolve(rawOpts.prototype) : ''
-  const rawMd = readFileSync(inputAbs, 'utf8')
+  let rawMd
+  try {
+    rawMd = readFileSync(inputAbs, 'utf8')
+  } catch (err) {
+    return { exitCode: 1, error: `读取输入文件失败（${inputAbs}）：${err.message}` }
+  }
   const parsed = parseMarkdown(rawMd)
   const checkRes = checkMarkdown(parsed, { inputDir, prototypePath: protoAbs })
 
@@ -128,14 +133,8 @@ export function exportDocx(rawOpts) {
 
   const outputAbs = rawOpts.output ? path.resolve(rawOpts.output) : defaultOutputPath(inputAbs)
   const keepAssets = Boolean(rawOpts.assetsDir)
-  const workDir = keepAssets
-    ? path.resolve(rawOpts.assetsDir)
-    : mkdtempSync(path.join(tmpdir(), 'dw-prd-human-'))
-
-  if (keepAssets) mkdirSync(workDir, { recursive: true })
-
-  // 渲染用的临时 HTML 始终放独立子目录并在结束时清理，避免污染用户的 --assets-dir
-  const scratchDir = mkdtempSync(path.join(tmpdir(), 'dw-prd-human-scratch-'))
+  let workDir = ''
+  let scratchDir = ''
 
   const resolvedAssets = new Map()
   const fallbacks = []
@@ -239,6 +238,16 @@ export function exportDocx(rawOpts) {
   }
 
   try {
+    try {
+      workDir = keepAssets
+        ? path.resolve(rawOpts.assetsDir)
+        : mkdtempSync(path.join(tmpdir(), 'dw-prd-human-'))
+      if (keepAssets) mkdirSync(workDir, { recursive: true })
+      scratchDir = mkdtempSync(path.join(tmpdir(), 'dw-prd-human-scratch-'))
+    } catch (err) {
+      return { exitCode: 1, error: `准备渲染工作目录失败：${err.message}` }
+    }
+
     for (let idx = 0; idx < parsed.blocks.length; idx += 1) {
       const b = parsed.blocks[idx]
 
@@ -278,7 +287,26 @@ export function exportDocx(rawOpts) {
           })
           continue
         }
-        const buf = readFileSync(imgAbs)
+        let buf
+        try {
+          buf = readFileSync(imgAbs)
+        } catch (err) {
+          const fb = {
+            kind: 'image',
+            line: b.line,
+            label: b.alt || b.src,
+            reason: 'image_missing',
+            hint: `无法读取本地图片（${imgAbs}）：${err.message}`,
+          }
+          fallbacks.push(fb)
+          resolvedAssets.set(idx, {
+            ok: false,
+            title: `【图片占位：${b.alt || b.src}】`,
+            details: [`路径：${b.src}`],
+            hint: fb.hint,
+          })
+          continue
+        }
         const meta = readImageSize(buf)
         if (!meta) {
           const fb = {
@@ -382,15 +410,16 @@ export function exportDocx(rawOpts) {
       resolvedAssets,
     })
 
-    // 原子写盘：先写同目录临时文件，成功后 rename 替换目标
+    // 原子写盘：先建目录并写同目录临时文件，成功后 rename 替换目标
     const outDir = path.dirname(outputAbs)
-    mkdirSync(outDir, { recursive: true })
-    const tmpOut = path.join(outDir, `.${path.basename(outputAbs)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
+    let tmpOut = ''
     try {
+      mkdirSync(outDir, { recursive: true })
+      tmpOut = path.join(outDir, `.${path.basename(outputAbs)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
       writeFileSync(tmpOut, docxBuffer)
       renameSync(tmpOut, outputAbs)
     } catch (err) {
-      rmSync(tmpOut, { force: true })
+      if (tmpOut) rmSync(tmpOut, { force: true })
       return { exitCode: 1, error: `写入输出文件失败（${outputAbs}）：${err.message}` }
     }
 
@@ -409,8 +438,8 @@ export function exportDocx(rawOpts) {
       },
     }
   } finally {
-    rmSync(scratchDir, { recursive: true, force: true })
-    if (!keepAssets) rmSync(workDir, { recursive: true, force: true })
+    if (scratchDir) rmSync(scratchDir, { recursive: true, force: true })
+    if (!keepAssets && workDir) rmSync(workDir, { recursive: true, force: true })
   }
 }
 

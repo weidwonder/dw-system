@@ -61,9 +61,13 @@ test('dw-prd-human frontmatter 合规，且与 dw-prd / dw-workflow 形成双向
   assert.match(desc, /dw-prd\b/, 'description 必须明确排除面向 AI 开发的 dw-prd 边界')
   assert.match(desc, /dw-workflow\b/, 'description 必须明确排除已有 PRD 做研发设计的 dw-workflow 边界')
 
-  // 反向：dw-prd 与 dw-workflow 也必须点名 dw-prd-human
+  // 反向：dw-prd frontmatter description 与 dw-workflow 归属表/技能加载表也必须点名 dw-prd-human
   const prdEntry = read(skillsRoot, 'dw-prd', 'SKILL.md')
-  assert.match(prdEntry, /dw-prd-human/, 'dw-prd/SKILL.md 必须在 description 中区分 dw-prd-human')
+  const prdFm = prdEntry.match(/^---\n([\s\S]*?)\n---/)
+  assert.ok(prdFm, 'dw-prd/SKILL.md 缺少 YAML frontmatter')
+  const prdDesc = prdFm[1].match(/^description:\s*"([\s\S]*?)"$/m)
+  assert.ok(prdDesc, 'dw-prd/SKILL.md 缺少 description')
+  assert.match(prdDesc[1], /dw-prd-human/, 'dw-prd/SKILL.md 必须在 frontmatter description 中区分 dw-prd-human')
 
   const wfEntry = read(skillsRoot, 'dw-workflow', 'SKILL.md')
   const ownStart = wfEntry.indexOf('## 归属表')
@@ -126,7 +130,7 @@ test('dw-prd-human 部署内聚且零第三方 npm 依赖、不含测试与夹�
     const rel = path.relative(humanRoot, abs).split(path.sep).join('/')
     assert.ok(!rel.includes('node_modules/'), `skill 目录不得包含 node_modules：${rel}`)
     assert.ok(!/\.test\.m?js$/i.test(rel), `测试文件不得放进 skill 目录：${rel}`)
-    assert.ok(!rel.startsWith('fixtures/'), `fixtures 不得放进 skill 目录：${rel}`)
+    assert.ok(!/(^|\/)(fixtures|test|tests|__tests__)\//.test(rel), `测试与夹具目录不得放进 skill 目录：${rel}`)
     if (rel.endsWith('.mjs') || rel.endsWith('.js')) {
       const code = readFileSync(abs, 'utf8')
       for (const m of code.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
