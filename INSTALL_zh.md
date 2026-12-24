@@ -18,7 +18,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 
 安装器先从 GitHub 下载 `--repo` 仓库的 `--ref` 版本，校验其中至少有一个合法 skill；下载或校验失败时不修改目标项目，并以非零退出码结束（默认取哪个版本、对应 tag 不存在时怎么办，见 [README › 安装选项](./README_zh.md#安装选项)）。交互安装时随后问 Codex 冲突技能怎么处理（每次都问，传了 `--no-plugins`、`--keep=superpowers@openai-api-curated` 或 `--codex-conflicts=` 时不问）、以及 `docs/` 与 `engineering-context/` 要不要提交进 git（只在首次问，见第 2 步），再打印计划，请你确认后才改动任何东西。`--yes` 一律取默认值、跳过这些提问。确认之后按顺序：
 
-1. **复制 skill。** 该版本的全部 skill——八个 `dw-*` skill，`ctx` CLI 随 `dw-code-facts`、原型工具随 `dw-prd`——连同版本戳复制到 `<项目>/.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用的项目级目录）。从 3.0 之前的安装升级时，先删除旧名字的 skill 目录与版本戳，并把旧标记块改写成新名字，你配置过的字段逐字带入。跨过需要手动动作的版本升级时，打印这些版本的迁移指南。
+1. **复制 skill。** 该版本的全部 skill——九个 `dw-*` skill，`ctx` CLI 随 `dw-code-facts`、原型工具随 `dw-prd`、人读 PRD Word 导出工具随 `dw-prd-human`——连同版本戳复制到 `<项目>/.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用的项目级目录）。从 3.0 之前的安装升级时，先删除旧名字的 skill 目录与版本戳，并把旧标记块改写成新名字，你配置过的字段逐字带入。跨过需要手动动作的版本升级时，打印这些版本的迁移指南。
 2. **更新 `.gitignore`。** 追加一个幂等标记块，忽略 `.agents/skills/` 下已安装的 skill 目录、版本戳和本地 codegraph 索引 `.codegraph/`。`docs/` 与 `engineering-context/` 要不要提交进 git，就是打印计划之前那一问：
    - 默认（直接回车）是**提交**：一个字节都不动这两个目录。
    - 选**不提交**则把两个目录一并写进这个标记块。

@@ -12,6 +12,8 @@
 
 ### 新增
 
+- `dw-prd-human` 技能与零依赖 Word 导出工具 —— 新增第 9 个 skill `dw-system/skills/dw-prd-human/`，面向人类产品、业务、研发与测试团队产出按功能五段式组织的 PRD（支持从零梳理、已有 `dw-prd` 或原型转写、评审后迭代升版三种模式，默认无 YAML frontmatter，保留待确认与已关闭问题、后续版本储备与版本记录，复用 `dw-prd` 提问、取证与 `preview.mjs` 原型机制）；附带零第三方 npm 依赖的 `scripts/export-docx.mjs`，提供 `--check` 结构机检与标准 OOXML `.docx` 导出，可自动探测本机 Chrome/Edge 与 `mmdc` 无损截取原型多屏/多状态对比图并渲染流程图，缺失外部工具时自动降级为图文占位卡片。
+
 ### 变更
 
 - `dw-code-facts` 变更感知规则与依赖声明（`代码事实纪律.md` §10.1 / §10.2、`dependency.md`、`ctx` `DEPENDENCIES_README_STUB`） —— §10.1 明确 `0.x` 版本含 `不兼容` 变更时至少升次版本（不强制跳 `1.0.0`），`1.x+` 含 `不兼容` 升主版本；§10.2 与模板/脚手架保留最小五项向后兼容，增补可选跨仓元信息四字段（`作用域`、`仓库地址` 禁明文凭据、`目标分支`、`允许版本范围`），放宽可选跨仓元信息可取自集群登记表或 `repo_bulk` 约定，并补充 `repo_bulk` 存在时（向上探测 `.bulk/config.yaml`）的全局 `bulk validate --check-upgrade` 升级检查入口（`~/.bulk/bin/bulk` / Windows `%USERPROFILE%\.bulk\bin\bulk.cmd` 兜底）及未接入或 `bulk` 未安装/不可用自动降级。

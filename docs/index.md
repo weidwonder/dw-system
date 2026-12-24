@@ -5,7 +5,7 @@
 
 ## 需求真相源与还没做的事（`docs/` 根）
 
-- **[需求真相源](./REQUIREMENTS.md)** — 本仓库现在是什么、为什么做、有哪些功能：八个 `dw-` skill、`ctx` CLI、安装器、必备的代码事实层、文档治理与三层真相源。**只写 main 分支已实现的现状**，尚未实现的一切在 TODO。
+- **[需求真相源](./REQUIREMENTS.md)** — 本仓库现在是什么、为什么做、有哪些功能：九个 `dw-` skill、`ctx` CLI、原型与 Word 导出工具、安装器、代码事实层与文档治理。**只写 main 分支已实现的现状**，未实现项在 TODO。
 - **[TODO](./TODO.md)** — 本仓库"还没做的事"的唯一出口：想做的功能 / 待澄清的问题 / 已知风险 / 技术欠账，每条带提出日期。
 
 ## 现行设计与规范（`docs/spec/`）
@@ -56,6 +56,7 @@
 - **[原型未填批注人姓名醒目提醒 · Lean Change Spec](./spec/2026-12-17-原型未填批注人姓名醒目提醒-lean-change-spec.md)** — 未填姓名时顶栏待填警示态与独立高对比度警示气泡、四个弹窗内就地警示条与弱化态提交按钮点击提醒。
 - **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 默认不忽略 `docs/` 与 `engineering-context/`，补 `0.x` SemVer 与跨仓依赖四字段；跨仓触发入口见[全局 bulk 对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)。
 - **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
+- **[人读版 PRD 技能与 Word 导出](./spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md)** — 新增 `dw-prd-human`（按功能五段式人读模板、三模式流程、人读复核门）与零依赖 `export-docx.mjs`（机检、OOXML `.docx`、原型截屏与降级）。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -65,6 +66,7 @@
 - **[依赖仓事实卡 Coding Plan](./plan/2026-09-22-依赖仓事实卡-coding-plan.md)** — 八个垂直切片：读取层与 `origin`、`get-card` 四级、检索标记、体检扩面、缺依赖声明、模板与文档、卡片与账本、全量验证与跨仓实跑。
 - **[执行层补强与体积闸收窄 Coding Plan](./plan/2026-10-08-执行层补强与体积闸收窄-coding-plan.md)** — 四个任务：体积闸、评审门两处、dw-workflow 五处、诊断与合并收尾。
 - **[原型局域网多人批注 · coding plan](./plan/2026-12-04-原型局域网多人批注-coding-plan.md)** — 五个任务：R11 红回路、服务端纯函数与锁、服务与 share/import/wait、页面框架、文档与报告。
+- **[dw-prd-human · coding plan](./plan/2026-12-24-dw-prd-human-coding-plan.md)** — 五个垂直切片：Markdown 机检、渲染与 OOXML 导出、技能文档与五段式模板、全仓接线与测试、卡片与真相源同步。
 
 其余已完成的计划见[归档索引](./index-archive.md)。
 

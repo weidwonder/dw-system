@@ -1,8 +1,8 @@
 ---
 lifecycle: active
-last_confirmed: '2026-12-23'
+last_confirmed: '2026-12-24'
 authority_refs:
-  - '交付单元：八个 dw-* skill + ctx CLI + 原型工具 + 安装器，项目级统一装进 .agents/skills/；--global 按 --targets 装进用户级目录（默认 ~/.gemini/config/skills/ 与 ~/.codex/skills/，可扩展 zcode / opencode / workbuddy）'
+  - '交付单元：九个 dw-* skill + ctx CLI + 原型工具 + 人读 PRD 导出工具 + 安装器，项目级统一装进 .agents/skills/；--global 按 --targets 装进用户级目录（默认 ~/.gemini/config/skills/ 与 ~/.codex/skills/，可扩展 zcode / opencode / workbuddy）'
   - '两条总纲：一个事实只有一个家；规范文本有体积上限，超限先搬走、再压缩、最后才抬上限'
   - '安装器升级时自动清理 3.0 之前的旧名字残留（旧 skill 目录、旧版本戳、三处旧标记块），字段与入库决定逐字带入'
   - '卡片按业务域分：地图卡 cards/<repo>.md + 域卡 cards/<repo>/<域>.md，ctx lint-cards 体检，基线只减不增'
@@ -42,8 +42,9 @@ sourceOfTruth: true
 
 dw-system 是一个**AI 辅助开发方法论的分发包**，不是一个可运行的应用。它把一份原始需求逐层降解成"零上下文 AI agent 也能可靠执行"的任务，交付物是四样：
 
-- **八个 skill**，流程走到哪一步才加载哪一个：
-  - `dw-prd` —— 从零产出 PRD：批量提问澄清，按三类模板成稿，涉及界面时一并产出可离线打开的 HTML 高保真交互原型。
+- **九个 skill**，流程走到哪一步才加载哪一个：
+  - `dw-prd` —— 从零产出面向 AI 全自动开发的 PRD：批量提问澄清，按三类模板成稿，涉及界面时一并产出可离线打开的 HTML 高保真交互原型。
+  - `dw-prd-human` —— 面向人类产品、业务、研发与测试团队的 PRD：按功能五段式组织、配具体数字算例与精确文案、复刻交互原型，并提供零依赖命令行工具 `export-docx.mjs` 一键机检并导出排版规范的 Word（`.docx`）。
   - `dw-workflow` —— 从已有 PRD 起步的主流程：两条总纲、路由与初始化、Triage 分流、两条路径的步骤顺序、兼容取舍与 spec 过稿两道确认门、spec 写作、测试阶段。
   - `dw-worktree` —— 工作区隔离门与完成合并门。
   - `dw-code-facts` —— 代码事实层 `engineering-context/` 与 `ctx`、变更日志与依赖声明、代码图谱。
@@ -52,7 +53,7 @@ dw-system 是一个**AI 辅助开发方法论的分发包**，不是一个可运
   - `dw-doc-governance` —— 文档放哪、活多久、怎么退场。
   - `dw-prose` —— 规范文本、注释、卡片、提示词怎么写。
 - **`ctx`** —— 零第三方依赖的 Node.js CLI，读项目本地的 `engineering-context/` 代码事实层，回答"这件事的权威实现在哪、我该信哪一个"。
-- **`preview.mjs`** —— `dw-prd` 的原型工具：建原型、取界面内容与批注、交付前自检、起本机预览服务、共享到局域网让同事批注、并回别人发来的批注、等页面唤起 AI。
+- **`preview.mjs` 与 `export-docx.mjs`** —— `dw-prd` 的原型工具（建原型、取界面内容与批注、自检、本机预览、局域网共享、并回批注、等待唤起）与 `dw-prd-human` 的人读 PRD 机检及 Word 导出工具（`--check` 机检、纯 Node 生成标准 OOXML `.docx`、自动探测浏览器截屏原型与 `mmdc` 渲染流程图，缺失外部工具时降级为占位卡片）。
 - **`install.mjs`** —— 一条命令把上面几样装进任意项目（统一落 `.agents/skills/`，支持 Antigravity、Codex、OpenCode、ZCode、WorkBuddy），并清理旧版本留下的东西。
 
 以上全部以 `MITNC-1.0` 许可证发布（仓库根 `LICENSE`）。面向使用者的介绍与上手路径在仓库根 `README.md` / `README_zh.md`，面向使用者的安装说明在 `INSTALL.md` / `INSTALL_zh.md`；安装器的行为规则以本文 §安装器 为准。
@@ -93,6 +94,16 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 - 落盘写入 `docs/spec/`；项目已有 `docs/index.md` 时同步更新索引。
 - 全程只用业务语言：对话、提问与成稿都不要求用户理解程序实现。
 - 按次产出的 spec、plan、report 文档文件名统一以 `YYYY-MM-DD-` 开头；需求真相源、TODO、索引与固定账本等常青档保持固定名称。
+
+### 产人读版 PRD：`dw-prd-human`
+
+面向人类产品、业务、研发与测试团队产出易读、好评审、好拆研发任务的需求说明书，支持三种入口模式（从零梳理、从已有 `dw-prd` 稿或交互原型转写、评审会后迭代升版）。
+
+- 复用 `dw-prd` 的批量提问三纪律、盘问模式、现状取证顺序、目标用户卡以及 `preview.mjs` 交互原型与批注框架，不重复维护。
+- 正文按「第 1 章概述（背景目标、纳入/不纳入范围、功能清单总表、术语表）→ 第 2 章通用规则（全局业务流程图、入口与授权、布局框架、状态与导航规则、公共口径）→ 第 3~N 章功能模块统一五段式（功能说明 / 交互说明 / 操作规则 / 业务规则 / 异常情况三列表）→ 关键验收场景 → 待确认与已关闭问题清单 → 后续版本储备 → 版本记录」组织。
+- 采用自然中文规范词，复杂规则配具体数字算例，提示语与日志给精确文案模板，允许适度桥接现有系统菜单路径与表列位置而不代写程序架构；默认不写入 YAML frontmatter，按团队习惯命名存放。
+- 成稿先过 `export-docx.mjs --check` 机检（拦截占位符残留、失效章节与表号引用、缺失本地图片、未闭合代码围栏与不存在原型屏名），经用户过稿定稿后跑人读口径双轴复核门（自洽轴必跑；无代码仓库或用户要求快速初稿时允许显式跳过冲突轴并留痕），最终落盘 Markdown 源稿并导出 `.docx`。
+- `dw-prd-human/scripts/export-docx.mjs` 为零第三方 npm 依赖的跨平台 Node.js CLI：生成含分级标题、独立重排多级编号、跨页重复表头表格、图表防跨页分离、页眉与页码页脚的标准 `.docx`；本机具备 Chrome/Edge 与 `mmdc` 时在不改动原原型的前提下自动截取原型单屏或多列状态对比图并渲染 Mermaid 流程图，缺失外部工具或传 `--no-render` 时优雅降级为图文占位卡片并在摘要中逐条说明。
 
 ### 从 PRD 到代码：`dw-workflow` 与各道门的 skill
 

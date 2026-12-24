@@ -6,7 +6,7 @@
 
 ![Node ≥20](https://img.shields.io/badge/Node-%E2%89%A520-brightgreen) ![Zero runtime dependencies](https://img.shields.io/badge/dependencies-zero-blue) ![Antigravity · Codex · OpenCode · ZCode · WorkBuddy](https://img.shields.io/badge/works%20with-Antigravity%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20ZCode%20%C2%B7%20WorkBuddy-8A2BE2) ![Cross platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey) [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-**Eight skills for Antigravity, Codex, OpenCode, ZCode, WorkBuddy, and other Agent Skills / `AGENTS.md`-compatible coding tools that turn a raw requirement into tasks a zero-context AI agent can execute dependably** — through Triage, top-level design, engineering specs, coding plans, coding, review, and tests. Prompting harder doesn't make AI coding reliable; engineering does.
+**Nine skills for Antigravity, Codex, OpenCode, ZCode, WorkBuddy, and other Agent Skills / `AGENTS.md`-compatible coding tools that turn a raw requirement into tasks a zero-context AI agent can execute dependably** — through Triage, top-level design, engineering specs, coding plans, coding, review, and tests, plus a dedicated human-readable PRD & Word export skill when human engineers build the feature. Prompting harder doesn't make AI coding reliable; engineering does.
 
 It is distilled from an AI-assisted development system **proven in real production across 50–60 brownfield repositories under bi-weekly, high-velocity iteration**. Each skill has one job and loads only when the workflow reaches its step.
 
@@ -96,9 +96,10 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 ├── dw-system/
 │   ├── VERSION                 # current version; the installer fetches the matching tag
 │   ├── migrations/             # per-version migration guides, printed by the installer on upgrade
-│   └── skills/                 # eight skills shared by Antigravity, Codex, OpenCode, ZCode, WorkBuddy; each = SKILL.md + references/ + assets/ + scripts/
+│   └── skills/                 # nine skills shared by Antigravity, Codex, OpenCode, ZCode, WorkBuddy; each = SKILL.md + references/ + assets/ + scripts/
 │       ├── dw-workflow/        # the two principles, routing & setup, Triage, step order of both paths, confirmation gates, spec writing, tests
-│       ├── dw-prd/             # PRD authoring from scratch: batched questions, three templates, HTML prototype (scripts/preview.mjs)
+│       ├── dw-prd/             # AI-oriented PRD authoring: batched questions, three templates, HTML prototype (scripts/preview.mjs)
+│       ├── dw-prd-human/       # human-oriented PRD authoring: per-feature 5-part template, examples & Word (.docx) exporter (scripts/export-docx.mjs)
 │       ├── dw-worktree/        # workspace isolation gate and completion/merge gate
 │       ├── dw-code-facts/      # code-fact layer, the ctx CLI (scripts/ctx/), changelog & dependency declarations, code graph
 │       ├── dw-bug-diagnosis/   # duplicate lookup, red loop, falsifiable hypotheses, regression guard
@@ -109,7 +110,7 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 └── test/                       # machine gates and tests for the installer, ctx and preview (not shipped)
 ```
 
-**How the skills divide the work**: `dw-prd` turns a raw idea into a PRD; that PRD is the input of `dw-workflow` Step 1; the workflow fixes the order and loads each gate's own skill when it gets there. Every skill's entry states what it owns and which neighbour owns the rest.
+**How the skills divide the work**: `dw-prd` turns a raw idea into an AI-ready PRD (or use `dw-prd-human` when producing a human-readable Word PRD for human reviewers and engineers); an AI-ready PRD feeds `dw-workflow` Step 1; the workflow fixes the order and loads each gate's own skill when it gets there. Every skill's entry states what it owns and which neighbour owns the rest.
 
 ---
 

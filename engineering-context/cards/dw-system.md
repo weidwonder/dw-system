@@ -1,7 +1,7 @@
 # 仓库地图卡 — dw-system
 
 ## 职责
-本仓库是 AI 辅助开发方法论的分发包：一组 skill 文档、随 skill 分发的两个零依赖 CLI（`ctx` 与 `preview.mjs`）、以及把它们装进目标项目的安装器 `install.mjs`；它不是应用，没有运行时服务。
+本仓库是 AI 辅助开发方法论的分发包：一组 skill 文档、随 skill 分发的三个零依赖 CLI（`ctx`、`preview.mjs` 与 `export-docx.mjs`）、以及把它们装进目标项目的安装器 `install.mjs`；它不是应用，没有运行时服务。
 
 ## 业务域地图
 
@@ -18,6 +18,7 @@
 | 原型屏目录与演示 | 原型页面上在屏间走动的框架界面：屏目录、后退 / 前进、单屏 / 分屏切换、`data-goto` 跳屏与原型脚本滚动的接管 | 产 PRD：`dw-prd` | `cards/dw-system/原型屏目录与演示.md` |
 | 原型读回与回复 | 下游读原型与回复批注：`screens` 列屏目录、`extract` 取界面（可按屏）、`annotations` 取批注、`reply` 追加 AI 回复，及 `dw-workflow` 对它们的字面调用 | 产 PRD：`dw-prd` | `cards/dw-system/原型读回与回复.md` |
 | 原型批注同步与共享 | `serve` / `share` 共用的预览服务：服务端合并写回、锚点序号戳、写入锁、署名与改删权限、`import`、`wait` 与 `--ask-ai` | 产 PRD：`dw-prd` | `cards/dw-system/原型批注同步与共享.md` |
+| 人读PRD导出 | `dw-prd-human` 技能与 `export-docx.mjs`：Markdown 机检、纯 Node OOXML `.docx` 生成、无损原型截屏与 Mermaid 渲染及降级 | 产人读版 PRD：`dw-prd-human` | `cards/dw-system/人读PRD导出.md` |
 | skill文档 | 各份 skill 文档里哪一处是某条判据的家、哪些机器闸守着复述处 | 从 PRD 到代码、文档治理与三层真相源 | `cards/dw-system/skill文档.md` |
 
 > skill 文档的判据本身不进卡片：它们的家就是 skill 文档。`skill文档` 域卡只记"哪份文件权威、别处只许指过去"。
@@ -33,6 +34,7 @@
 - 指望装进目标项目的副本里有测试可跑 — 机器闸与 fixtures 只住在仓库根 `test/`，不随 skill 分发；改了 `ctx`、`preview.mjs`、框架源码或 skill 文档，MUST 在本仓库根跑 `node --test test/*.test.mjs`。
 
 ## 确认
+2026-12-24｜新增人读PRD导出域：`dw-system/skills/dw-prd-human/scripts/export-docx.mjs#HELP`
 2026-12-10｜拆出原型屏目录与演示域：`dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#buildNav`
 2026-12-09｜原型工具行：子命令数（新增 `screens`），拆出原型读回与回复域：`dw-system/skills/dw-prd/scripts/preview.mjs#HELP`
 2026-12-04｜原型工具行拆出同步与共享域、子命令数与 z-index 陷阱项（图钉层级 1、上限 890）：`dw-system/skills/dw-prd/scripts/preview.mjs#HELP`
