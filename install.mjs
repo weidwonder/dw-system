@@ -976,7 +976,12 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
             return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
           }
         }
-        try { fs.fsyncSync(tmpFd); } catch {}
+        try {
+          fs.fsyncSync(tmpFd);
+        } catch (err) {
+          // 仅放行不支持 fsync 的虚拟文件系统错误；EIO/ENOSPC 等真实落盘失败必须中止替换，保全原钩子
+          if (!err || !['EINVAL', 'ENOTSUP', 'EOPNOTSUPP'].includes(err.code)) throw err;
+        }
         fs.closeSync(tmpFd);
         tmpFd = undefined;
 

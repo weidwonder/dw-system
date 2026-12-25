@@ -531,6 +531,29 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
       'allow',
       '只读 command -v touch 不应误判为写盘命令',
     );
+    // Codex R6 全部 4 项命令收口回归
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'env -C $PWD true; cd tests && touch holdout/a' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      '前段 env -C 动态目录不得污染后续段，后续 cd tests && touch holdout/a 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && rm [h]oldout/a.js' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      '字符组通配符 [h]oldout/a.js 必须拦截',
+    );
+    fs.mkdirSync(path.join(dir, '.tmp', 'file-cd'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.tmp', 'file-cd', 'msg.txt'), 'hi\n', 'utf8');
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd .tmp/file-cd/msg.txt; touch README.md' } }), { projectRoot: dir, env: {} }).decision,
+      'block',
+      'cd 到普通文件必然失败，后续 touch README.md 必须按原主工作树拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'install -d -m 755 .tmp/foo' } }), { projectRoot: dir, env: {} }).decision,
+      'allow',
+      'install -d -m 755 .tmp/foo 不得将权限值 755 误判为主工作树目标',
+    );
 
     const allowMainTmpRedir = evaluateHookStdin(
       JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ok > .tmp/task1/note.txt' } }),

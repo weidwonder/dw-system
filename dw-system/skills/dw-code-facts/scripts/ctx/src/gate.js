@@ -829,13 +829,37 @@ function staticGlobPrefix(raw) {
   return dirPart || null;
 }
 
-/** 单段 glob 匹配（`*` 与 `?`），用于判定通配符路径（如 `hold*\/a.js`）是否可能命中 `holdout` / `tests`。 */
+/** 单段 glob 匹配（支持 `*`、`?` 与 `[...]` 字符组；无法解析的复杂通配符保守判可能命中）。 */
 function globSegmentMatches(patternSeg, literal) {
-  const escaped = patternSeg.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  let reStr = '^';
+  for (let i = 0; i < patternSeg.length; i++) {
+    const ch = patternSeg[i];
+    if (ch === '*') { reStr += '.*'; continue; }
+    if (ch === '?') { reStr += '.'; continue; }
+    if (ch === '[') {
+      const end = patternSeg.indexOf(']', i + 1);
+      if (end === -1) return true;
+      let inner = patternSeg.slice(i + 1, end);
+      if (inner.startsWith('!')) inner = `^${inner.slice(1)}`;
+      reStr += `[${inner}]`;
+      i = end;
+      continue;
+    }
+    reStr += ch.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  reStr += '$';
   try {
-    return new RegExp(`^${escaped}$`, 'i').test(literal);
+    return new RegExp(reStr, 'i').test(literal);
   } catch {
     return true;
+  }
+}
+
+function isExistingDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
   }
 }
 
@@ -866,13 +890,14 @@ function analyzeShellCommand(command, sessionRoot) {
 
     let segHasWrite = false;
     let segUnknownWrite = false;
+    let segDirUnknown = false;
     let segGlobHoldout = false;
     const segTargets = [];
     let segDirs = [...possibleDirs];
 
     const recordTarget = (t, baseDirs) => {
       if (!t) return;
-      if (dirUnknown || /[$~]/.test(t)) {
+      if (dirUnknown || segDirUnknown || /[$~]/.test(t)) {
         segUnknownWrite = true;
         return;
       }
@@ -929,7 +954,7 @@ function analyzeShellCommand(command, sessionRoot) {
             if (chdirArg && !/[$~]/.test(chdirArg)) {
               segDirs = [...new Set(segDirs.map((d) => (path.isAbsolute(chdirArg) ? path.resolve(chdirArg) : path.resolve(d, chdirArg))))];
             } else {
-              dirUnknown = true;
+              segDirUnknown = true;
             }
             continue;
           }
@@ -939,7 +964,7 @@ function analyzeShellCommand(command, sessionRoot) {
             if (chdirArg && !/[$~]/.test(chdirArg)) {
               segDirs = [...new Set(segDirs.map((d) => (path.isAbsolute(chdirArg) ? path.resolve(chdirArg) : path.resolve(d, chdirArg))))];
             } else {
-              dirUnknown = true;
+              segDirUnknown = true;
             }
             continue;
           }
@@ -965,7 +990,7 @@ function analyzeShellCommand(command, sessionRoot) {
             const nextDirs = [...new Set(possibleDirs.map((d) => (path.isAbsolute(dest) ? path.resolve(dest) : path.resolve(d, dest))))];
             const unconditional = (prevOp === null || prevOp === ';' || prevOp === '\n')
               && (nextOp === '&&' || nextOp === ';' || nextOp === '\n' || nextOp === null)
-              && nextDirs.every((d) => fs.existsSync(d));
+              && nextDirs.every((d) => isExistingDirectory(d));
             possibleDirs = unconditional ? nextDirs : [...new Set([...possibleDirs, ...nextDirs])];
           }
         }
@@ -997,6 +1022,10 @@ function analyzeShellCommand(command, sessionRoot) {
           const a = args[i];
           if (a === '-t' || a === '--target-directory') { targetDir = args[++i] || ''; continue; }
           if (a.startsWith('--target-directory=')) { targetDir = a.slice('--target-directory='.length); continue; }
+          if (verb === 'install' && (a === '-m' || a === '--mode' || a === '-o' || a === '--owner' || a === '-g' || a === '--group' || a === '-S' || a === '--suffix')) {
+            i += 1;
+            continue;
+          }
           if (a.startsWith('-')) continue;
           pos.push(a);
         }
@@ -1027,7 +1056,7 @@ function analyzeShellCommand(command, sessionRoot) {
             if (gd && !/[$~]/.test(gd)) {
               gitDirs = [...new Set(gitDirs.map((d) => (path.isAbsolute(gd) ? path.resolve(gd) : path.resolve(d, gd))))];
             } else {
-              dirUnknown = true;
+              segDirUnknown = true;
             }
             continue;
           }
