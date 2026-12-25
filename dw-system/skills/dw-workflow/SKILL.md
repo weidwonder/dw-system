@@ -26,9 +26,9 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 | 大架构判据、与用户说话的口径 | `references/用户沟通纪律.md` |
 | 入口文件的标记块与顶部提示块：字段、取值、缺省与落点 | `references/init-初始化.md` |
 | 工作区隔离门、完成与自动合并门、`merge-gate` 的推导、临时文件 | `dw-worktree` |
-| 对象面、评审轴、积压通路、子代理模板、替换清单 | `dw-review-gate` |
+| 对象面、评审轴、积压通路、子代理模板、替换清单、异构跨模型对抗复核 | `dw-review-gate` |
 | 输出目录、三层真相源、生命周期、权威面清单、归档、TODO 出口、决策记录、命名 | `dw-doc-governance` |
-| 卡片形态、cite、`ctx` 调用、补卡与刷卡、变更日志、依赖声明、代码图谱 | `dw-code-facts` |
+| 卡片形态、cite、`ctx` 调用、补卡与刷卡、变更日志、依赖声明、代码图谱、机械闸（`ctx gate`）、持续熵减（`ctx gc`）、运行态配置（`runtime-env.md`） | `dw-code-facts` |
 | 查重、红回路、可证伪假设、防回归 | `dw-bug-diagnosis` |
 | 一段文字该写什么、该删什么 | `dw-prose` |
 | 从零产 AI 开发版 PRD、UI 原型与批注 | `dw-prd` |
@@ -67,7 +67,7 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 | 开始实现 | `references/实现纪律.md` |
 | 需求跨两个以上边界、大 PRD 要拆切片、要定 PR 粒度 | `references/00-流程总纲.md` §按边界拆 |
 | 进入测试阶段 | `references/步骤-8-10-测试.md` |
-| 有真实数据或凭证、要挂覆盖度台账 | `references/测试资产纪律.md` |
+| 长链路端到端用例、真实数据或凭证、覆盖度台账、核心模块定向属性/变异验证或 `tests/holdout/` 盲测 | `references/测试资产纪律.md` |
 | 项目含 AI / LLM 调用 | `references/AI-LLM-overlay.md`；判为 Agentic 应用时另加载 `agentic-principle` |
 | 长会话出现过载信号 | `references/上下文卫生.md` |
 

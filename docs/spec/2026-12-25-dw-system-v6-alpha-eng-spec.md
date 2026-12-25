@@ -109,6 +109,7 @@ interface GateReport {
 - `--hook-stdin` 模式解析标准输入 JSON（兼容 `{ tool_name, tool_input: { path|file_path|TargetFile|command } }` 或 `{ path }` 等常见 Harness 负载）：拦截时 stdout 输出 `{"decision":"block","reason":"..."}` 并退出 1，放行时输出 `{"decision":"allow"}` 并退出 0。非 JSON 或空输入时安全退化为允许（不阻断未知格式，stderr 给出简短诊断）。
 
 ### 2.2 `ctx gc` JSON 输出契约
+> 覆盖 6 大类慢性熵增信号，JSON 中 `category` 细分为 7 个枚举键（卡片健康拆为 `cards-health` 与 `probe-empty`）。
 ```ts
 interface GcItem {
   category: 'duplicate-fn' | 'oversized-file' | 'cards-health' | 'probe-empty' | 'expired-ledger' | 'doc-drift' | 'entry-hygiene';
@@ -162,9 +163,9 @@ interface GcReport {
    - `parseVersion(v)` 与 `cmpVersion(a, b)` 替换原纯数字三段式比较；`collectMigrations` 正则同步升级为 `^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\.md$`。
    - `--install-hooks`：
      - 受管标记：`# dw-system:hook:managed`（shell hook）与 `"managedBy": "dw-system"`（`.agents/hooks.json`）。
-     - 写入 `.githooks/pre-commit`（`chmod 0o755`，跨平台兼容 POSIX shell，优先调 `ctx gate --staged`，不可用时回退 `node .agents/skills/dw-code-facts/scripts/ctx/src/cli.js gate --staged`）与 `.agents/hooks.json`（调用 `node .agents/skills/dw-code-facts/scripts/ctx/src/cli.js gate --hook-stdin`）。
-     - 若文件已存在且不含受管标记，MUST NOT 覆写，改为打印告警与手动接入命令。
-     - 安装 `.githooks/pre-commit` 后，仅当目标为 Git 仓库且当前未设置 `core.hooksPath`（或已指向 `.githooks`）时提示/设置 `git config core.hooksPath .githooks`；若用户已配置其他 `core.hooksPath`，绝不覆盖，只打印接入指引。
+     - 写入 `.githooks/pre-commit`（`chmod 0o755`，跨平台兼容 POSIX shell，优先调用本项目或 linked worktree 对应主工作树的 `node .agents/skills/dw-code-facts/scripts/ctx/src/cli.js gate --staged`，不可用时回退全局 `ctx gate --staged`）与 `.agents/hooks.json`（跨平台 Node 命令解析本地或主工作树 `cli.js` 并调用 `gate --hook-stdin`，不可用时回退全局 `ctx`）。
+     - 若文件已存在且不含受管标记（含空文件、符号链接、目录），MUST NOT 覆写，改为打印告警与手动接入命令。
+     - 安装 `.githooks/pre-commit` 后，仅当本次确实写入受管 `pre-commit`、目标正是 Git 工作树根、未配置生效的全局/本地 `core.hooksPath` 且默认 `.git/hooks/` 不存在非 `.sample` 现役钩子时才设 `git config --local core.hooksPath .githooks`；否则绝不覆盖，只打印接入指引。
 4. **跨文档约束守恒**：
    - 不触碰 `ctx --help` 首行签名串 `ctx — Engineering Context CLI`。
    - 严守 `test/doc-budgets.json`（`base.md` ≤ 5500B，各 `SKILL.md` ≤ 12000B，单篇分册 ≤ 24000B）。
@@ -236,7 +237,7 @@ interface GcReport {
 | AC-001 | `确认门.md`、`eng-spec.md`、`lean-change-spec.md`、`用户沟通纪律.md` 落地 ≤20 行决策摘要卡固定四块契约，并有机器闸锁定 | FR-001 |
 | AC-002 | `00-流程总纲.md`、`路径-lean.md`、`确认门.md`、`base.md` 落地可逆快车道 4 项判定条件与“合并前结果验收卡定稿、未确认不合并”护栏，且 `gate-sync.test.mjs` / `counter-word.test.mjs` / `doc-budgets.test.mjs` 全绿 | FR-002 |
 | AC-003 | `dw-review-gate` 落地异构跨模型对抗复核（触发条件、厂商中立发现、只读约束、降级不阻断、主会话核验），且 `object-surface.test.mjs` 全绿 | FR-003 |
-| AC-004 | `ctx gate` 在 `test/ctx-gate-gc.test.mjs` 覆盖全部 6 类规则、`--staged`、`--strict`、`--hook-stdin`（含拦截与放行及畸形输入降级）、`--json` 与退出码 0/1/2，并做反向自检 | FR-004 |
+| AC-004 | `ctx gate` 在 `test/ctx-gate-gc.test.mjs` 覆盖全部 8 条规则、`--staged`、`--strict`、`--hook-stdin`（含拦截与放行及畸形输入降级）、`--json` 与退出码 0/1/2，并做反向自检 | FR-004 |
 | AC-005 | `install.mjs --install-hooks` 在 `test/installer-hooks.test.mjs` 覆盖新建受管钩子、二次运行幂等、不覆盖用户自写钩子、不覆写自定义 `core.hooksPath`、`--dry-run` 零落盘及与 `--global` 互斥 | FR-005 |
 | AC-006 | `ctx gc` 在 `test/ctx-gate-gc.test.mjs` 覆盖 6 类熵增扫描、`--top` 排序截断、`--json`、纯只读不变量（运行前后目录零变化），并同步复利收口规范 | FR-006 |
 | AC-007 | `assets/context-layer/runtime-env.md` 随 `ctx init` 生成且 `--minimal` 不变；模板直接喂给解析器无误报；`实现纪律.md` 与 `步骤-8-10-测试.md` 接入运行态自闭环规则 | FR-007 |

@@ -1,6 +1,6 @@
 # ctx — Engineering Context CLI
 
-> **本文小节**：[安装 / 运行](#安装--运行) · [命令](#命令) · [跨平台说明](#跨平台说明) · [测试](#测试) · [CI / 脚本用法（--json）](#ci--脚本用法--json) · [card 格式约定（供解析）](#card-格式约定供解析) · [ctx init --minimal — 三行 registry 起步](#ctx-init---minimal--三行-registry-起步) · [ctx search-semantic "<query>" — 语义兜底检索](#ctx-search-semantic-query--语义兜底检索) · [ctx probe — Frozen Probe Set 防腐门禁](#ctx-probe--frozen-probe-set-防腐门禁)
+> **本文小节**：[安装 / 运行](#安装--运行) · [命令](#命令) · [跨平台说明](#跨平台说明) · [测试](#测试) · [CI / 脚本用法（--json）](#ci--脚本用法--json) · [card 格式约定（供解析）](#card-格式约定供解析) · [ctx init --minimal — 三行 registry 起步](#ctx-init---minimal--三行-registry-起步) · [ctx search-semantic "<query>" — 语义兜底检索](#ctx-search-semantic-query--语义兜底检索) · [ctx probe — Frozen Probe Set 防腐门禁](#ctx-probe--frozen-probe-set-防腐门禁) · [ctx gate — 确定性机械闸](#ctx-gate--确定性机械闸) · [ctx gc — 纯只读持续熵减体检](#ctx-gc--纯只读持续熵减体检)
 
 查代码事实的 CLI，**替代 MCP**：Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等都能通过 shell 调用。Node.js ≥20，**零运行时依赖**，跨平台。读本地 `engineering-context/`（markdown card + capability-registry），每条事实附 cite。
 
@@ -33,7 +33,7 @@ npm rm -g ctx
 
 | 命令 | 作用 | 状态 |
 |---|---|---|
-| `ctx init [--dir <目标>]` | 生成 `engineering-context/` 骨架（registry + cards/ + dependencies/README + scenes/README + probe-set + glossary + README + `.gitignore`） | ✅ |
+| `ctx init [--dir <目标>]` | 生成 `engineering-context/` 骨架（registry + cards/ + dependencies/README + scenes/README + probe-set + glossary + runtime-env + README + `.gitignore`） | ✅ |
 | `ctx init --minimal [--dir <目标>]` | 只生成 `capability-registry.md` + `.gitignore`（三列即可起步；**初始化的推荐路径是完整 `ctx init`**） | ✅ 见下 |
 | `ctx discover "<意图>"` | 意图 → 应加载的 card 清单（按命中分排序）+ out-of-scope 提示 | ✅ |
 | `ctx get-card <repo> [域]` | 取某仓地图卡；给了域先读域卡 `cards/<repo>/<域>.md`，没有才读地图卡里同名的 `## 段落` | ✅ |
@@ -42,11 +42,13 @@ npm rm -g ctx
 | `ctx search-semantic "<q>"` | discover 未命中时的语义兜底（本地向量相似） | ✅ 见下 |
 | `ctx lint-cards` | 卡片体检：固定小节、体积、带日期的小节名、cite、域名近似重复、registry 指针、陷阱项噪音 | ✅ 见下 |
 | `ctx probe` | 跑 Frozen Probe Set 防腐门禁（自检 + 棘轮 + 衰减） | ✅ 见下 |
+| `ctx gate` | 确定性机械闸（全工作区 / `--staged` / `--hook-stdin` 薄钩子），存在 error 退出 1 | ✅ 见下 |
+| `ctx gc` | 纯只读持续熵减体检，按严重度输出 Top N 重构候选清单（恒退出 0） | ✅ 见下 |
 
 公共选项：`--dir <ctx目录>`（默认 `<cwd>/engineering-context`）；`--json` 输出 JSON。
 
 > `--dir` **只改 `engineering-context` 的位置，不改项目根**。`ctx probe` 的零上下文交接题型读的是项目自身文件（README / docs/index.md / 架构节列出的模块路径 / `.codegraph/`），项目根一律取 **`ctx` 的运行目录（cwd）**。所以要在别的项目上跑门禁，得进那个项目再跑，而不是只把 `--dir` 指过去。
-> 例外：`ctx init` 的 `--dir` 指的是**目标项目目录**（在它下面生成 `engineering-context/`），不是 ctx 目录。
+> 例外：`ctx init` 的 `--dir` 指的是**目标项目目录**（在它下面生成 `engineering-context/`），不是 ctx 目录；`ctx gate` 与 `ctx gc` 传入 `--dir` 时同时将其父目录作为项目根。
 
 ## 跨平台说明
 
@@ -305,27 +307,30 @@ node src/cli.js probe --dir <ctx目录> --json    # CI 读；退出码见下表
 
 ## `ctx gate` — 确定性机械闸
 
-把可机械判定的开发纪律下沉为毫秒级离线校验（可单跑、挂 Git `pre-commit` 或挂 Harness `PreToolUse`）：
+把可机械判定的开发纪律下沉为毫秒级离线校验（可单跑，或通过安装器 `--install-hooks` 挂到 Git `.githooks/pre-commit` 与 Harness `.agents/hooks.json`）：
 
 ```bash
 ctx gate                               # 全工作区检查（存在 error 退出 1）
-ctx gate --staged                      # 仅检暂存区（供 Git pre-commit 调用）
+ctx gate --staged                      # 仅检暂存区（供 Git pre-commit 调用；卡片体检读索引快照）
 ctx gate --strict                      # warning 也以退出码 1 阻断
 ctx gate --hook-stdin                  # 读标准输入 JSON，拦截违规写盘并输出 allow/block JSON
 ctx gate --file-budget 1500 --json     # 自定义单文件行数警戒阈值并输出 JSON
 ```
 
-检查项：`worktree-gate`（主工作树主分支禁直改，未跟踪 `.tmp/` 除外，error）、`holdout-guard`（未设 `DW_ALLOW_HOLDOUT_EDIT=1` 禁改 `tests/holdout/`，error）、`tmp-leak`（`.tmp/` 或 `**/secrets/` 不得入库或暂存，error）、`cards-lint`（复用 `lint-cards` 新增违规，error）、`changelog-check`（warning）、`entry-hygiene`（入口硬编码本机路径，warning）、`doc-index`（孤儿 `active` 文档，warning）、`file-budget`（超大源码文件，warning）。
+- **8 条规则**：
+  - `error` 级（存在即退出 1）：`worktree-gate`（主工作树主分支禁直改，未跟踪 `.tmp/` 除外）、`holdout-guard`（未设 `DW_ALLOW_HOLDOUT_EDIT=1` 禁修改/删除/移动 `tests/holdout/`）、`tmp-leak`（`.tmp/` 或 `**/secrets/` 不得留在 Git 索引或暂存区，`secrets.example/` 放行）、`cards-lint`（复用 `lint-cards` 新增违规与基线损坏校验）。
+  - `warning` 级（加 `--strict` 才退出 1）：`changelog-check`（缺 `## 未发布` 或 `--staged` 含源码改动未更新 `CHANGELOG.md`）、`entry-hygiene`（入口文件硬编码本机绝对路径）、`doc-index`（`docs/spec|plan|report` 中 `lifecycle: active` 文档未在 `docs/index.md` 登记）、`file-budget`（单源码文件超阈值；工作区模式扫 `src/`、`packages/`、`apps/` 下的非测试源码文件，`--staged` 模式检本次暂存的非测试源码文件）。
+- **`--hook-stdin` 薄钩子契约**：仅执行 `worktree-gate` 与 `holdout-guard`；从标准输入读取 JSON（兼容 `{ tool_name, tool_input: { path|file_path|TargetFile|command } }` 或 `{ path }`），只读工具直接放行；拦截时输出 `{"decision":"block","reason":"..."}` 并退出 1，放行时输出 `{"decision":"allow"}` 并退出 0；空输入或非法 JSON 安全降级放行（退出 0，stderr 输出简短诊断）。
 
 ## `ctx gc` — 纯只读持续熵减体检
 
-纯只读扫描仓库慢性熵增，恒以退出码 0 返回（用法错误退出 2），按 `high > medium > low` 输出前 N 项微型重构候选清单：
+纯只读扫描仓库慢性熵增，绝不改写仓库任何文件，恒以退出码 0 返回（用法错误退出 2），按 `high > medium > low` 输出前 N 项微型重构候选清单：
 
 ```bash
 ctx gc                                 # 输出 Top 15 熵减候选清单
-ctx gc --top 10 --file-budget 800 --stale-days 60 --json
+ctx gc --top 10 --file-budget 800 --stale-days 60 --as-of 2026-12-25 --json
 ```
 
-扫描六类信号：同仓重复核心函数定义、超大单体源码文件、卡片违规与空壳 `probe-set.md`（`NO-PROBE`）、过期或缺失到期日的替换清单保留项、文档索引与生命周期漂移、入口文件硬编码路径与残留双入口。
+扫描 6 大类信号（JSON `category` 共 7 个键；源码扫描范围为 `src/`、`packages/`、`apps/` 下的非测试源码文件）：同仓重复核心函数定义（`duplicate-fn`）、超大单体源码文件（`oversized-file`）、卡片体检违规（`cards-health`）与空壳 `probe-set.md`（`probe-empty`）、`active` 文档替换清单中过期或缺失到期日的保留项（`expired-ledger`）、文档索引与生命周期漂移（`doc-drift`）、入口文件硬编码路径与并存旧 `CLAUDE.md`（`entry-hygiene`）。
 
 > 完整理念见 `../../references/engineering-context设计.md`；日常"有卡先查卡、没卡读源码、发现陷阱补卡"的纪律见 `../../references/代码事实纪律.md`。

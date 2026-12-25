@@ -275,3 +275,227 @@ test('ctx gc：检出全部 6 类熵增信号、按严重度排序、--top 截�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ctx gate：unborn HEAD、中文路径、tracked holdout 改删重命名与 secrets 清理/绕过防护', () => {
+  // 1. unborn HEAD（尚无任何提交的全新 git init -b main）
+  const unbornDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-gate-unborn-'));
+  try {
+    git(unbornDir, ['init', '-b', 'main']);
+    fs.writeFileSync(path.join(unbornDir, 'app.js'), 'console.log(1)\n', 'utf8');
+    const r = runGate(null, { projectRoot: unbornDir });
+    assert.equal(r.branch, 'main', 'unborn HEAD 必须识别出初始分支 main');
+    assert.equal(r.ok, false);
+    assert.ok(r.findings.some((f) => f.rule === 'worktree-gate'));
+  } finally {
+    fs.rmSync(unbornDir, { recursive: true, force: true });
+  }
+
+  // 2. tracked holdout 修改/删除/重命名 + 中文路径 + secrets 清理放行与嵌套绕过拦截
+  const dir = makeGitProject('ctx-gate-edge-');
+  try {
+    git(dir, ['checkout', '-b', 'feat/edge']);
+    fs.mkdirSync(path.join(dir, 'tests', 'holdout'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'tests', 'holdout', '核心验收.test.js'), 'assert(1)\n', 'utf8');
+    fs.mkdirSync(path.join(dir, 'secrets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'secrets', 'legacy.key'), 'old\n', 'utf8');
+    git(dir, ['add', '-f', 'tests/holdout/核心验收.test.js', 'secrets/legacy.key']);
+    git(dir, ['commit', '-m', 'seed holdout and legacy secret']);
+
+    // 修改 tracked 中文路径 holdout 文件 -> 拦截
+    fs.writeFileSync(path.join(dir, 'tests', 'holdout', '核心验收.test.js'), 'assert(2)\n', 'utf8');
+    git(dir, ['add', 'tests/holdout/核心验收.test.js']);
+    const modRes = runGate(null, { projectRoot: dir, staged: true, env: {} });
+    assert.ok(modRes.findings.some((f) => f.rule === 'holdout-guard'), '暂存修改中文路径 holdout 必须拦截');
+    git(dir, ['reset', 'HEAD', '--', 'tests/holdout/核心验收.test.js']);
+    git(dir, ['checkout', '--', 'tests/holdout/核心验收.test.js']);
+
+    // 重命名移出 tests/holdout/ -> 源路径也必须命中拦截
+    git(dir, ['mv', 'tests/holdout/核心验收.test.js', 'tests/moved.test.js']);
+    const mvRes = runGate(null, { projectRoot: dir, staged: true, env: {} });
+    assert.ok(mvRes.findings.some((f) => f.rule === 'holdout-guard'), '把 holdout 文件重命名移出必须拦截');
+    git(dir, ['reset', '--hard', 'HEAD']);
+
+    // git rm 删除 tracked holdout -> 拦截
+    git(dir, ['rm', 'tests/holdout/核心验收.test.js']);
+    const rmHold = runGate(null, { projectRoot: dir, staged: true, env: {} });
+    assert.ok(rmHold.findings.some((f) => f.rule === 'holdout-guard'), '删除 tracked holdout 必须拦截');
+    git(dir, ['reset', '--hard', 'HEAD']);
+
+    // git rm 清理已误入库的 secrets/legacy.key -> 合法清理必须放行（tmp-leak 不拦删除）
+    git(dir, ['rm', 'secrets/legacy.key']);
+    const rmSecret = runGate(null, { projectRoot: dir, staged: true, env: {} });
+    assert.equal(rmSecret.findings.some((f) => f.rule === 'tmp-leak'), false, 'git rm 清理旧 secrets 文件必须放行');
+    git(dir, ['commit', '-m', 'cleanup legacy secret']);
+
+    // secrets.example/secrets/token.json 企图借 secrets.example 前缀绕过 -> 必须拦截
+    fs.mkdirSync(path.join(dir, 'tests', 'secrets.example', 'secrets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'tests', 'secrets.example', 'secrets', 'token.json'), '{"k":"leak"}\n', 'utf8');
+    git(dir, ['add', '-f', 'tests/secrets.example/secrets/token.json']);
+    const bypassRes = runGate(null, { projectRoot: dir, staged: true, env: {} });
+    assert.ok(bypassRes.findings.some((f) => f.rule === 'tmp-leak'), 'secrets.example/secrets/ 嵌套绕过必须拦截');
+    git(dir, ['reset', '--hard', 'HEAD']);
+
+    // 暂存 .tmp/leak.txt -> 必须拦截
+    fs.mkdirSync(path.join(dir, '.tmp', 't1'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.tmp', 't1', 'leak.txt'), 'draft\n', 'utf8');
+    git(dir, ['add', '-f', '.tmp/t1/leak.txt']);
+    const tmpLeak = runGate(null, { projectRoot: dir, staged: true, env: {} });
+    assert.ok(tmpLeak.findings.some((f) => f.rule === 'tmp-leak'), '暂存 .tmp/ 必须拦截');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ctx gate：cards-lint 暂存快照、changelog-check、非 Git 降级与 Windows/UNC 路径识别', () => {
+  const dir = makeGitProject('ctx-gate-cards-');
+  try {
+    git(dir, ['checkout', '-b', 'feat/cards']);
+    const { base } = initScaffold(dir);
+    // 写入一张缺必备小节的违规卡片并暂存，随后在工作区把它修好——staged 模式必须按索引快照仍判红
+    const badCard = path.join(base, 'cards', 'demo.md');
+    fs.writeFileSync(badCard, '# 仓库地图卡 — demo\n\n## 2026-12-25 临时记录\n坏小节\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'export function startApp() { return 9 }\n', 'utf8');
+    git(dir, ['add', 'engineering-context', 'src/app.ts']);
+    // 工作区改回合规卡片，验证 staged 读的是索引快照而不是工作区
+    fs.writeFileSync(badCard, '# 仓库地图卡 — demo\n\n## 职责\n示例。\n\n## 业务域地图\n| 业务域 | 一句话 | 对应的需求小节 | 域卡 |\n|---|---|---|---|\n\n## 确认\n2026-12-25\n', 'utf8');
+
+    const stagedRes = runGate(base, { projectRoot: dir, staged: true });
+    assert.ok(stagedRes.findings.some((f) => f.rule === 'cards-lint' && f.severity === 'error'), 'staged 必须按索引快照拦住违规卡片');
+    assert.ok(stagedRes.findings.some((f) => f.rule === 'changelog-check' && f.severity === 'warning'), 'staged 含源码变更未改 CHANGELOG 必须告警');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 非 Git 目录优雅降级 + Windows 反斜杠 / UNC 路径识别
+  const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-gate-nongit-'));
+  try {
+    fs.writeFileSync(path.join(nonGit, 'AGENTS.md'), '# AGENTS\n见 C:\\Users\\alice\\repo 与 \\\\filesrv\\share\\a\n', 'utf8');
+    const r = runGate(null, { projectRoot: nonGit });
+    assert.equal(r.branch, null);
+    assert.equal(r.errorCount, 0);
+    assert.ok(r.findings.some((f) => f.rule === 'entry-hygiene'), '非 Git 目录仍应检出 Windows 反斜杠硬编码路径');
+  } finally {
+    fs.rmSync(nonGit, { recursive: true, force: true });
+  }
+});
+
+test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、Windows 大小写路径与大负载管道', () => {
+  const dir = makeGitProject('ctx-gate-hook-adv-');
+  const wtDir = path.join(dir, '.worktrees', 'feat-sub');
+  try {
+    git(dir, ['worktree', 'add', wtDir, '-b', 'feat/sub']);
+
+    // 1. 主工作树会话往 linked worktree 写源码 -> 按目标真实所属 worktree 放行
+    const allowWt = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'edit_file', tool_input: { Path: path.join(wtDir, 'src', 'app.ts') } }),
+      { projectRoot: dir },
+    );
+    assert.equal(allowWt.decision, 'allow', '主工作树会话写入 linked worktree 不应被误拦');
+
+    // 2. linked worktree 会话反向往主工作树写源码 -> 必须拦截
+    const blockMain = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'edit_file', tool_input: { Path: path.join(dir, 'src', 'app.ts') } }),
+      { projectRoot: wtDir },
+    );
+    assert.equal(blockMain.decision, 'block', 'linked worktree 会话反向改主工作树必须拦截');
+    assert.match(blockMain.reason, /worktree-gate/);
+
+    // 3. 命令工具破坏 tests/holdout/ -> 拦截；只读命令 -> 放行
+    const blockCmd = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'rm -rf tests/holdout/a.test.js' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(blockCmd.decision, 'block');
+    assert.match(blockCmd.reason, /holdout-guard/);
+
+    const allowCmd = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cat tests/holdout/a.test.js' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(allowCmd.decision, 'allow');
+
+    // 4. Windows 大小写不敏感路径校验
+    const winTarget = path.join(dir.toUpperCase(), 'src', 'app.ts');
+    const winBlock = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'write_file', tool_input: { Path: winTarget } }),
+      { projectRoot: dir, platform: 'win32' },
+    );
+    assert.equal(winBlock.decision, 'block');
+
+    // 5. 大负载 stdin（>400KB）经真实 CLI 管道读取不触发 EAGAIN
+    const bigPayload = JSON.stringify({
+      tool_name: 'write_file',
+      tool_input: { file_path: path.join(wtDir, 'src', 'app.ts'), content: 'x'.repeat(420_000) },
+    });
+    const bigCli = runCli(wtDir, ['gate', '--hook-stdin'], { input: bigPayload });
+    assert.equal(bigCli.status, 0, bigCli.stderr || bigCli.stdout);
+    assert.equal(JSON.parse(bigCli.stdout).decision, 'allow');
+  } finally {
+    try { spawnSync('git', ['worktree', 'remove', '--force', wtDir], { cwd: dir }); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ctx gc：cards-health 检出、归档索引第 3 列与已核销替换清单零误报、非法 --as-of 退出 2', () => {
+  const dir = makeGitProject('ctx-gc-precision-');
+  try {
+    const { base } = initScaffold(dir);
+    // 制造一条 cards-health 违规
+    fs.writeFileSync(path.join(base, 'cards', 'broken.md'), '# 地图卡\n\n## 2026-12-25 违规小节\n内容\n', 'utf8');
+
+    // index-archive.md 第 3 列指向 active 文档不应触发 activeInArchive 误报
+    fs.mkdirSync(path.join(dir, 'docs', 'spec'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs', 'index.md'), '# Index\n- **[现行](spec/active.md)**\n', 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'docs', 'index-archive.md'),
+      '| 文档 | 生命周期 | 口径去了哪 |\n|---|---|---|\n| [旧档](spec/merged.md) | merged | 已被 [现行](spec/active.md) 取代 |\n',
+      'utf8',
+    );
+    // active.md 含 6 列已核销 ✅ 行、加粗 **删除** 行与紧随的 ### 8.3 小节，应全部零误报
+    fs.writeFileSync(
+      path.join(dir, 'docs', 'spec', 'active.md'),
+      [
+        '---',
+        'lifecycle: active',
+        'last_confirmed: 2026-12-25',
+        '---',
+        '### 8.2 替换清单',
+        '| 被取代物 | 类型 | 取代者 | 处置 | 保留理由 + 到期日 | 核销 |',
+        '|---|---|---|---|---|---|',
+        '| `oldA` | 函数 | `newA` | **删除** | 原保留项 | — |',
+        '| `oldB` | 函数 | `newB` | 保留 | 兼容期至 2026-01-01 | ✅ 已核销 |',
+        '',
+        '### 8.3 其他表',
+        '| 被取代物 | 类型 | 取代者 | 处置 | 保留理由 |',
+        '|---|---|---|---|---|',
+        '| `notLedger` | 项 | `x` | 保留 | 非替换清单小节不应被扫 |',
+      ].join('\n'),
+      'utf8',
+    );
+    // merged.md 已归档，其历史替换清单不应触发 expired-ledger
+    fs.writeFileSync(
+      path.join(dir, 'docs', 'spec', 'merged.md'),
+      [
+        '---',
+        'lifecycle: merged',
+        '---',
+        '## 替换清单',
+        '| 被取代物 | 类型 | 取代者 | 处置 | 保留理由 + 到期日 |',
+        '|---|---|---|---|---|',
+        '| `ancient` | 函数 | `new` | 保留至 2025-01-01 | 历史已归档 |',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const report = runGc(base, { asOf: '2026-12-25' });
+    assert.ok(report.items.some((i) => i.category === 'cards-health'), '应检出 cards-health 新增违规');
+    assert.equal(report.items.some((i) => i.category === 'doc-drift'), false, 'index-archive 第 3 列指路链接不得误报 doc-drift');
+    assert.equal(report.items.some((i) => i.category === 'expired-ledger'), false, '已核销/删除/归档/下一小节均不得误报 expired-ledger');
+
+    // 非法日历日期 --as-of 2026-02-30 必须退出 2
+    const badDate = runCli(dir, ['gc', '--as-of', '2026-02-30']);
+    assert.equal(badDate.status, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

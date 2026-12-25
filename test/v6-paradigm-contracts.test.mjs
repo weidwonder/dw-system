@@ -30,14 +30,19 @@ test('FR-001：确认门规范声明 ≤20 行决策摘要卡固定四块，且�
   }
 });
 
-test('FR-002：Lean 可逆快车道具备四项条件且守住“未获确认不合并”红线', () => {
+test('FR-002：Lean 可逆快车道具备全部四项准入条件，且守住“未获确认不合并”与完成门核验红线', () => {
   const lean = readSkillFile('路径-lean.md');
   const sec = sliceSection(lean, '## 可逆快车道（先跑后审）');
-  for (const req of ['兼容取舍清单为空', '完全可逆', '自动化验证回路', '合并前的拍板人结果确认']) {
-    assert.ok(sec.includes(req), `可逆快车道小节缺条件或护栏：${req}`);
+  for (const req of ['判定问题全否且影响面说得清', '未命中大架构确认门', '兼容取舍清单为空', '完全可逆', '自动化验证回路']) {
+    assert.ok(sec.includes(req), `可逆快车道准入条件缺失：${req}`);
   }
+  assert.ok(sec.includes('合并前的拍板人结果确认'), '可逆快车道缺少合并前结果确认护栏');
   const orderSec = sliceSection(lean, '## 顺序');
   assert.match(orderSec, /11a[\s\S]*结果验收卡[\s\S]*MUST NOT 合并/, 'Lean 顺序表 11a 必须明确未获拍板人确认不得合并');
+
+  const worktreeDoc = readSkillFile('worktree开发纪律.md');
+  const mergeSec = sliceSection(worktreeDoc, '## 完成与自动合并门');
+  assert.match(mergeSec, /spec 过稿门已通过[\s\S]*可逆快车道的结果验收卡/, '完成与自动合并门 MUST 核验 spec 过稿门与结果验收卡已获确认');
 });
 
 test('FR-003：评审门禁落地厂商中立的异构跨模型对抗复核且不裁剪既有轴', () => {

@@ -7,11 +7,11 @@
 > - **路由**：唤起 `dw-workflow` / `dw-prd` 时按本块字段路由，不再问一次。有没有代码图谱索引由 skill 每次运行探测，不写进本块。
 > - **两条总纲**（展开在 `dw-workflow` 入口）：一个事实只有一个家，别处只放链接；规范文本有体积上限，超限先搬走、再压缩、最后才抬上限。
 > - **任何文件落盘前 MUST 先建独立 worktree**，多仓每仓一个。目录取 `worktree-dir`，换址时更新它。MUST NOT 改主工作树或 stash / reset 用户改动。临时文件放 `.tmp/`，只自动清本任务，见 `dw-worktree` 的 `worktree开发纪律.md` §临时文件清理判据。
-> - **分流**：不改变任何可观察行为的微改免兼容门与过稿门；完全可逆、不改既有行为且有自动验证的 Lean 改动走可逆快车道（先跑通再交结果验收卡）；其余走标准 Lean 或完整流程（`dw-workflow` 的 `00-流程总纲.md` §Step 0、`路径-lean.md`）。
-> - **代码事实与机械闸**（`dw-code-facts`）：`engineering-context/` 登记表有数据时先用 `ctx`（`ctx find-scenes`、`ctx discover`、`ctx get-card`），否则读源码；每条事实附 cite。提交前跑 `ctx gate` 拦主分支直改、`tests/holdout/` 篡改、`.tmp`/凭证泄露与卡片违规；定期跑 `ctx gc` 做只读熵减体检。`ctx` 找不到用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`。
+> - **分流**：不改变任何可观察行为的微改免兼容门与过稿门；满足 `路径-lean.md` §可逆快车道（先跑后审） 全部条件（未碰大架构、不改既有行为、完全可逆、有自动验证）的 Lean 改动走可逆快车道（先跑通再交结果验收卡）；其余走标准 Lean 或完整流程（`dw-workflow` 的 `00-流程总纲.md` §Step 0、`路径-lean.md`）。
+> - **代码事实与机械闸**（`dw-code-facts`）：`engineering-context/` 登记表有数据时先用 `ctx`（`ctx find-scenes`、`ctx discover`、`ctx get-card`），否则读源码；每条事实附 cite；发现陷阱或跨模块约定时 SHOULD 补卡并随分支提交。提交前跑 `ctx gate` 做机械校验，定期跑 `ctx gc` 做只读熵减体检。`ctx` 找不到用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`。
 > - **bug、回归、异常行为**：改代码前 MUST 先造出能变红的复现回路（`dw-bug-diagnosis`）。
 > - **AI MUST NOT 默认向后兼容**：改变既有可观察行为时，spec 定稿前逐条列出送拍板；被取代的旧函数、文件、配置、开关当场删除，保留项带理由与到期日登记进替换清单（`dw-workflow` 的 `确认门.md`、`dw-review-gate` 的 `替换清单.md`）。
-> - **spec 过稿门**（`dw-workflow` 的 `确认门.md`）：只摆决策摘要卡（可逆快车道为合并前结果验收卡）；拍板人未回复不推进或合并；跳过只认他显式表态且仅限本次。
+> - **spec 过稿门**（`dw-workflow` 的 `确认门.md`）：完整流程与标准 Lean 动手前、可逆快车道合并前 MUST 过本门，只摆决策摘要卡（快车道为结果验收卡）；拍板人未回复不推进或合并；跳过只认他显式表态且仅限本次。
 > - **改动落盘后（含只改 `docs/`）MUST 过代码评审门**（`dw-review-gate`）：判对象面、推评审轴、派子代理（高危代码按需并跑异构对抗复核），P0 / P1 修完。够小的改动 MAY 按该 skill 的规则登记积压；未过门也未登记积压时不合并。
 > - **写方案与写代码守 YAGNI / KISS / DRY / LoD**（`dw-workflow` 的 `实现纪律.md` §设计原则）：没有需求对应的抽象、开关、配置项不写。
 > - **纯 skill 改动**（范围不含可执行代码文件）：PRD 即 spec，动手前加载 `skill-principle`（`dw-workflow` 的 `纯skill改动.md`）。

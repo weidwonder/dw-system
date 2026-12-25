@@ -35,10 +35,10 @@ What happens next, for that CSV example:
 |---|---|---|
 | Isolate | Creates a dedicated git worktree; your main working tree is never touched | — |
 | Facts | On the first run, scaffolds `engineering-context/`. Looks up where export columns are defined with `ctx`; when no card covers it, reads the source and records any trap it finds in a card | — |
-| Triage | Four questions route this change to a one-page Lean Change Spec | — |
-| Confirm | Lists every existing behavior the change alters, plus the spec's scope and acceptance criteria | You decide compatibility and approve the spec |
-| Build | Implements, deletes superseded logic, writes the CHANGELOG entry, runs the spec's checks | — |
-| Review | Sub-agents review the change axis by axis; P0/P1 findings get fixed | — |
+| Triage | Four questions route this change to a one-page Lean Change Spec; reversible changes with no compatibility impact take the Lean Fast-Track (skipping pre-coding suspension) | — |
+| Build | Implements, deletes superseded logic, writes the CHANGELOG entry, runs the spec's checks and `ctx gate` | — |
+| Review | Sub-agents review the change axis by axis (plus optional cross-model adversarial review for high-risk code); P0/P1 findings get fixed | — |
+| Confirm | Presents a concise ≤20-line Outcome Acceptance Card (or a pre-coding Decision Card when existing behavior changes) | You approve once before merging (or before coding if behavior changes) |
 | Merge | Merges locally and applies the [closeout rules](dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤), or opens a PR, depending on your setup answer. The worktree is kept if a gate, merge, or cleanup condition is not met, and PR, CI and branch-protection rules are never bypassed | With PRs, you approve |
 
 A larger or riskier change takes the full pipeline instead: PRD clarification → Overview (when the change spans several repos or modules) → engineering spec → coding plan → coding → review → test spec → test code → end-to-end tests, with the same gates.

@@ -29,7 +29,7 @@
 
 - **[流程总纲历史沿革](./spec/2026-08-23-流程总纲历史沿革.md)** — `00-流程总纲.md` 里"当初为什么这么定"的论证展开，渐进式披露改造时从常驻总纲抽出：大架构确认门为什么绑"改动命中判据"而不绑 Overview、第 3 问的确认义务为什么单列、默认倾向判据 3/4 为什么回溯触发。
 
-- **[spec 过稿门](./spec/2026-08-27-ai-dev-workflow-spec过稿门-eng-spec.md)** — `dw-workflow` 第五道贯穿门：spec 定稿后、生成 Coding Plan 之前，把 spec 里业务可判定的部分（范围与不做什么 / 功能需求 / 兼容取舍结论 / 完成定义）交拍板人过目并表态。
+- **[spec 过稿门](./spec/2026-08-27-ai-dev-workflow-spec过稿门-eng-spec.md)** — `dw-workflow` 过稿留痕与唯一跳过通路；呈现形式（决策摘要卡）与 Lean 可逆快车道时点见[6.0-alpha spec](./spec/2026-12-25-dw-system-v6-alpha-eng-spec.md)。
 - **[原型取段与框架外置](./spec/2026-08-27-原型取段与框架外置-eng-spec.md)** — 2.10.0 的技术 spec（FR-001–017 / AC-001–020）：读侧新增 `preview.mjs extract`，按分区标记原样取出 `TITLE` / `NOTES` / `SCREENS`（`--with-css` 补两段样式区）。
 
 - **[评审门积压通路与测试面收窄](./spec/2026-09-14-评审门积压通路与测试面收窄-eng-spec.md)** — 让评审门的派发量与触发频率都与改动的真实风险相称。

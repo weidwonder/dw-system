@@ -13,7 +13,7 @@
 | 标记块与旧版迁移 | 入口文件里标记块的字段模型、组装与两入口收敛；更名前旧安装的残留清理 | 安装器：`install.mjs` | `cards/dw-system/标记块与旧版迁移.md` |
 | 外部工具接线 | 主安装之后的三段：伴生 skill、`ctx` 全局链接、codegraph | 安装器：`install.mjs` | `cards/dw-system/外部工具接线.md` |
 | ctx命令行 | 代码事实层的查询 CLI：三类卡与 registry 的解析、discover / get-card、语义兜底 | 必备的代码事实层、`ctx` 命令族 | `cards/dw-system/ctx命令行.md` |
-| ctx体检与门禁 | `lint-cards` 的体检规则与基线、`probe` 的题型与判级 | 必备的代码事实层、`ctx` 命令族 | `cards/dw-system/ctx体检与门禁.md` |
+| ctx体检与门禁 | `lint-cards` 体检与基线、`probe` 防腐门禁、`gate` 确定性机械闸、`gc` 纯只读持续熵减 | 必备的代码事实层、`ctx` 命令族 | `cards/dw-system/ctx体检与门禁.md` |
 | 原型工具 | `preview.mjs` 十二条子命令与 `ui-prototype-framework/` 框架源码：容器装配、插槽、改稿、自检、框架 UI | 产 PRD：`dw-prd` | `cards/dw-system/原型工具.md` |
 | 原型屏目录与演示 | 原型页面上在屏间走动的框架界面：屏目录、后退 / 前进、单屏 / 分屏切换、`data-goto` 跳屏与原型脚本滚动的接管 | 产 PRD：`dw-prd` | `cards/dw-system/原型屏目录与演示.md` |
 | 原型读回与回复 | 下游读原型与回复批注：`screens` 列屏目录、`extract` 取界面（可按屏）、`annotations` 取批注、`reply` 追加 AI 回复，及 `dw-workflow` 对它们的字面调用 | 产 PRD：`dw-prd` | `cards/dw-system/原型读回与回复.md` |
@@ -34,6 +34,7 @@
 - 指望装进目标项目的副本里有测试可跑 — 机器闸与 fixtures 只住在仓库根 `test/`，不随 skill 分发；改了 `ctx`、`preview.mjs`、`export-docx.mjs`、框架源码或 skill 文档，MUST 在本仓库根跑 `node --test test/*.test.mjs`。
 
 ## 确认
+2026-12-25｜更新 ctx体检与门禁行（新增 `gate` 与 `gc`）：`dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#HELP`
 2026-12-24｜新增人读PRD导出域：`dw-system/skills/dw-prd-human/scripts/export-docx.mjs#HELP`
 2026-12-10｜拆出原型屏目录与演示域：`dw-system/skills/dw-prd/assets/templates/ui-prototype-framework/anno.js#buildNav`
 2026-12-09｜原型工具行：子命令数（新增 `screens`），拆出原型读回与回复域：`dw-system/skills/dw-prd/scripts/preview.mjs#HELP`

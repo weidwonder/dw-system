@@ -106,6 +106,24 @@ test('SemVer 2.0 预发布版本排序：5.1.0 < 6.0.0-alpha.1 < 6.0.0-alpha.2 <
     ], { encoding: 'utf8' })
     assert.equal(down.status, 0, down.stderr || down.stdout)
     assert.doesNotMatch(down.stdout, /迁移指南，继续前请阅读/, '从 6.0.0 降级到 6.0.0-alpha.1 不应按升级打印迁移指南')
+
+    // 生产 install.mjs 多份预发布迁移指南顺序验证：alpha.2 < alpha.10 < beta.1 < 6.0.0（数字段按数值比、非字典序）
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'VERSION'), '6.0.0\n')
+    for (const v of ['6.0.0-alpha.2', '6.0.0-alpha.10', '6.0.0-beta.1', '6.0.0']) {
+      writeFileSync(path.join(fakeSrc, 'dw-system', 'migrations', `${v}.md`), `# ${v}\n\n## 需要的动作\n- step ${v}\n`)
+    }
+    writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '6.0.0-alpha.1\n')
+    const multi = spawnSync(process.execPath, [
+      path.join(repoRoot, 'install.mjs'), target, `--source-dir=${fakeSrc}`, '--no-agentic', '--no-codegraph', '--no-ctx-link', '--dry-run',
+    ], { encoding: 'utf8' })
+    assert.equal(multi.status, 0, multi.stderr || multi.stdout)
+    const i2 = multi.stdout.indexOf('6.0.0-alpha.2.md')
+    const i10 = multi.stdout.indexOf('6.0.0-alpha.10.md')
+    const ib = multi.stdout.indexOf('6.0.0-beta.1.md')
+    const ifinal = multi.stdout.indexOf('migrations/6.0.0.md')
+    assert.ok(i2 !== -1 && i10 !== -1 && ib !== -1 && ifinal !== -1, `应按区间打印 4 份指南：\n${multi.stdout}`)
+    assert.ok(i2 < i10 && i10 < ib && ib < ifinal, '生产安装器必须按 SemVer 2.0 顺序输出 alpha.2 → alpha.10 → beta.1 → 6.0.0')
+    assert.equal(multi.stdout.indexOf('6.0.0-alpha.1.md'), -1, '已装版本自身的迁移指南不应重复打印')
   } finally {
     rmSync(fakeSrc, { recursive: true, force: true })
     rmSync(target, { recursive: true, force: true })

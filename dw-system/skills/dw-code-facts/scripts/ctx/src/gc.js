@@ -1,20 +1,31 @@
 // gc.js — `ctx gc`：纯只读持续熵减体检（零依赖，跨平台）
 //
-// 永远只读、绝不修改目标仓库任何文件，扫描 6 类高信噪比慢性熵增信号：
-//   1. duplicate-fn    同仓多个非测试源码文件重复定义的同名顶级函数（如多份 toCents / hashPassword）
-//   2. oversized-file  巨型单体源码文件膨胀（> fileBudget 标 medium，> fileBudget*2 或 1500 标 high）
+// 永远只读、绝不修改目标仓库任何文件，扫描 6 大类高信噪比慢性熵增信号（7 个 category 键）：
+//   1. duplicate-fn                同仓多个非测试源码文件重复定义的同名顶级函数
+//   2. oversized-file              巨型单体源码文件膨胀（> fileBudget 标 medium，> max(fileBudget*2, 1500) 标 high）
 //   3. cards-health / probe-empty  卡片体检违规 + probe-set.md 空壳（NO-PROBE）
-//   4. expired-ledger  docs/spec|plan 替换清单中过期或缺少到期日的「保留」项
-//   5. doc-drift       孤儿 active 文档、active 却在归档索引、超 staleDays 未复核
-//   6. entry-hygiene   入口文件硬编码本机绝对路径与并存旧 CLAUDE.md
+//   4. expired-ledger              active 态 docs/spec|plan 替换清单中过期或缺少到期日的「保留」项
+//   5. doc-drift                   孤儿 active 文档、active 却在归档索引本体列、超 staleDays 未复核
+//   6. entry-hygiene               入口文件硬编码本机绝对路径与并存旧 CLAUDE.md
 import fs from 'node:fs';
 import path from 'node:path';
 import { compareWithBaseline, BaselineError } from './lint.js';
 import { loadProbes } from './probe.js';
+import {
+  SOURCE_DIRS,
+  SOURCE_EXT_RE,
+  TEST_FILE_RE,
+  countTextLines,
+  extractArchivePrimaryLinks,
+  extractMarkdownDocLinks,
+  parseFrontmatter,
+  posix,
+  resolveProjectRoot,
+  scanHardcodedPathsInText,
+  walkFiles,
+} from './audit-common.js';
 
-const SKIP_DIRS = new Set(['node_modules', '.git', '.worktrees', 'target', 'dist', 'out', '.tmp', '.index', 'vendor']);
-const SOURCE_EXT_RE = /\.(ts|tsx|js|mjs|cjs|rs|py|go)$/i;
-const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.[^/]+$|_test\.[^/]+$/i;
+const PAUSED_PROBE_STATUSES = new Set(['needs-reconfirm', 'quarantined']);
 
 // 过滤各语言高频通用生命周期或工具短名，减少重复函数误报噪音
 const GENERIC_FN_NAMES = new Set([
@@ -25,35 +36,6 @@ const GENERIC_FN_NAMES = new Set([
 ]);
 
 const SEVERITY_RANK = { high: 3, medium: 2, low: 1 };
-const posix = (p) => String(p || '').replace(/\\/g, '/');
-
-function resolveProjectRoot(ctxDir, explicitRoot) {
-  if (explicitRoot) return path.resolve(explicitRoot);
-  if (ctxDir) return path.dirname(path.resolve(ctxDir));
-  return process.cwd();
-}
-
-function walkFiles(dir, predicate, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (SKIP_DIRS.has(ent.name)) continue;
-    const p = path.join(dir, ent.name);
-    if (ent.isDirectory()) walkFiles(p, predicate, out);
-    else if (predicate(p)) out.push(p);
-  }
-  return out;
-}
-
-function parseFrontmatter(text) {
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!m) return null;
-  const fm = {};
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = line.match(/^([a-zA-Z0-9_]+):\s*(.*)$/);
-    if (kv) fm[kv[1]] = kv[2].replace(/^['"]|['"]$/g, '').trim();
-  }
-  return fm;
-}
 
 function daysBetween(olderYmd, newerYmd) {
   const a = Date.parse(`${olderYmd}T00:00:00Z`);
@@ -85,7 +67,7 @@ function extractTopLevelFnNames(text, ext) {
 }
 
 function scanSourceEntropy(projectRoot, fileBudget, items) {
-  const srcRoots = ['src', 'packages', 'apps']
+  const srcRoots = SOURCE_DIRS
     .map((d) => path.join(projectRoot, d))
     .filter((d) => fs.existsSync(d));
   const files = [];
@@ -104,7 +86,7 @@ function scanSourceEntropy(projectRoot, fileBudget, items) {
     } catch {
       continue;
     }
-    const lineCount = text.split(/\r?\n/).length;
+    const lineCount = countTextLines(text);
     if (lineCount > fileBudget) {
       items.push({
         category: 'oversized-file',
@@ -134,14 +116,92 @@ function scanSourceEntropy(projectRoot, fileBudget, items) {
   }
 }
 
+/** 按标题层级动态切出文档内所有「替换清单」小节（### 停在下一个 ### 或 ##）。 */
+function extractReplacementLedgerSections(text) {
+  const sections = [];
+  const headingRe = /^(#{2,6})([^\n]*替换清单[^\n]*)$/gm;
+  let m;
+  while ((m = headingRe.exec(text)) !== null) {
+    const level = m[1].length;
+    const bodyStart = m.index + m[0].length;
+    const rest = text.slice(bodyStart);
+    const stopRe = new RegExp(`\\r?\\n(?:#{1,${level}}\\s|---+\\s*(?:\\r?\\n|$))`);
+    const stopIdx = rest.search(stopRe);
+    sections.push(stopIdx === -1 ? rest : rest.slice(0, stopIdx));
+  }
+  return sections;
+}
+
+function splitTableRow(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+}
+
+function scanReplacementLedgersInDoc(rel, text, today, items) {
+  for (const section of extractReplacementLedgerSections(text)) {
+    const lines = section.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      const next = (lines[i + 1] || '').trim();
+      if (!t.startsWith('|') || !/^\|[\s:|-]+\|$/.test(next)) continue;
+
+      const headers = splitTableRow(t);
+      const findCol = (re, fallback) => {
+        const idx = headers.findIndex((h) => re.test(h));
+        return idx >= 0 ? idx : fallback;
+      };
+      const targetCol = findCol(/被取代|旧实现|旧逻辑|对象|条目/, 0);
+      const actionCol = findCol(/处置|状态|去向|动作/, 3);
+      const verifyCol = headers.findIndex((h) => /核销|完成|备注/.test(h));
+
+      // 从分隔行下一行起逐行解析表格数据
+      for (i = i + 2; i < lines.length; i++) {
+        const rowLine = lines[i].trim();
+        if (!rowLine.startsWith('|')) { i -= 1; break; }
+        const cols = splitTableRow(rowLine);
+        if (cols.length < 2) continue;
+
+        const target = cols[targetCol] || '';
+        const action = cols[actionCol] || '';
+        const verify = verifyCol >= 0 ? (cols[verifyCol] || '') : '';
+        if (!target || target === '无' || target === '—' || target === '-' || /[【】]/.test(target)) continue;
+
+        const plainAction = action.replace(/[*`~]/g, '').trim();
+        if (/✅|已核销|已删除|已移除|已清理/.test(`${action} ${verify}`)) continue;
+        if (/^(?:删除|直接删除|改写|替换|原地替换|移除)/.test(plainAction)) continue;
+        if (!/保留|延期/.test(plainAction)) continue;
+
+        const otherText = cols.filter((_, idx) => idx !== targetCol).join(' ');
+        const dateM = otherText.match(/20\d{2}-\d{2}-\d{2}/);
+        if (dateM && dateM[0] <= today) {
+          items.push({
+            category: 'expired-ledger',
+            severity: 'high',
+            target: `docs/${rel}`,
+            summary: `替换清单保留项「${target}」已于 ${dateM[0]} 到期未清`,
+            suggestion: '按到期动作删除被取代旧逻辑并在替换清单核销，同时将其移入卡片陷阱项',
+          });
+        } else if (!dateM) {
+          items.push({
+            category: 'expired-ledger',
+            severity: 'low',
+            target: `docs/${rel}`,
+            summary: `替换清单保留项「${target}」缺少明确到期日`,
+            suggestion: '核实是否仍需保留；若已可清理则删除，否则补齐到期日与到期动作',
+          });
+        }
+      }
+    }
+  }
+}
+
 function scanDocsAndLedgers(projectRoot, today, staleDays, items) {
   const docsDir = path.join(projectRoot, 'docs');
   if (!fs.existsSync(docsDir)) return;
   const idxPath = path.join(docsDir, 'index.md');
   const arcPath = path.join(docsDir, 'index-archive.md');
-  const hasIndex = fs.existsSync(idxPath) || fs.existsSync(arcPath);
-  const idxText = fs.existsSync(idxPath) ? fs.readFileSync(idxPath, 'utf8') : '';
-  const arcText = fs.existsSync(arcPath) ? fs.readFileSync(arcPath, 'utf8') : '';
+  const hasIdx = fs.existsSync(idxPath);
+  const idxLinks = hasIdx ? extractMarkdownDocLinks(fs.readFileSync(idxPath, 'utf8')) : new Set();
+  const arcPrimaryLinks = fs.existsSync(arcPath) ? extractArchivePrimaryLinks(fs.readFileSync(arcPath, 'utf8')) : new Set();
 
   const docFiles = [];
   for (const sub of ['spec', 'plan', 'report']) {
@@ -161,53 +221,17 @@ function scanDocsAndLedgers(projectRoot, today, staleDays, items) {
       continue;
     }
     const fm = parseFrontmatter(text);
-    if (fm && fm.lifecycle === 'active') {
-      const base = path.basename(abs);
-      if (hasIndex) {
-        const inIdx = idxText.includes(rel) || idxText.includes(base);
-        const inArc = arcText.includes(rel) || arcText.includes(base);
-        if (!inIdx && !inArc) orphanDocs.push(`docs/${rel}`);
-        if (inArc) activeInArchive.push(`docs/${rel}`);
-      }
+    const isActive = Boolean(fm && fm.lifecycle === 'active');
+    if (isActive) {
+      if (hasIdx && !idxLinks.has(rel)) orphanDocs.push(`docs/${rel}`);
+      if (arcPrimaryLinks.has(rel)) activeInArchive.push(`docs/${rel}`);
       if (fm.last_confirmed && /^\d{4}-\d{2}-\d{2}$/.test(fm.last_confirmed)) {
         const age = daysBetween(fm.last_confirmed, today);
         if (age !== null && age > staleDays) staleDocs.push(`docs/${rel}`);
       }
-    }
-
-    // 扫描替换清单中的过期或无到期日保留项
-    if (/^(spec|plan)\//.test(rel)) {
-      const ledgerM = text.match(/##[^\n]*替换清单[\s\S]*?(?=\n## |\n---|$)/);
-      if (ledgerM) {
-        for (const l of ledgerM[0].split(/\r?\n/)) {
-          if (!l.trim().startsWith('|') || l.includes('---') || l.includes('被取代物')) continue;
-          const cols = l.split('|').map((s) => s.trim()).filter(Boolean);
-          if (cols.length < 4) continue;
-          const target = cols[0];
-          const action = cols[3] || '';
-          const reason = cols[4] || '';
-          if (!target || target === '无' || target === '—' || /[【】]/.test(target)) continue;
-          if (/已核销|已删除|^删除/.test(action)) continue;
-          if (!/保留/.test(action) && !/保留/.test(reason)) continue;
-          const dateM = `${action} ${reason}`.match(/20\d{2}-\d{2}-\d{2}/);
-          if (dateM && dateM[0] <= today) {
-            items.push({
-              category: 'expired-ledger',
-              severity: 'high',
-              target: `docs/${rel}`,
-              summary: `替换清单保留项「${target}」已于 ${dateM[0]} 到期未清`,
-              suggestion: '按到期动作删除被取代旧逻辑并在替换清单核销，同时将其移入卡片陷阱项',
-            });
-          } else if (!dateM) {
-            items.push({
-              category: 'expired-ledger',
-              severity: 'low',
-              target: `docs/${rel}`,
-              summary: `替换清单保留项「${target}」缺少明确到期日`,
-              suggestion: '核实是否仍需保留；若已可清理则删除，否则补齐到期日与到期动作',
-            });
-          }
-        }
+      // 仅扫描 active 态 spec/plan 的替换清单，避免把已归档历史文档当作现役未核销项
+      if (/^(spec|plan)\//.test(rel)) {
+        scanReplacementLedgersInDoc(rel, text, today, items);
       }
     }
   }
@@ -226,7 +250,7 @@ function scanDocsAndLedgers(projectRoot, today, staleDays, items) {
       category: 'doc-drift',
       severity: 'medium',
       target: orphanDocs[0],
-      summary: `${orphanDocs.length} 篇 lifecycle: active 文档未在 docs/index.md 或归档索引登记（首个：${orphanDocs[0]}）`,
+      summary: `${orphanDocs.length} 篇 lifecycle: active 文档未在 docs/index.md 登记（首个：${orphanDocs[0]}）`,
       suggestion: '核实口径去留：仍现行的补入 docs/index.md，已落地的按文档生命周期归档',
     });
   }
@@ -277,7 +301,7 @@ function scanContextHealth(ctxDir, items) {
   const probePath = path.join(ctxDir, 'probe-set.md');
   if (fs.existsSync(probePath)) {
     const { probes, skipped } = loadProbes(ctxDir);
-    const activeProbes = probes.filter((p) => !p.status);
+    const activeProbes = probes.filter((p) => !PAUSED_PROBE_STATUSES.has(String(p.status || '').trim().toLowerCase()));
     if (activeProbes.length === 0) {
       items.push({
         category: 'probe-empty',
@@ -311,23 +335,15 @@ function scanEntryHygiene(projectRoot, items) {
     } catch {
       continue;
     }
-    let inFence = false;
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
-      if (inFence || /[【】]/.test(line)) continue;
-      const hit = line.match(/(?<![A-Za-z0-9_])([A-Z]:\/[^\s`"'()）;；,，]+|\/(?:Users|home)\/[A-Za-z0-9._-]+\/[^\s`"'()）;；,，]+)/);
-      if (hit) {
-        items.push({
-          category: 'entry-hygiene',
-          severity: 'medium',
-          target: `${name}:${i + 1}`,
-          summary: `入口文件含硬编码本机绝对路径「${hit[1]}」`,
-          suggestion: '替换为相对路径或环境变量占位，避免跨机器/跨环境失准',
-        });
-        break;
-      }
+    const hits = scanHardcodedPathsInText(name, text);
+    if (hits.length > 0) {
+      items.push({
+        category: 'entry-hygiene',
+        severity: 'medium',
+        target: hits[0].target,
+        summary: `入口文件含硬编码本机绝对路径「${hits[0].pathFound}」`,
+        suggestion: '替换为相对路径或环境变量占位，避免跨机器/跨环境失准',
+      });
     }
   }
 }

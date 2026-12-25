@@ -3,7 +3,7 @@ date: '2026-08-19'
 lifecycle: 'active'
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-12-25'
 authority_refs:
   - 'dw-system/skills/dw-review-gate/references/评审轴.md#评审轴分开查分开报'
   - 'dw-system/skills/dw-worktree/references/worktree开发纪律.md#完成与自动合并门'

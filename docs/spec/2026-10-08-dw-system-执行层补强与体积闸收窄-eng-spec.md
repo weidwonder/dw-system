@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-12-25'
 authority_refs:
   - 'test/doc-budgets.json 的清单形态（files / classes / lines / blockExcluded，不再有 totals）'
   - 'dw-review-gate 忠实轴的职责与偏离类型口径'
@@ -13,6 +13,7 @@ authority_refs:
 
 # dw-system_技术 Spec — 执行层补强与体积闸收窄
 
+> 演进注（2026-12-25）：6.0-alpha 起已通过 `ctx gate` 与可选 `install.mjs --install-hooks` 引入零依赖确定性机械闸与受管钩子（§1「不做运行时挂钩」系 2026-10-08 当次范围声明），本文五项 `authority_refs` 仍继续成立，详见 `docs/spec/2026-12-25-dw-system-v6-alpha-eng-spec.md`。
 > 演进注（2026-12-20）：v5.0.0 起本仓库入口收敛为 `AGENTS.md`（不再维护 `CLAUDE.md`），体积闸清单对应项随之调整，详见 `docs/spec/2026-12-20-dw-system-多Harness适配与入口收敛-eng-spec.md`。
 
 > 来源：对照已卸载的 AgentKit 套件（本机归档 `~/projects/agentkit`），拍板人在 2026-10-08 的对话里选定要吸收的条目；未选的条目与理由见 §1「不做什么」。

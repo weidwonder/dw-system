@@ -306,3 +306,24 @@ test('README 关于 --minimal 产物的说法 MUST 与 initScaffold 一致', () 
     assert.doesNotMatch(readme, /\*\*只\*\*生成 `capability-registry\.md`/, '"只生成 registry"与实际产物不符');
   });
 });
+
+// ---- runtime-env.md 模板 ↔ ctx init stub ----
+
+test('runtime-env.md 模板与 ctx init 脚手架同构、不含内网 IP 且指向权威评审门禁', () => {
+  const tpl = fs.readFileSync(path.join(layer, 'runtime-env.md'), 'utf8');
+  withTmp('tpl-runtime-env-', (tmp) => {
+    const { base } = initScaffold(tmp);
+    const stub = fs.readFileSync(path.join(base, 'runtime-env.md'), 'utf8');
+    const headingsAndFields = (raw) => raw
+      .split(/\r?\n/)
+      .filter((l) => /^##\s+/.test(l) || /^- [^：]+：/.test(l))
+      .map((l) => l.replace(/：.*$/, '：'));
+    assert.deepEqual(headingsAndFields(stub), headingsAndFields(tpl), 'runtime-env.md 模板与 init stub 的小节与字段 MUST 同步');
+    for (const [label, body] of [['assets 模板', tpl], ['init stub', stub]]) {
+      assert.match(body, /「运行态测试环境」各字段保持/, `${label} 须限定仅运行态节占位视为未配置`);
+      assert.match(body, /评审门禁\.md` §异构跨模型对抗复核/, `${label} 须指向评审门禁异构对抗复核权威节`);
+      assert.match(body, /严禁在本文件写入任何明文密码/, `${label} 须禁止明文凭据`);
+      assert.doesNotMatch(body, /\b10\.\d+\.\d+\.\d+\b|\b192\.168\.\d+\.\d+\b/, `${label} 不得硬编码内网 IP`);
+    }
+  });
+});

@@ -1,11 +1,11 @@
 ---
 name: dw-code-facts
-description: "代码事实层 engineering-context 与 ctx CLI：查某个能力的权威实现在哪个仓库哪个接口、跨服务影响面、哪份是废弃的旧实现；每条事实带 cite；登记表有数据时先查卡片，发现陷阱或跨模块约定时补卡；碰了权威面要刷卡；每次合并写 CHANGELOG 条目；升级上游版本前读依赖声明；探测到代码图谱（codegraph）时做结构检索。写 spec 的既有系统清单、动手改一个没读过的模块、'ctx 命令找不到 / 返回空'、要 clone 外部仓库取证、要设计 registry 或场景蓝图或探针集时用。文档目录与归档用 dw-doc-governance；bug 复现与假设用 dw-bug-diagnosis。"
+description: "代码事实层 engineering-context 与 ctx CLI：查某个能力的权威实现在哪个仓库哪个接口、跨服务影响面、哪份是废弃的旧实现；每条事实带 cite；登记表有数据时先查卡片，发现陷阱或跨模块约定时补卡；碰了权威面要刷卡；每次合并写 CHANGELOG 条目；升级上游版本前读依赖声明；探测到代码图谱（codegraph）时做结构检索；用 ctx gate 做提交前与钩子确定性机械闸校验、用 ctx gc 做纯只读持续熵减体检、用 runtime-env.md 配置本机或远程运行态测试环境与异构评审命令。写 spec 的既有系统清单、动手改一个没读过的模块、'ctx 命令找不到 / 返回空'、要 clone 外部仓库取证、要设计 registry 或场景蓝图或探针集、要跑机械闸或熵减扫描、要配测试环境时用。文档目录与归档用 dw-doc-governance；bug 复现与假设用 dw-bug-diagnosis。"
 ---
 
 # dw-code-facts：先查卡片，没有就读源码
 
-本 skill 管目标项目的 `engineering-context/`（能力登记表 registry、事实卡 cards、场景蓝图 scenes、依赖声明 dependencies、探针集 probe-set）、查询它的 `ctx` CLI、仓库根 `CHANGELOG.md` 的写法，以及可选的代码图谱检索。它回答"同一能力有多处实现时信哪个"。`docs/` 下的文档归 `dw-doc-governance`；卡片里的文字怎么写归 `dw-prose`。按 RFC 2119 解释规范词。
+本 skill 管目标项目的 `engineering-context/`（能力登记表 registry、事实卡 cards、场景蓝图 scenes、依赖声明 dependencies、探针集 probe-set、运行态环境配置 runtime-env）、查询与体检它的 `ctx` CLI（含 `ctx gate` 机械闸与 `ctx gc` 熵减体检）、仓库根 `CHANGELOG.md` 的写法，以及可选的代码图谱检索。它回答"同一能力有多处实现时信哪个"。`docs/` 下的文档归 `dw-doc-governance`；卡片里的文字怎么写归 `dw-prose`。按 RFC 2119 解释规范词。
 
 ## 恒定规则
 
@@ -14,7 +14,7 @@ description: "代码事实层 engineering-context 与 ctx CLI：查某个能力�
 - 每条据此得到的事实 MUST 附 cite（来自卡片的给 `路径#符号` 与确认时间，现读源码的给 `文件:行`）；无出处的接口与字段视为幻觉。
 - 卡片按业务域分：每仓一张地图卡 `cards/<repo>.md`，每个业务域一张域卡 `cards/<repo>/<域>.md`，只写现状、只记判断。外部上游的事实落 `dependencies/<上游名>/<域>.md`（依赖仓事实卡），不放进 `cards/`；`ctx` 同等检索它，输出带 `[依赖]` 前缀。
 - **补卡（SHOULD）**：读源码时发现陷阱、跨模块约定，或下次还会有人来查的事实，当场补进卡片并随本次分支提交。不要求每读一个模块都补。
-- **确定性机械闸与持续熵减**：提交或评审前用 `ctx gate` 机检主分支直改、`tests/holdout/` 篡改、`.tmp`/凭证泄露、入口硬编码路径与卡片新增违规；定期用 `ctx gc` 只读扫描重复核心函数、超大文件、空壳探针集、过期替换清单与文档漂移（见 `references/代码事实纪律.md` §11）。
+- **确定性机械闸与持续熵减**：提交或评审前跑 `ctx gate` 做机械校验，定期跑 `ctx gc` 做纯只读持续熵减体检，并在清理后按复利收口补卡片陷阱项或项目级机器闸（触发时机见 `references/代码事实纪律.md` §11，完整检查项与参数见 `scripts/ctx/README.md` §ctx gate 与 §ctx gc）。
 - MUST 在项目根跑 `ctx`（或 `--dir <项目根>/engineering-context`）；在子目录跑会静默返回空且退出码为 0。
 
 ## `ctx` 命令找不到时

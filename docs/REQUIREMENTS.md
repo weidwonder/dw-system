@@ -27,6 +27,7 @@ authority_refs:
   - '代码评审门的两条通路：够小的改动可登记 Review-Deferred trailer 积压到下一次门，基点为可移动的 reviewed-through tag'
   - '配套测试不单独构成程序代码面，与 skill 文档面同时命中时只跑 skill 原则轴 + 规范轴'
   - '写方案前必读目标仓库架构真相源与项目级架构红线（Step 1 / Lean 第 3 步），以及 A 规范轴核对架构边界与项目级架构红线的 P0/P1 分级'
+  - '需求真相源现状：spec 过稿门决策摘要卡与 Lean 可逆快车道、异构跨模型对抗复核、ctx gate 与 ctx gc 命令族、runtime-env.md 运行态闭环、核心模块深度验证与 SemVer 2.0 预发布/受管钩子安装'
 documentRole: 'primary-prd'
 sourceOfTruth: true
 ---
@@ -138,7 +139,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 装了本体系的项目**一律维护**这一层，不分项目大小、不分协作面、没有开关。
 
-- 目录由初始化时在 worktree 内跑 `ctx init` 建出整套骨架：能力 registry + cards + 逐上游 dependencies（依赖声明）+ 端到端 scenes + 冻结探针集 + 术语表 + README。骨架里只有模板占位行是**正常的起步状态**，不告警、不因此改变分流。
+- 目录由初始化时在 worktree 内跑 `ctx init` 建出整套骨架：能力 registry + cards + 逐上游 dependencies（依赖声明）+ 端到端 scenes + 冻结探针集 + 术语表 + 运行态配置 `runtime-env.md` + README + `.gitignore`。骨架里只有模板占位行是**正常的起步状态**，不告警、不因此改变分流。
 - 登记表 `capability-registry.md` 有真实数据行时先用 `ctx`：未限定单仓时先 `ctx find-scenes <关键词>` 取端到端全景，再 `ctx discover "<意图>"` 按结果读 card；登记表为空或只有模板占位时直接读源码或用代码图谱。**每条来自 card 的事实必须附 cite（`path#anchor @确认时间`），无 cite 视为幻觉。**
 - **卡片按业务域分**：每个仓库一张地图卡 `cards/<repo>.md`（职责 + 业务域地图），每个业务域一张域卡 `cards/<repo>/<域>.md`（职责 / 权威实现与对外接口 / 陷阱项 / 确认，小节名固定）。域的切法只写在地图卡里，并与需求真相源的子模块用同一套切法。卡片只写现状、只记判断：不出现带日期的小节与累积清单，不照抄签名与依赖清单；指向源码的 cite 以 `路径#符号` 为主。仍成立的事实不丢，但地图卡、域卡与 registry 单格各有体积上限（数值见 `代码事实纪律.md` §4.2，由 `ctx lint-cards` 把守），超限先搬来历再按域拆。存量的单文件卡片仍读得出，碰到哪个域搬哪个域。
 - 查不到不等于"这个项目不用卡片"，只意味着该模块的卡片还没建：读源码（有代码图谱走图谱，大范围探索外包子代理）。读到陷阱（相似但不该用的旧实现、反直觉的默认值）、跨模块约定或下次还会有人来查的权威事实时 SHOULD 补卡，随本次任务分支提交；只为本次一用的细节不落卡。评审门的残留轴核对 spec 标为新补的卡片在不在、被删实现有没有移进陷阱项。
@@ -172,7 +173,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 - 先把 `--repo` / `--ref` 指定的版本拉到系统临时目录并确认其中有有效 skill，**之后才读取并修改目标项目**；下载或校验失败时目标项目零改动，临时目录在成功、取消、预演与异常场景都会清理。
 - 默认 `--ref` 是安装器自带的 `dw-system/VERSION` 对应的 tag，npx 拉到哪个版本的安装器就装哪个版本的 skill。两条不对称的失败语义：**默认推出的 tag 取不到时告警并回退 `main`**；**用户显式传的 `--ref` 取不到时硬失败**，MUST NOT 回退成别的版本。
 - 把该版本的**全部** skill 复制进 `<项目>/.agents/skills/`（Antigravity、Codex、OpenCode、ZCode、WorkBuddy 共用），并在目标项目 `.gitignore` 幂等追加标记块，逐条忽略已装 skill 目录与版本 stamp。首次项目级安装询问一次 `docs/` 与 `engineering-context/` 是否提交进 git，交互回车与非交互（`--yes` / `--dry-run` / 非 TTY）统一默认 `yes`（随仓库提交，块内仅记 `# dw-system:project-docs-in-git=yes`、不写入两目录忽略行）；传 `--docs-in-git=no` 可显式忽略；块内已有决定重装原样沿用，块外已有用户自写忽略规则时既不发问也不接管。
-- **全局安装**（`--global`，不接目标目录）：按 `--targets=<list|all>` 把全部 skill 与版本戳装进所选工具的用户级 skills 目录（默认 `agy,codex`，即 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可扩展 `zcode` / `opencode` / `workbuddy`），所有项目共用；不读写任何项目文件（标记块留给 skill 首次在项目里唤起时写），迁移指南与旧名字残留清理的口径与项目级相同。冲突插件改为**从本机直接卸载**（Codex 卸 `superpowers`）；`--keep=` 保留、`--no-plugins` 跳过；CLI 不在 PATH 时只打印手动命令，读清单或卸载失败则在复制任何 skill 之前中止。全局 `ctx` 链接到首个选定目标目录的副本，codegraph 全局接线但不建索引。只对项目有意义的参数（目标目录、`--docs-in-git`、`--codex-conflicts`、`--codegraph-location=local`）一律报错。项目级安装检测到本机已有全局版本戳时提示两份并存。
+- **全局安装**（`--global`，不接目标目录）：按 `--targets=<list|all>` 把全部 skill 与版本戳装进所选工具的用户级 skills 目录（默认 `agy,codex`，即 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可扩展 `zcode` / `opencode` / `workbuddy`），所有项目共用；不读写任何项目文件（标记块留给 skill 首次在项目里唤起时写），迁移指南与旧名字残留清理的口径与项目级相同。冲突插件改为**从本机直接卸载**（Codex 卸 `superpowers`）；`--keep=` 保留、`--no-plugins` 跳过；CLI 不在 PATH 时只打印手动命令，读清单或卸载失败则在复制任何 skill 之前中止。全局 `ctx` 链接到首个选定目标目录的副本，codegraph 全局接线但不建索引。只对项目有意义的参数（目标目录、`--docs-in-git`、`--codex-conflicts`、`--codegraph-location=local`、`--install-hooks`）一律报错。项目级安装检测到本机已有全局版本戳时提示两份并存。
 - Codex 冲突处理默认在项目 `AGENTS.md` 写入 `dw-system:codex-conflicts` 约束块，只影响本项目、不动用户级全局配置；交互安装或 `--codex-conflicts=uninstall` 可明确选择全局卸载。
 - `AGENTS.md` 或已存在的 `GEMINI.md` 已有 `<!-- dw-workflow:start/end -->` 标记块（含 3.0 之前的旧名字块）时，幂等同步到 `AGENTS.md`（若 `GEMINI.md` 已存在则一并同步，不主动新建 `GEMINI.md`）：**只替换块内内容，绝不重复追加**；两个入口并存且不一致时以 `AGENTS.md` 为准。两个入口都没有标记块时安装器不写，首次写块由 skill 初始化完成。入口允许是软链接，安装器逐层解析到实体文件再写入、保留链接本身，断链在复制任何 skill 之前就报错退出。
 - 把 skill 自带的 `ctx` 链接成**全局 `ctx` 命令**（`npm link`），随后实跑 `ctx --help` 并匹配签名串才报成功。链接失败、链完仍不在 PATH、PATH 上已有别人的同名 `ctx` 一律只降级为警告并打印 `node <skill>/scripts/ctx/src/cli.js <命令>` 兜底方式，**别人的同名命令绝不覆盖**；`--no-ctx-link` 跳过。Windows 上换项目重装时 `npm link` 会因全局命令目录里还留着上次那份 `ctx` 而报 `EEXIST`（unix 侧 npm 直接替换自己的符号链接，撞不出这条）：安装器捕获 npm 输出分辨出这一类，先判那个文件的归属——PATH 上跑得通且签名匹配，或 `npm root -g` 下的 `ctx` 包认得出是本体系的——确认是自己上次留下的才 `npm link --force` 覆盖成本次这份；判不出归属就不覆盖，改为打印该文件路径与删除方式。
@@ -204,7 +205,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 
 **第一次唤起 workflow**。在项目里描述一个需求。如果没有标记块，skill 会问除你之外还有没有人一起开发，并给出一条合并方式建议供拍板。确认后先建并进入独立 worktree，再写入 `AGENTS.md`（若项目已有 `GEMINI.md` 一并同步）的标记块，此后不再问。如果工作区尚无 `engineering-context/capability-registry.md`，运行 `ctx init` 建立代码事实层骨架。
 
-**做一次小改动**。描述需求后，如果 Triage 判定全否且影响面说得清，就走 Lean 一页。登记表有数据时先查卡片取事实，否则读源码，发现陷阱或跨模块约定时补卡，再写一页 Lean Change Spec。只改错别字、措辞、注释这类不改变可观察行为的微改，不写 Lean Change Spec、不过两道确认门，改完评审或登记积压后合并。兼容取舍与过稿由用户同批确认，命中大架构判据时另附业务语言摘要。实现后派子代理评审，完成文档归并，再按 `merge-gate` 自动合并和清理 worktree。待拍板的草稿及其引用材料按 `worktree开发纪律.md` §临时文件清理判据 保全。
+**做一次小改动**。描述需求后，如果 Triage 判定全否且影响面说得清，就走 Lean 一页。登记表有数据时先查卡片取事实，否则读源码，发现陷阱或跨模块约定时补卡，再写一页 Lean Change Spec。只改错别字、措辞、注释这类不改变可观察行为的微改，不写 Lean Change Spec、不过两道确认门，改完评审或登记积压后合并。未碰大架构、不改变既有可观察行为、完全可逆且有自动验证回路时走可逆快车道：免编码前挂起，直接实现、跑通验证与 `ctx gate`、派子代理评审并完成文档结算，合并前交一张结果验收卡由拍板人一次性确认；其余走标准 Lean，在编码前同批确认兼容取舍与决策摘要卡（命中大架构判据时另附业务语言摘要）。拍板人确认后再按 `merge-gate` 自动合并和清理 worktree。待拍板的草稿及其引用材料按 `worktree开发纪律.md` §临时文件清理判据 保全。
 
 **做一次大改动**：Triage 任一为是（或影响面说不清）→ 升级完整流程，先出 Overview 交用户确认大架构 → 技术 spec（需求编号 `FR-###` / 验收项 `AC-###`）→ 拍板兼容取舍 → **拍板人过稿** → coding plan → 编码 → 评审门分轴复核 → 测试 → 合并。
 
@@ -231,7 +232,7 @@ AI coding 落不了地，通常不是因为流程不够精细，而是因为 AI 
 - 一个零上下文的 AI agent 接手项目时，能从 README 或 `docs/index.md` 出发 ≤2 跳找到需求、架构、实现三层真相源，不需要任何人口头介绍。
 - agent 要改某个模块时，有卡片就先查到带 cite 的卡片而不是去 grep 旧代码；读源码时发现的陷阱与跨模块约定补进卡片，下一个 agent 不再踩同一个坑。
 - 每次改动都发生在独立 worktree 里，门禁全过才进主分支；用户在主工作树里未提交的改动从不被触碰。
-- 用户全程只需要用业务语言参与：确认大架构、拍板兼容取舍、给技术 spec 过稿（只看范围 / 功能需求 / 验收口径 / 兼容结论）、给 PRD 提意见，不需要读懂程序实现。
+- 用户全程只需要用业务语言参与：确认大架构、拍板兼容取舍、通过不超过 20 行的决策摘要卡（可逆快车道为合并前结果验收卡）给技术 spec 过稿、给 PRD 提意见，不需要读懂程序实现。
 
 ### 度量
 

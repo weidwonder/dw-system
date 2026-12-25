@@ -10,7 +10,7 @@
 | 判据 / 清单 | 家（cite） | 约束 |
 |---|---|---|
 | 贯穿门总表与计数词 `五道门` | `dw-system/skills/dw-workflow/references/00-流程总纲.md#五道门` | 贯穿门清单与"一共几道"的唯一定义处；三道条件门（红回路 / 不可逆 / 大架构）在总表之后逐条声明。别处要引用 MUST 指名引用**具体那一道门**的小节，MUST NOT 引用总表——总表的小节名字面就含受检计数词。 |
-| 兼容取舍确认门、spec 过稿门的判据 | `dw-system/skills/dw-workflow/references/确认门.md#过稿门` | 总纲总表只给触发时机与指针，判据在这里。spec 过稿门的四个子节（摆什么给拍板人 / 怎么算过了这道门 / 跳过本门只有一条通路 / 结论 MUST 当场留痕）是各处引用的锚点，改名要查引用方。 |
+| 兼容取舍确认门、spec 过稿门的判据 | `dw-system/skills/dw-workflow/references/确认门.md#过稿门` | 总纲总表只给触发时机与指针，判据在这里。spec 过稿门的四个子节（摆什么给拍板人（决策摘要卡） / 怎么算过了这道门 / 跳过本门只有一条通路 / 结论 MUST 当场留痕）是各处引用的锚点，改名要查引用方。 |
 | 工作区隔离门、完成与自动合并门的判据 | `dw-system/skills/dw-worktree/references/worktree开发纪律.md#工作区隔离门` | 两道门的判据归 skill `dw-worktree`，总纲只留指针。 |
 | 代码评审门的判据 | `dw-system/skills/dw-review-gate/references/评审门禁.md#门禁` | 派几个、跑哪几条轴、异构跨模型对抗复核与积压怎么登记都归 skill `dw-review-gate`；轴集合按对象面推导，定义在 `dw-system/skills/dw-review-gate/references/评审轴.md#评审轴`。实现逻辑与被波及调用方的核对并在忠实轴里，没有单独的正确性轴。 |
 | 大架构判据 | `dw-system/skills/dw-workflow/references/用户沟通纪律.md#主干路` | 判据与正反例的权威定义；总纲 MUST NOT 复述。落地位置在 `dw-system/skills/dw-workflow/references/步骤-1-7-设计与实现.md#大架构确认门`，Lean 侧在 `dw-system/skills/dw-workflow/references/路径-lean.md#顺序`。 |
