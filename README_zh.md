@@ -35,10 +35,10 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 |---|---|---|
 | 隔离 | 建一个独立的 git worktree，你的主工作树一个字节都不动 | — |
 | 取事实 | 首次运行时建好 `engineering-context/` 骨架；用 `ctx` 查导出列定义在哪，没有卡片覆盖就读源码，发现陷阱就补卡 | — |
-| 分流 | 四个判定问题把这次改动分到一页 Lean Change Spec | — |
-| 确认 | 列出这次改动会改变的每一条既有行为，以及 spec 的范围与验收标准 | 你拍板兼容取舍、确认 spec |
-| 实现 | 编码、当场删掉被取代的旧逻辑、写 CHANGELOG 条目、跑 spec 里的验证命令 | — |
-| 评审 | 子代理逐轴评审本次改动，P0 / P1 问题修完 | — |
+| 分流 | 四个判定问题把这次改动分到一页 Lean Change Spec；不改既有行为且完全可逆时走可逆快车道（免编码前挂起） | — |
+| 实现 | 编码、当场删掉被取代的旧逻辑、写 CHANGELOG 条目、跑 spec 验证命令与 `ctx gate` | — |
+| 评审 | 子代理逐轴评审本次改动（高危代码按需并跑异构跨模型对抗复核），P0 / P1 问题修完 | — |
+| 确认 | 交出一张 ≤20 行结果验收卡（若改变了既有行为，则在编码前以决策摘要卡确认） | 你一次拍板放行合并（有兼容变化则在编码前拍板） |
 | 合并 | 按你初始化时的选择：本地合并并按[收尾判据](dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤)处置 worktree，或开 PR。门禁、合并或清理条件未满足时保留 worktree，不绕过 PR、CI 与保护分支 | 走 PR 时由你放行 |
 
 更大或风险更高的改动改走完整流程：PRD 澄清 → Overview（改动跨多个仓库或模块时）→ 技术 spec → coding plan → 编码 → 评审 → 测试 spec → 测试代码 → 端到端测试，门禁一道不少。
@@ -128,6 +128,8 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 | `ctx lint-cards` | 卡片体检：固定小节、体积、cite 能否解析等七条规则；存量违规记入只减不增的基线 |
 | `ctx search-semantic "<q>"` | discover 未命中时的语义兜底（本地向量相似） |
 | `ctx probe` | 跑 Frozen Probe Set 防腐门禁（自检 + 棘轮 + 衰减） |
+| `ctx gate` | 确定性机械闸：拦主工作树主分支直改、`tests/holdout/` 篡改、`.tmp/` 与 `secrets/` 入库、入口硬编码路径与卡片新增违规（支持 `--staged` / `--strict` / `--hook-stdin` / `--json`） |
+| `ctx gc` | 纯只读持续熵减体检：扫描重复核心函数、超大单体文件、卡片违规与空壳探针、过期替换清单、文档漂移与入口卫生，输出前 N 项清理清单 |
 
 完整说明：[`dw-system/skills/dw-code-facts/scripts/ctx/README.md`](dw-system/skills/dw-code-facts/scripts/ctx/README.md)。
 
@@ -176,6 +178,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git --help
 | `--docs-in-git=yes\|no` | `docs/` 与 `engineering-context/` 是否提交进 git（不传则问一次，默认 `yes`） |
 | `--no-companions` | 跳过伴生 skill `agentic-principle` 与 `skill-principle` 的安装 |
 | `--no-ctx-link` | 不把 `ctx` 链接成全局命令 |
+| `--install-hooks` | 安装受管 `.githooks/pre-commit` 与 `.agents/hooks.json` 调用 `ctx gate`（不覆盖用户自写钩子；仅项目级安装可用） |
 | `--no-codegraph` / `--codegraph-location=global` | 整段跳过 codegraph / 接线到所有项目而不只是本项目 |
 
 **安装器会对你的项目做什么**——每一步动作、只在本项目约束的 Codex 冲突技能（`superpowers@openai-api-curated`）、全局多工具安装的行为、Antigravity 与 Codex 用户须知、如何撤销——见 [INSTALL_zh.md](./INSTALL_zh.md)。

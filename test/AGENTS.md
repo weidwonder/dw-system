@@ -67,3 +67,6 @@
 - `workflow-block.test.mjs`：标记块字段模型——新块幂等、`mode` 只映射协作维度、两条迁移路径正文差异只在协作语义、四种混合状态以 `AGENTS.md` 为准（仅同步已存在的 `GEMINI.md`）、字段值非法报错中止零改动、读不出已知字段中止、stamp 落后于新字段格式时显式报告。
 - `ctx-domain-cards.test.mjs`：域卡读取（`get-card <仓库> <域>` 先读域卡文件、`discover` 与 `search-semantic` 覆盖域卡、`list-services` 只列地图卡）、`lint-cards` 七条规则各一个必红样本与基线的"只减不增"、probe 题型 `authority-unique`。红了通常是改了卡片固定小节名或体积上限没同步 `lint.js` 与两份卡片模板。
 - `single-home.test.mjs`：含 MUST / SHOULD 的句子归一化后出现在两个以上 skill 文件即判红；确需就地重复的关键一句登记在 `single-home.allow.json` 并写理由，白名单里已不再重复的条目同样判红。红了的处置是留家里那份、其余改成指针。
+- `ctx-gate-gc.test.mjs`：`ctx gate`（worktree 主分支直改、holdout-guard、`DW_ALLOW_HOLDOUT_EDIT=1` 放行、`.tmp`/`secrets` 泄露拦截与 `secrets.example` 放行、入口硬编码路径、孤儿文档、超大文件、`--strict`、`--hook-stdin` 阻断/放行/畸形降级）、`ctx gc`（6 类熵增扫描、排序截断、严格纯只读快照比对）与 `ctx init` 完整骨架含 `runtime-env.md`（`--minimal` 不变）。
+- `installer-hooks.test.mjs`：`install.mjs --install-hooks` 受管写入 `.githooks/pre-commit`、`.agents/hooks.json` 与 `core.hooksPath`、幂等、`--dry-run` 零落盘、不覆盖用户自写钩子与自定义 `core.hooksPath`，以及与 `--global` 互斥。
+- `v6-paradigm-contracts.test.mjs`：6.0 范式契约——决策摘要卡四块、Lean 可逆快车道四项条件与未确认不合并红线、厂商中立异构对抗复核、`runtime-env.md` 模板与运行态自闭环、定向 PBT/变异与 `tests/holdout/` 只读保护、`ctx gate`/`gc` 与复利收口。

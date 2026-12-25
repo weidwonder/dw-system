@@ -2,16 +2,18 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-15'
+last_confirmed: '2026-12-25'
 authority_refs:
   - 'dw-prd prd复核纪律.md：自洽轴子代理要做的检查，以及它把发现的问题交给谁处理'
   - 'dw-prd prd复核纪律.md：回流出口可以退回到哪一批提问（批 B、批 C、批 D）'
   - 'dw-prd prd写作纪律.md：PRD 每个特征的描述要清楚、无歧义、无需额外解释'
   - 'dw-prd UI 原型的示例数据不得含真实个人或客户信息'
-  - 'PRD 过稿门与 spec 过稿门在交出全文之外附要点讲解的要求（业务语言纪律.md §过稿讲解、确认门.md §spec 过稿门 的讲解段）'
+  - 'PRD 过稿门在交出全文之外附要点讲解的要求（业务语言纪律.md §过稿讲解；spec 过稿门呈现口径已于 6.0-alpha 收窄为决策摘要卡，见 2026-12-25-dw-system-v6-alpha-eng-spec.md）'
 ---
 
 # Lean Change Spec（一页）— dw-prd 自洽轴补充边缘情况、安全与可读性检查
+
+> 演进注（2026-12-25）：6.0-alpha 起 FR-007 中 `spec 过稿门` 的呈现口径收窄为 ≤20 行决策摘要卡（可逆快车道为合并前结果验收卡），不再要求把整篇技术正文直接抛给拍板人，详见 `docs/spec/2026-12-25-dw-system-v6-alpha-eng-spec.md`；本文其余主体规则（自洽轴比较与推导、回流批 C、写作纪律、仿真示例数据与 PRD 过稿讲解）均继续现行。
 
 - **Issue / 链接**：N/A（在会话里评审 dw-prd 时发现）
 - **Owner**：weidwonder

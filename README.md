@@ -35,10 +35,10 @@ What happens next, for that CSV example:
 |---|---|---|
 | Isolate | Creates a dedicated git worktree; your main working tree is never touched | — |
 | Facts | On the first run, scaffolds `engineering-context/`. Looks up where export columns are defined with `ctx`; when no card covers it, reads the source and records any trap it finds in a card | — |
-| Triage | Four questions route this change to a one-page Lean Change Spec | — |
-| Confirm | Lists every existing behavior the change alters, plus the spec's scope and acceptance criteria | You decide compatibility and approve the spec |
-| Build | Implements, deletes superseded logic, writes the CHANGELOG entry, runs the spec's checks | — |
-| Review | Sub-agents review the change axis by axis; P0/P1 findings get fixed | — |
+| Triage | Four questions route this change to a one-page Lean Change Spec; reversible changes with no compatibility impact take the Lean Fast-Track (skipping pre-coding suspension) | — |
+| Build | Implements, deletes superseded logic, writes the CHANGELOG entry, runs the spec's checks and `ctx gate` | — |
+| Review | Sub-agents review the change axis by axis (plus optional cross-model adversarial review for high-risk code); P0/P1 findings get fixed | — |
+| Confirm | Presents a concise ≤20-line Outcome Acceptance Card (or a pre-coding Decision Card when existing behavior changes) | You approve once before merging (or before coding if behavior changes) |
 | Merge | Merges locally and applies the [closeout rules](dw-system/skills/dw-worktree/references/worktree开发纪律.md#收尾步骤), or opens a PR, depending on your setup answer. The worktree is kept if a gate, merge, or cleanup condition is not met, and PR, CI and branch-protection rules are never bypassed | With PRs, you approve |
 
 A larger or riskier change takes the full pipeline instead: PRD clarification → Overview (when the change spans several repos or modules) → engineering spec → coding plan → coding → review → test spec → test code → end-to-end tests, with the same gates.
@@ -128,6 +128,8 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 | `ctx lint-cards` | Card health check: fixed sections, size budget, resolvable cites and four more rules; existing violations go into a shrink-only baseline |
 | `ctx search-semantic "<q>"` | Semantic fallback when discover misses (local vector similarity) |
 | `ctx probe` | Run the Frozen Probe Set anti-rot gate (self-check + ratchet + decay report) |
+| `ctx gate` | Deterministic mechanical gate: blocks direct edits on main/master, unauthorized `tests/holdout/` edits, tracked `.tmp/` or `secrets/`, entry hardcoded paths, fresh card lint errors, and warns on orphan active docs / oversized files (`--staged`, `--strict`, `--hook-stdin`, `--json`) |
+| `ctx gc` | Read-only continuous entropy audit: scans duplicate core functions, oversized files, card lint issues & empty probe sets, expired replacement ledgers, doc drift, and entry hygiene (exits 0) |
 
 Full reference: [`dw-system/skills/dw-code-facts/scripts/ctx/README.md`](dw-system/skills/dw-code-facts/scripts/ctx/README.md) (in Chinese).
 
@@ -176,6 +178,7 @@ By default the installer fetches the tag matching its own `dw-system/VERSION`, s
 | `--docs-in-git=yes\|no` | Whether `docs/` and `engineering-context/` are committed to git (asked once otherwise; default `yes`) |
 | `--no-companions` | Skip installing the companion skills `agentic-principle` and `skill-principle` |
 | `--no-ctx-link` | Don't link `ctx` as a global command |
+| `--install-hooks` | Install managed `.githooks/pre-commit` and `.agents/hooks.json` invoking `ctx gate` (never overwrites user-authored hooks; project-only) |
 | `--no-codegraph` / `--codegraph-location=global` | Skip codegraph entirely / wire it for every project instead of just this one |
 
 **What the installer changes in your project** — every step, the conflicting Codex skill (`superpowers@openai-api-curated`) it guards against for this project only, global multi-harness installs, notes for Antigravity and Codex users, and how to undo it — is in [INSTALL.md](./INSTALL.md).

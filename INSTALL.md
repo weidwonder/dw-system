@@ -31,8 +31,9 @@ First the installer fetches the `--ref` version of the `--repo` repository from 
 5. **Install the companion skills.** `agentic-principle` and `skill-principle` go to the selected user-level harness directories (`--targets`, defaulting to `~/.gemini/config/skills/` for Antigravity and `~/.codex/skills/` for Codex), shared by all projects. Every run compares against the remote version and updates only when the local copy is older. A local copy that is a symlink or a git working tree is only reported, never overwritten. Fetch failures degrade to a warning. Skip with `--no-companions`; point one companion at another repository with `--companion-repo=<name>=<url>`.
 6. **Link `ctx` as a global command.** It runs `npm link` inside `<project>/.agents/skills/dw-code-facts/scripts/ctx` and verifies the result by actually running `ctx --help`. If linking fails — no write permission, npm's global bin not on PATH, or somebody else's `ctx` already on PATH — it degrades to a warning and prints the fallback `node <skill>/scripts/ctx/src/cli.js <command>`. Somebody else's `ctx` is never overwritten. On Windows, re-installing from a different project makes `npm link` fail with `EEXIST` because the previous install's `ctx` is still in the global command directory; the installer checks whether that file is ours and, if so, replaces it with `npm link --force`; if ownership cannot be established it touches nothing and prints the file path plus how to remove it. Skip with `--no-ctx-link`.
 7. **Keep [codegraph](https://github.com/colbymchenry/codegraph) up to date and index the project.** It runs `npm install -g @colbymchenry/codegraph` when codegraph is missing and `codegraph upgrade` when it is outdated, then wires it into your agents (this project only by default; `--codegraph-location=global` for every project) and builds the index with `codegraph init` unless `.codegraph/` already exists. Codex has no project-local MCP config, so project-level wiring skips Codex and prints the manual global command. Every failure here degrades to a warning; skip the whole step with `--no-codegraph`.
+8. **Optional deterministic hooks (`--install-hooks`).** When passed on a project install (rejected with `--global`), writes managed `.githooks/pre-commit` (invoking `ctx gate --staged`) and `.agents/hooks.json` (invoking `ctx gate --hook-stdin`) and sets local `core.hooksPath` to `.githooks` only if unset. Existing user-authored hook files or custom `core.hooksPath` are never overwritten.
 
-Steps 5–7 run after the project files are written; their failures never undo the skill install.
+Steps 5–8 run after the project files are written; failures in steps 5–7 never undo the skill install, and step 8 skips any unmanaged hook file or custom `core.hooksPath` without overwriting it.
 
 ---
 
@@ -64,7 +65,7 @@ No target directory is given and no project file is touched: the `AGENTS.md` (an
 
 - Conflicting Codex plugins (`superpowers`) are **uninstalled from this machine** instead of being guarded per project. `--keep=superpowers` keeps it, `--no-plugins` skips the step; if `codex` is not on PATH it prints the manual command.
 - The global `ctx` command links to the first selected user-level copy. codegraph is wired globally, but no index is built — run `codegraph init` in a project root for that.
-- Project-only flags are rejected: a target directory, `--docs-in-git`, `--codex-conflicts`, `--codegraph-location=local`.
+- Project-only flags are rejected: a target directory, `--docs-in-git`, `--codex-conflicts`, `--codegraph-location=local`, `--install-hooks`.
 - Copies already installed inside projects stay where they are. When both exist, which one a tool loads is up to that tool, so keep just one.
 
 Use `--global` rather than copying skill directories by hand: a plain copy writes no version stamp, so later upgrades cannot show their migration guides, and it skips conflict handling and the `ctx` link.

@@ -2,9 +2,9 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-25'
 authority_refs:
-  - '贯穿门清单与各门插入位置（dw-system/skills/dw-workflow/references/00-流程总纲.md §五道门）；spec 过稿门的判据（dw-system/skills/dw-workflow/references/确认门.md §spec 过稿门）'
+  - '贯穿门清单与各门插入位置（dw-system/skills/dw-workflow/references/00-流程总纲.md §五道门）；spec 过稿门的留痕与唯一跳过通路判据（呈现形态与 Lean 可逆快车道时点于 6.0-alpha 移交 2026-12-25-dw-system-v6-alpha-eng-spec.md）'
   - '三层确认边界（dw-system/skills/dw-workflow/references/用户沟通纪律.md §3 与 §发送前检查）'
   - 'eng-spec 模板章节集合（新增 §13 过稿记录）'
   - 'lean-change-spec 模板节集合（新增过稿记录行）'
@@ -14,6 +14,8 @@ authority_refs:
 ---
 
 # ai-dev-system_技术 Spec — spec 过稿门
+
+> 演进注（2026-12-25）：6.0-alpha 起 FR-002 过稿呈现形式收敛为 ≤20 行决策摘要卡，FR-008 与 §1/§4 中 Lean 路径符合可逆快车道条件时改为合并前以结果验收卡一次定稿（详见 `docs/spec/2026-12-25-dw-system-v6-alpha-eng-spec.md`）；本文主体规则（§13 过稿留痕、跳过唯一通路、存量豁免至 2027-02-28、贯穿门同步闸）仍继续现行。
 
 ## 0. 阅读导引（MUST，前置）
 
@@ -82,13 +84,13 @@ authority_refs:
 | 编号 | 需求 |
 |---|---|
 | FR-001 | 完整流程在**兼容取舍确认门之后、Step 6 生成 Coding Plan 之前**新增一道贯穿门「spec 过稿门」，默认每次都过；贯穿门总数由四道变为五道。 |
-| FR-002 | 本门请用户表态的**参照物限定为 spec 里业务可判定的部分**（§1 范围与不做什么、§1.1 功能需求、§8.1 兼容取舍结论、§11 完成定义）；MUST NOT 请用户确认 §2 数据模型 / §3 接口契约 / §4 核心逻辑 / §7 可观测性等详细程序设计。 |
+| FR-002 | 本门请用户表态的**参照物限定为 spec 里业务可判定的部分**（§1 范围与不做什么、§1.1 功能需求、§8.1 兼容取舍结论、§11 完成定义）；MUST NOT 请用户确认 §2 数据模型 / §3 接口契约 / §4 核心逻辑 / §7 可观测性等详细程序设计。（6.0-alpha 起呈现形态收敛为 ≤20 行决策摘要卡，见 `docs/spec/2026-12-25-dw-system-v6-alpha-eng-spec.md`。） |
 | FR-003 | 用户提的每条意见 MUST 逐条落进 spec，或明确回"不改 + 一句话理由"；MUST NOT 默默忽略。 |
 | FR-004 | "怎样算定稿"由三条判据判定：①逐点回复或整体认可 → 定稿；②只回一部分 → 只就未回项再问一次；③没有回复 → 一句话告知后停等，MUST NOT 反复追问、MUST NOT 自行判定为定稿。 |
 | FR-005 | 跳过本门只有一条通路：**用户在本次对话里显式表态**（"这次不用看 / 直接往下 / 跳过"）。AI MUST NOT 主动提议跳过，MUST NOT 因"改动小""是我自己一个人"自行跳过。跳过**只对本次流程有效**，MUST NOT 记成项目级默认、MUST NOT 写进标记块。 |
 | FR-006 | 本门的结果 MUST 留痕：完整流程写进 eng-spec 新增的 §13 过稿记录；Lean 写进 lean-change-spec 新增的过稿记录行。留痕内容为日期 + 三选一结论（定稿 / 用户显式跳过本次 / 提了哪些意见及落稿情况）。这是当时的口径，新记录还须写拍板人，见 `dw-workflow` 的 `确认门.md` §结论 MUST 当场留痕。 |
 | FR-007 | 用户意见改动了 §1.1 功能需求、§11 完成定义或 §8.1 兼容取舍结论时，MUST 先回兼容取舍确认门重过一遍清单，再回本门；只改技术章节时直接回本门。 |
-| FR-008 | Lean 路径本门**并进 `路径-lean.md` 第 4 步**（§6）那一批，与兼容取舍、大架构确认摘要同一批抛出；MUST NOT 新增 Lean 步骤号，MUST NOT 让 Lean 豁免本门。（3.0.0 起 Lean 自足册取消，`路径-lean.md` 改为一页步骤顺序，本门在 §顺序 表第 6 步，仍与兼容取舍、大架构摘要同一批抛出。） |
+| FR-008 | Lean 路径本门**并进 `路径-lean.md` 第 4 步**（§6）那一批，与兼容取舍、大架构确认摘要同一批抛出；MUST NOT 新增 Lean 步骤号，MUST NOT 让 Lean 豁免本门。（3.0.0 起 Lean 自足册取消，`路径-lean.md` 改为一页步骤顺序，本门在 §顺序 表第 6 步；6.0-alpha 起符合可逆快车道条件时本门移至第 11a 步合并前以结果验收卡一次定稿，仍不豁免，见 `docs/spec/2026-12-25-dw-system-v6-alpha-eng-spec.md`。） |
 | FR-009 | 计数词 `四道门` 改为 `五道门`，权威定义处仍只有 `00-流程总纲.md`；`test/counter-word.test.mjs` 的受检词表同步，其余复述处按既有豁免规则处置。 |
 | FR-010 | `用户沟通纪律.md` §3 与 §发送前检查 MUST 增加边界说明：本门问的是"要做的事对不对"而非"怎么做对不对"，因此**不构成 §3 的例外**；MUST NOT 借本门把技术选型摆给用户。 |
 | FR-011 | `collab/solo.md` 的"允许因等用户而挂起的例外"清单 MUST 增加本门；`collab/team.md` MUST 写明本门的拍板人是业务方、且只摆业务可判定项。两份注入片段（`base.md`、`collab-solo.md`）同步。 |

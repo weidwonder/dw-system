@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-23'
+last_confirmed: '2026-12-25'
 authority_refs:
   - 'install.mjs：docs/ 与 engineering-context/ 入库决定默认值为 yes（交互回车与非交互 --yes/--dry-run/非 TTY 一致，不再默认写入 .gitignore）'
   - 'dw-code-facts §10.1：0.x 版本含不兼容变更时至少升次版本（不强制跳 1.0.0）'

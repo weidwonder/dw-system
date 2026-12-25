@@ -1,7 +1,7 @@
 # 业务域卡 — dw-system › ctx命令行
 
 ## 职责
-代码事实层的**查询** CLI：读本地 `engineering-context/` 的卡片与 registry，按意图给出该读的卡与误用警告，并给出每条事实的 cite；零运行时依赖，Node ≥20，随 skill `dw-code-facts` 分发。体检与防腐门禁（`lint-cards` / `probe`）在 `cards/dw-system/ctx体检与门禁.md`。
+代码事实层的**查询** CLI：读本地 `engineering-context/` 的卡片与 registry，按意图给出该读的卡与误用警告，并给出每条事实的 cite；零运行时依赖，Node ≥20，随 skill `dw-code-facts` 分发。体检、防腐与机械闸（`lint-cards` / `probe` / `gate` / `gc`）在 `cards/dw-system/ctx体检与门禁.md`。
 
 ## 权威实现与对外接口
 
@@ -9,9 +9,9 @@
 
 | 能力 / 入口 | 权威实现（cite） | 约束 |
 |---|---|---|
-| 分层 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#main` | `cards.js` 纯读取解析；`commands.js` 命令与匹配；`cli.js` 只管 argv、路由、人读与 `--json` 双输出；`semantic.js` 语义兜底；`probe.js` 防腐门禁；`lint.js` 卡片体检。`package.json` 的 `bin.ctx` 指向 `src/cli.js`。 |
+| 分层 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#main` | `cards.js` 纯读取解析；`commands.js` 命令与匹配；`cli.js` 只管 argv、路由、人读与 `--json` 双输出；`semantic.js` 语义兜底；`probe.js` 防腐门禁；`lint.js` 卡片体检；`gate.js` 确定性机械闸；`gc.js` 纯只读熵减体检；`audit-common.js` 为 `gate.js` 与 `gc.js` 共享工具。`package.json` 的 `bin.ctx` 指向 `src/cli.js`。 |
 | 收尾与退出码 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#run` | 收尾 MUST 用 `process.exitCode`：`console.log` 写管道是异步的，立刻终止会丢掉未 flush 的部分，`ctx … --json \| jq` 拿到截断输出而退出码仍为 0。未接住的异常转成一句中文提示 + 退出 1，不出 Node 栈。用法错误退出 2（`dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#UsageError`）。 |
-| `--dir` 的两种含义 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#resolveCtxDir` | `ctx init --dir` 指**目标项目目录**；其余命令的 `--dir` 指 `engineering-context` 目录，且不改项目根——probe 的交接题型与 `lint-cards` 的 cite 解析都另有自己的项目根口径（见下）。 |
+| `--dir` 的含义 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js#resolveCtxDir` | `ctx init --dir` 指**目标项目目录**；`ctx gate` / `ctx gc` 传 `--dir` 时同时将其父目录作为项目根；其余命令的 `--dir` 只改 `engineering-context` 目录、不改项目根（`probe` 交接题型按 cwd，`lint-cards` 的 cite 按 `--dir` 父目录）。 |
 | 地图卡读取 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cards.js#loadCards` | 只读 `cards/<repo>.md`，文件名即 service 名，按 `## 标题` 切段，带该仓域名清单 `domains`，并写死 `origin: 'product'`。读不出的卡跳过不抛栈，由 `dw-system/skills/dw-code-facts/scripts/ctx/src/cards.js#unreadableCards` 报出。 |
 | 域卡读取 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cards.js#loadDomainCards` | 读 `cards/<repo>/<域>.md`，目录名即 service 名、文件名即域名，写死 `origin: 'product'`。没有同名地图卡的目录同样读出来：缺地图卡由 `lint-cards` 报，读取层不吞。目录项跟随软链接判类型（`dw-system/skills/dw-code-facts/scripts/ctx/src/cards.js#isDir`），多仓项目靠它共享卡片。 |
 | 检索范围 | `dw-system/skills/dw-code-facts/scripts/ctx/src/cards.js#loadAllCards` | `discover`、`search-semantic`、`probe` 读三类卡（产品地图卡 → 产品域卡 → 依赖仓事实卡），每项带 `origin`；`list-services` 只列地图卡（上游不是本项目的服务），域卡以 `domains` 挂在它名下。 |
@@ -26,7 +26,7 @@
 | discover | `dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#discover` | 结果分两路：registry 直接命中的能力条目、卡片命中；一张卡都没有也能用。registry 的「权威仓库」与地图卡文件名**严格相等**才给该地图卡加权，写岔只是静默失去加权；域卡与依赖仓事实卡只按自己的正文计分。命中卡的〈陷阱项〉逐行变成 out-of-scope 警告；cite 锚点指向命中段落。 |
 | get-card | `dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#getCard` | 四级查找、**顺序写死产品仓在前**：`cards/<名>/<域>.md` → `dependencies/<名>/<域>.md` → 地图卡同名 `## ` 小节 → 声明同名 `## ` 小节；MUST NOT 让调用方传参调整。不给域时有地图卡返回它（另有同名声明则带 `alsoDependency` 并提示一行），无产品卡而有声明则返回声明全文。四处都没有时 MUST NOT 发 cite（`cite: null`、`missing`、`available` 覆盖四处且依赖侧标 `[依赖]`），CLI 退出 1。返回对象**不加** `origin`：cite 路径已以 `dependencies/` 开头。 |
 | find-scenes / list-services | `dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#findScenes`、`dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#listServices` | `find-scenes` 排除 `scenes/README.md`（几乎必命中），缺目录返回空数组；`list-services` 也列出没有卡的 registry 能力，但不列依赖仓事实卡。 |
-| init | `dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#initScaffold` | 默认生成整套骨架，已存在的文件不覆盖（`dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#writeIfAbsent`）；`--minimal` 只生成 registry 与 `.gitignore`。初始化一律跑完整形态。 |
+| init | `dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#initScaffold` | 默认生成整套骨架（含 `runtime-env.md`），已存在的文件不覆盖（`dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js#writeIfAbsent`）；`--minimal` 只生成 registry 与 `.gitignore`。初始化一律跑完整形态。 |
 | 语义兜底 | `dw-system/skills/dw-code-facts/scripts/ctx/src/semantic.js#searchSemantic` | 字符 bigram 余弦相似 + 可选 `synonyms.md`（`dw-system/skills/dw-code-facts/scripts/ctx/src/semantic.js#expandQuery`）；结果带 freshness、cite、权威标记与 `origin`；`--as-of` 启用过期降权（标 stale 并 ×0.5）。它是 `discover` 未命中时的兜底，不是第一入口。 |
 
 ## 陷阱项
@@ -46,4 +46,4 @@
 在仓库根跑 `node --test test/ctx-*.test.mjs`：`test/ctx-cards.test.mjs`（解析与诊断）、`test/ctx-cli.test.mjs`（全部命令与退出码）、`test/ctx-semantic.test.mjs`；依赖仓事实卡的读取层、`get-card` 四级查找与来源标记在 `test/ctx-dependency-cards.test.mjs`；fixtures 在 `test/fixtures/ctx-engineering-context/`。
 
 ## 确认
-2026-09-22｜来源：`dw-system/skills/dw-code-facts/scripts/ctx/` 的 `src/cards.js` 读取层全文、`src/commands.js` 的 `getCard` / `discover` / `originTag` / `initScaffold`、`src/lint.js` 全文、`src/cli.js` 的 `get-card` 分支与两条人读行、`src/semantic.js` 的 `searchSemantic`，`README.md` 的 §card 格式约定与 §lint-cards，以及 `test/ctx-dependency-cards.test.mjs` 的用例清单
+2026-12-25｜来源：`dw-system/skills/dw-code-facts/scripts/ctx/src/{cli.js,cards.js,commands.js,lint.js,semantic.js,gate.js,gc.js,audit-common.js}`、`README.md` 与 `test/ctx-{cards,cli,semantic,dependency-cards,gate-gc}.test.mjs`

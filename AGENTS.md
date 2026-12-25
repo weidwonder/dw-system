@@ -11,9 +11,9 @@
 一套 AI 辅助开发方法的**分发包**，不是应用。交付四样东西：
 
 - **九个 skill**（`dw-system/skills/`，Antigravity、Codex、OpenCode、ZCode、WorkBuddy 等通用）：`dw-workflow`（总纲、路由、分流、步骤顺序、确认门）、`dw-prd`（面向 AI 开发的 PRD 与 UI 原型）、`dw-prd-human`（面向人类阅读与研发评审的五段式 PRD 与 Word 导出）、`dw-review-gate`（代码评审门）、`dw-doc-governance`（文档放哪、活多久）、`dw-code-facts`（代码事实层与 `ctx`）、`dw-bug-diagnosis`（红回路）、`dw-worktree`（隔离门与合并门）、`dw-prose`（文字怎么写）。
-- **`ctx`**：零依赖 Node CLI，查目标项目的 `engineering-context/`。源码在 `dw-system/skills/dw-code-facts/scripts/ctx/`。
+- **`ctx`**：零依赖 Node CLI，查目标项目的 `engineering-context/`，并提供 `ctx gate` 机械闸与 `ctx gc` 只读熵减体检。源码在 `dw-system/skills/dw-code-facts/scripts/ctx/`。
 - **`preview.mjs` 与 `export-docx.mjs`**：`dw-prd` 的原型工具（`dw-system/skills/dw-prd/scripts/`）与 `dw-prd-human` 的 Markdown 机检及 Word 导出工具（`dw-system/skills/dw-prd-human/scripts/`）。
-- **`install.mjs`**：把上面几样装进目标项目的 `.agents/skills/`，写标记块，迁移旧版残留；带 `--global` 时改装进本机所选工具的全局 skills 目录（默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可用 `--targets` 扩展），不碰任何项目。
+- **`install.mjs`**：把上面几样装进目标项目的 `.agents/skills/`，写标记块，迁移旧版残留，可选 `--install-hooks` 写入受管机械闸钩子；带 `--global` 时改装进本机所选工具的全局 skills 目录（默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`，可用 `--targets` 扩展），不碰任何项目。
 
 没有 build 步骤、没有 lint 配置、没有 npm 运行时依赖：纯 Node.js ESM（≥20）加 markdown。
 
@@ -85,7 +85,7 @@ engineering-context/        本仓库自己的代码事实层
 
 ## 版本与发布
 
-- 版本号在 `dw-system/VERSION`。有 `不兼容` 条目升主版本，否则有 `新增` / `变更` 升次版本，否则升修订号。
+- 版本号在 `dw-system/VERSION`，支持标准 SemVer 2.0（`x.y.z` 与 `x.y.z-<prerelease>`）。有 `不兼容` 条目升主版本，否则有 `新增` / `变更` 升次版本，否则升修订号。
 - 每次合并在 `CHANGELOG.md` 的 `## 未发布` 下至少写一条，分类取 `不兼容` / `新增` / `变更` / `修复` / `内部`。
 - 需要用户手动动作的版本 MUST 带 `dw-system/migrations/<版本>.md`，≤45 行——安装器会整篇打印。不需要手动动作的版本不建指南。
 - `VERSION` MUST NOT 低于 `migrations/` 里最高的那份指南，否则那份指南永远不会被打印。安装器默认按 `v<VERSION>` 取 tag，tag 没推时告警并回退 `main`；`package.json` 的 `files` MUST 带 `dw-system/VERSION`。
@@ -100,12 +100,12 @@ engineering-context/        本仓库自己的代码事实层
 > - **路由**：唤起 `dw-workflow` / `dw-prd` 时按本块字段路由，不再问一次。有没有代码图谱索引由 skill 每次运行探测，不写进本块。
 > - **两条总纲**（展开在 `dw-workflow` 入口）：一个事实只有一个家，别处只放链接；规范文本有体积上限，超限先搬走、再压缩、最后才抬上限。
 > - **任何文件落盘前 MUST 先建独立 worktree**，多仓每仓一个。目录取 `worktree-dir`，换址时更新它。MUST NOT 改主工作树或 stash / reset 用户改动。临时文件放 `.tmp/`，只自动清本任务，见 `dw-worktree` 的 `worktree开发纪律.md` §临时文件清理判据。
-> - **分流**：不改变任何可观察行为的微改（错别字、措辞、注释、格式、规则命题不变的文档内部重组）免兼容取舍确认门与 spec 过稿门，其余改动按 Triage 走 Lean 或完整流程（`dw-workflow` 的 `00-流程总纲.md` §微改）。
-> - **代码事实**（`dw-code-facts`）：`engineering-context/` 登记表有数据时先用 `ctx`（`ctx find-scenes <关键词>`、`ctx discover "<意图>"`、`ctx get-card <repo> [域]`），否则读源码；每条关键事实附 cite（`路径#符号` + 确认时间）。发现陷阱或跨模块约定时 SHOULD 补卡并随本次分支提交。`ctx` 命令找不到时用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`。
+> - **分流**：不改变任何可观察行为的微改免兼容门与过稿门；满足 `路径-lean.md` §可逆快车道（先跑后审） 全部条件（未碰大架构、不改既有行为、完全可逆、有自动验证）的 Lean 改动走可逆快车道（先跑通再交结果验收卡）；其余走标准 Lean 或完整流程（`dw-workflow` 的 `00-流程总纲.md` §Step 0、`路径-lean.md`）。
+> - **代码事实与机械闸**（`dw-code-facts`）：`engineering-context/` 登记表有数据时先用 `ctx`（`ctx find-scenes`、`ctx discover`、`ctx get-card`），否则读源码；每条事实附 cite；发现陷阱或跨模块约定时 SHOULD 补卡并随分支提交。提交前跑 `ctx gate` 做机械校验，定期跑 `ctx gc` 做只读熵减体检。`ctx` 找不到用 `node <skills 根>/dw-code-facts/scripts/ctx/src/cli.js <命令>`。
 > - **bug、回归、异常行为**：改代码前 MUST 先造出能变红的复现回路（`dw-bug-diagnosis`）。
 > - **AI MUST NOT 默认向后兼容**：改变既有可观察行为时，spec 定稿前逐条列出送拍板；被取代的旧函数、文件、配置、开关当场删除，保留项带理由与到期日登记进替换清单（`dw-workflow` 的 `确认门.md`、`dw-review-gate` 的 `替换清单.md`）。
-> - **spec 定稿后、动手实现前 MUST 过 spec 过稿门**（`dw-workflow` 的 `确认门.md`）：只请拍板人看业务可判定的部分；他没回复不推进；跳过只认他自己说"这次不用看"，且只对本次有效。
-> - **改动落盘后（含只改 `docs/`）MUST 过代码评审门**（`dw-review-gate`）：判对象面、推评审轴、派子代理，P0 / P1 修完。够小的改动 MAY 按该 skill 的规则登记积压；未过门也未登记积压时不合并。
+> - **spec 过稿门**（`dw-workflow` 的 `确认门.md`）：完整流程与标准 Lean 动手前、可逆快车道合并前 MUST 过本门，只摆决策摘要卡（快车道为结果验收卡）；拍板人未回复不推进或合并；跳过只认他显式表态且仅限本次。
+> - **改动落盘后（含只改 `docs/`）MUST 过代码评审门**（`dw-review-gate`）：判对象面、推评审轴、派子代理（高危代码按需并跑异构对抗复核），P0 / P1 修完。够小的改动 MAY 按该 skill 的规则登记积压；未过门也未登记积压时不合并。
 > - **写方案与写代码守 YAGNI / KISS / DRY / LoD**（`dw-workflow` 的 `实现纪律.md` §设计原则）：没有需求对应的抽象、开关、配置项不写。
 > - **纯 skill 改动**（范围不含可执行代码文件）：PRD 即 spec，动手前加载 `skill-principle`（`dw-workflow` 的 `纯skill改动.md`）。
 > - **文档**（`dw-doc-governance`）：spec 进 `docs/spec/`，plan 进 `docs/plan/`，report 进 `docs/report/`，决策记录进 `docs/decisions/`；新建文档 frontmatter 带 `lifecycle: active` 与 `authority_refs`；`docs/index.md` 只放现行口径。需求真相源只写已实现的现状，还没做的去 `docs/TODO.md`。

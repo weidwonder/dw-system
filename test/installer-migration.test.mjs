@@ -20,51 +20,130 @@ function runInstaller(target, extraArgs = []) {
   ], { encoding: 'utf8' })
 }
 
-test('VERSION 与迁移指南文件契约', () => {
-  assert.match(sourceVersion, /^\d+\.\d+\.\d+$/, 'dw-system/VERSION 必须是 x.y.z')
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/
+const SEMVER_MD_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?\.md$/
 
-  // 成文判据（AGENTS.md §版本与发布）是「**需要用户动作的**升级必须新增迁移指南」——
-  // 不是「每个版本都必须有」。此前这里写成无条件断言，是因为历史上每次 bump 恰好都需要
-  // 用户动作；2.5.0（渐进式披露）是第一个零手动动作的 bump，把这个隐含假设顶了出来。
-  // 无条件要求会逼出比没有更糟的东西：一份「需要的动作：无」的空指南——安装器会把它
-  // 高亮全文打印给用户看，等于训练用户忽略这块高亮。
-  // 所以这条改成条件式：有指南就必须合规，没有不算违规。
+function cmpSemver(a, b) {
+  const pa = SEMVER_RE.exec(a)
+  const pb = SEMVER_RE.exec(b)
+  for (let i = 1; i <= 3; i++) {
+    const da = BigInt(pa[i])
+    const db = BigInt(pb[i])
+    if (da !== db) return da < db ? -1 : 1
+  }
+  const ap = pa[4] ? pa[4].split('.') : []
+  const bp = pb[4] ? pb[4].split('.') : []
+  if (ap.length === 0 && bp.length === 0) return 0
+  if (ap.length === 0) return 1
+  if (bp.length === 0) return -1
+  for (let i = 0; i < Math.min(ap.length, bp.length); i++) {
+    if (ap[i] === bp[i]) continue
+    const an = /^\d+$/.test(ap[i])
+    const bn = /^\d+$/.test(bp[i])
+    if (an && bn) {
+      const diff = BigInt(ap[i]) - BigInt(bp[i])
+      if (diff !== 0n) return diff < 0n ? -1 : 1
+      continue
+    }
+    if (an) return -1
+    if (bn) return 1
+    return ap[i] < bp[i] ? -1 : 1
+  }
+  return ap.length - bp.length
+}
+
+test('VERSION 与迁移指南文件契约', () => {
+  assert.match(sourceVersion, SEMVER_RE, 'dw-system/VERSION 必须是合法 SemVer 2.0（x.y.z 或 x.y.z-<prerelease>）')
+
   const guide = path.join(repoRoot, 'dw-system', 'migrations', `${sourceVersion}.md`)
   if (existsSync(guide)) {
     assert.match(readFileSync(guide, 'utf8'), /需要的动作/, '迁移指南必须含"需要的动作"节')
   }
 
-  // 放宽上面那条会丢掉一半防线，这里补回来：目录里的每一份指南都必须是合法版本号命名、
-  // 含「需要的动作」节、且在一屏内（安装器升级时会高亮全文打印，超一屏就没人读完）。
-  // 这样「写了指南但写坏了」仍然拦得住，只是不再强迫每个版本都写。
   const dir = path.join(repoRoot, 'dw-system', 'migrations')
   for (const name of readdirSync(dir).filter((f) => f.endsWith('.md'))) {
-    assert.match(name, /^\d+\.\d+\.\d+\.md$/, `迁移指南命名必须是 <版本>.md：${name}`)
+    assert.match(name, SEMVER_MD_RE, `迁移指南命名必须是 <合法SemVer版本>.md：${name}`)
     const body = readFileSync(path.join(dir, name), 'utf8')
     assert.match(body, /需要的动作/, `${name} 必须含"需要的动作"节`)
     assert.ok(body.split('\n').length <= 45, `${name} 要保持一屏内（≤45 行）`)
   }
 
-  // VERSION MUST NOT 低于目录里最高的那份指南——指南写了却没 bump 到位，
-  // 安装器就永远不会把它打印给任何人看。
-  const cmp = (a, b) => {
-    const [x, y] = [a, b].map((v) => v.split('.').map(Number))
-    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
-  }
   const highest = readdirSync(dir)
-    .filter((f) => /^\d+\.\d+\.\d+\.md$/.test(f))
+    .filter((f) => SEMVER_MD_RE.test(f))
     .map((f) => f.replace(/\.md$/, ''))
-    .sort(cmp)
+    .sort(cmpSemver)
     .pop()
-  // migrations/ 为空（或只剩非版本号文件）是**合法状态**——上面那条判据已经放宽成
-  // "只有需要用户动作的升级才写指南"，一路都是零手动动作的版本时目录就该是空的。
-  // 此刻 highest 为 undefined，`cmp(sourceVersion, undefined)` 会在 split 上抛 TypeError，
-  // 把一条本该通过的断言变成崩溃。没有指南就没有"永远不会被打印"的指南，直接短路。
   if (highest === undefined) return
   assert.ok(
-    cmp(sourceVersion, highest) >= 0,
+    cmpSemver(sourceVersion, highest) >= 0,
     `VERSION（${sourceVersion}）低于已有的最高迁移指南（${highest}）——那份指南永远不会被安装器打印`,
   )
+})
+
+test('SemVer 2.0 预发布版本排序：5.1.0 < 6.0.0-alpha.1 < 6.0.0-alpha.2 < 6.0.0-beta.1 < 6.0.0', () => {
+  const ordered = ['5.1.0', '6.0.0-alpha.1', '6.0.0-alpha.2', '6.0.0-alpha.10', '6.0.0-beta.1', '6.0.0']
+  for (let i = 0; i < ordered.length - 1; i++) {
+    assert.ok(cmpSemver(ordered[i], ordered[i + 1]) < 0, `期望 ${ordered[i]} < ${ordered[i + 1]}`)
+    assert.ok(cmpSemver(ordered[i + 1], ordered[i]) > 0, `期望 ${ordered[i + 1]} > ${ordered[i]}`)
+  }
+  // 真实安装器验证：假源版本 6.0.0-alpha.1 带同名迁移指南，从 5.1.0 升级时触发指南，从 6.0.0 降级时不触发
+  const fakeSrc = mkdtempSync(path.join(tmpdir(), 'dw-semver-src-'))
+  const target = mkdtempSync(path.join(tmpdir(), 'dw-semver-dst-'))
+  try {
+    mkdirSync(path.join(fakeSrc, 'dw-system', 'skills', 'dw-workflow'), { recursive: true })
+    mkdirSync(path.join(fakeSrc, 'dw-system', 'migrations'), { recursive: true })
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'skills', 'dw-workflow', 'SKILL.md'), '---\nname: dw-workflow\n---\n')
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'VERSION'), '6.0.0-alpha.1\n')
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'migrations', '6.0.0-alpha.1.md'), '# 6.0.0-alpha.1\n\n## 需要的动作\n- 无\n')
+
+    mkdirSync(path.join(target, '.agents', 'skills'), { recursive: true })
+    writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '5.1.0\n')
+    const up = spawnSync(process.execPath, [
+      path.join(repoRoot, 'install.mjs'), target, `--source-dir=${fakeSrc}`, '--no-agentic', '--no-codegraph', '--no-ctx-link', '--dry-run',
+    ], { encoding: 'utf8' })
+    assert.equal(up.status, 0, up.stderr || up.stdout)
+    assert.match(up.stdout, /版本升级 v5\.1\.0 → v6\.0\.0-alpha\.1/)
+    assert.match(up.stdout, /6\.0\.0-alpha\.1\.md/)
+
+    writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '6.0.0\n')
+    const down = spawnSync(process.execPath, [
+      path.join(repoRoot, 'install.mjs'), target, `--source-dir=${fakeSrc}`, '--no-agentic', '--no-codegraph', '--no-ctx-link', '--dry-run',
+    ], { encoding: 'utf8' })
+    assert.equal(down.status, 0, down.stderr || down.stdout)
+    assert.doesNotMatch(down.stdout, /迁移指南，继续前请阅读/, '从 6.0.0 降级到 6.0.0-alpha.1 不应按升级打印迁移指南')
+
+    // 生产 install.mjs 多份预发布迁移指南顺序验证：alpha.2 < alpha.10 < beta.1 < 6.0.0，同区间内的非法前导零 `6.0.0-alpha.02.md` 必须被拒绝忽略
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'VERSION'), '6.0.0\n')
+    for (const v of ['6.0.0-alpha.2', '6.0.0-alpha.10', '6.0.0-beta.1', '6.0.0', '6.0.0-alpha.02']) {
+      writeFileSync(path.join(fakeSrc, 'dw-system', 'migrations', `${v}.md`), `# ${v}\n\n## 需要的动作\n- step ${v}\n`)
+    }
+    writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '6.0.0-alpha.1\n')
+    const multi = spawnSync(process.execPath, [
+      path.join(repoRoot, 'install.mjs'), target, `--source-dir=${fakeSrc}`, '--no-agentic', '--no-codegraph', '--no-ctx-link', '--dry-run',
+    ], { encoding: 'utf8' })
+    assert.equal(multi.status, 0, multi.stderr || multi.stdout)
+    const i2 = multi.stdout.indexOf('6.0.0-alpha.2.md')
+    const i10 = multi.stdout.indexOf('6.0.0-alpha.10.md')
+    const ib = multi.stdout.indexOf('6.0.0-beta.1.md')
+    const ifinal = multi.stdout.indexOf('migrations/6.0.0.md')
+    assert.ok(i2 !== -1 && i10 !== -1 && ib !== -1 && ifinal !== -1, `应按区间打印 4 份指南：\n${multi.stdout}`)
+    assert.ok(i2 < i10 && i10 < ib && ib < ifinal, '生产安装器必须按 SemVer 2.0 顺序输出 alpha.2 → alpha.10 → beta.1 → 6.0.0')
+    assert.equal(multi.stdout.indexOf('6.0.0-alpha.1.md'), -1, '已装版本自身的迁移指南不应重复打印')
+    assert.equal(multi.stdout.indexOf('6.0.0-alpha.02.md'), -1, '位于升级区间内的非法前导零预发布文件 6.0.0-alpha.02.md MUST 被忽略')
+
+    // BigInt 精度保护：9007199254740992 < 9007199254740993 正确识别升级
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'VERSION'), '9007199254740993.0.0\n')
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'migrations', '9007199254740993.0.0.md'), '# big\n\n## 需要的动作\n- big\n')
+    writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '9007199254740992.0.0\n')
+    const bigUp = spawnSync(process.execPath, [
+      path.join(repoRoot, 'install.mjs'), target, `--source-dir=${fakeSrc}`, '--no-agentic', '--no-codegraph', '--no-ctx-link', '--dry-run',
+    ], { encoding: 'utf8' })
+    assert.equal(bigUp.status, 0, bigUp.stderr || bigUp.stdout)
+    assert.match(bigUp.stdout, /9007199254740993\.0\.0\.md/, '超大主版本号必须用 BigInt 正确识别升级')
+  } finally {
+    rmSync(fakeSrc, { recursive: true, force: true })
+    rmSync(target, { recursive: true, force: true })
+  }
 })
 
 test('旧安装（有 skill 无 stamp）升级时高亮打印迁移指南', () => {

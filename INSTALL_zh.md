@@ -31,8 +31,9 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 5. **安装伴生 skill。** `agentic-principle` 与 `skill-principle` 装进 `--targets` 指定的用户级目录（默认 `~/.gemini/config/skills/` 与 `~/.codex/skills/`），所有项目共用一份。每次运行都比对远端版本，本地更旧才更新。本地是符号链接或 git 工作区时只报告、不覆盖。拉取失败降级为警告。用 `--no-companions` 跳过；用 `--companion-repo=<name>=<url>` 把某个伴生 skill 指向别的仓库。
 6. **把 `ctx` 链接成全局命令。** 在 `<项目>/.agents/skills/dw-code-facts/scripts/ctx` 下执行 `npm link`，再实际运行 `ctx --help` 验证。链接失败——没有写权限、npm 全局 bin 不在 PATH、PATH 上已有别人的 `ctx`——只降级为警告，并打印兜底调用方式 `node <skill>/scripts/ctx/src/cli.js <命令>`。别人的 `ctx` 绝不覆盖。Windows 上换项目重装时，全局命令目录里还留着上次那份 `ctx`，`npm link` 会报 `EEXIST`；安装器先判断那个文件是不是本体系的，是就用 `npm link --force` 覆盖，判不出归属就什么都不动，只打印该文件路径与删除方式。用 `--no-ctx-link` 跳过。
 7. **保持 [codegraph](https://github.com/colbymchenry/codegraph) 最新并给项目建索引。** 缺失时执行 `npm install -g @colbymchenry/codegraph`，过期时执行 `codegraph upgrade`；随后接线到你的 agent（默认只接本项目；`--codegraph-location=global` 接所有项目），`.codegraph/` 不存在时用 `codegraph init` 建索引。Codex 没有项目级 MCP 配置，项目级接线跳过 Codex 并打印手动的全局命令。这一段任何失败都只降级为警告；用 `--no-codegraph` 整段跳过。
+8. **可选受管确定性钩子（`--install-hooks`）。** 仅项目级安装显式传入 `--install-hooks` 时生效（与 `--global` 互斥）：幂等写入受管 `.githooks/pre-commit`（调用 `ctx gate --staged`）与 `.agents/hooks.json`（调用 `ctx gate --hook-stdin`），并在本地 `core.hooksPath` 未设置时设为 `.githooks`；已有用户自写钩子或自定义 `core.hooksPath` 时绝不覆盖。
 
-第 5–7 步在项目文件写完之后执行，它们失败不会撤销已完成的 skill 安装。
+第 5–8 步在项目文件写完之后执行：第 5–7 步失败不会撤销已完成的 skill 安装，第 8 步遇未受管钩子或自定义 `core.hooksPath` 时跳过且绝不覆盖。
 
 ---
 
@@ -64,7 +65,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git --global --dry-run
 
 - 冲突插件改为**从本机卸载**（Codex `superpowers`）。`--keep=superpowers` 保留，`--no-plugins` 跳过这一步；`codex` 不在 PATH 时打印手动命令。
 - 全局 `ctx` 命令链接到首个选定目标目录下的副本。codegraph 全局接线，但不建任何索引——要建索引就在项目根运行 `codegraph init`。
-- 只对项目有意义的参数一律报错：目标目录、`--docs-in-git`、`--codex-conflicts`、`--codegraph-location=local`。
+- 只对项目有意义的参数一律报错：目标目录、`--docs-in-git`、`--codex-conflicts`、`--codegraph-location=local`、`--install-hooks`。
 - 已经装在项目里的副本保持原样。两份并存时由对应工具决定加载哪一份，所以只留一份。
 
 要全机共用就用 `--global`，不要手工拷贝 skill 目录：手工拷贝不写版本戳，以后升级看不到迁移指南，也跳过了冲突插件处理与 `ctx` 链接。

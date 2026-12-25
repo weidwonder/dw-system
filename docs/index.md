@@ -29,7 +29,7 @@
 
 - **[流程总纲历史沿革](./spec/2026-08-23-流程总纲历史沿革.md)** — `00-流程总纲.md` 里"当初为什么这么定"的论证展开，渐进式披露改造时从常驻总纲抽出：大架构确认门为什么绑"改动命中判据"而不绑 Overview、第 3 问的确认义务为什么单列、默认倾向判据 3/4 为什么回溯触发。
 
-- **[spec 过稿门](./spec/2026-08-27-ai-dev-workflow-spec过稿门-eng-spec.md)** — `dw-workflow` 第五道贯穿门：spec 定稿后、生成 Coding Plan 之前，把 spec 里业务可判定的部分（范围与不做什么 / 功能需求 / 兼容取舍结论 / 完成定义）交拍板人过目并表态。
+- **[spec 过稿门](./spec/2026-08-27-ai-dev-workflow-spec过稿门-eng-spec.md)** — `dw-workflow` 过稿留痕与唯一跳过通路；呈现形式（决策摘要卡）与 Lean 可逆快车道时点见[6.0-alpha spec](./spec/2026-12-25-dw-system-v6-alpha-eng-spec.md)。
 - **[原型取段与框架外置](./spec/2026-08-27-原型取段与框架外置-eng-spec.md)** — 2.10.0 的技术 spec（FR-001–017 / AC-001–020）：读侧新增 `preview.mjs extract`，按分区标记原样取出 `TITLE` / `NOTES` / `SCREENS`（`--with-css` 补两段样式区）。
 
 - **[评审门积压通路与测试面收窄](./spec/2026-09-14-评审门积压通路与测试面收窄-eng-spec.md)** — 让评审门的派发量与触发频率都与改动的真实风险相称。
@@ -57,6 +57,7 @@
 - **[repo_bulk 协同适配与文档默认入库](./spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md)** — 默认不忽略 `docs/` 与 `engineering-context/`，补 `0.x` SemVer 与跨仓依赖四字段；跨仓触发入口见[全局 bulk 对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)。
 - **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
 - **[人读版 PRD 技能与 Word 导出](./spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md)** — 新增 `dw-prd-human`（按功能五段式人读模板、三模式流程、人读复核门）与零依赖 `export-docx.mjs`（机检、OOXML `.docx`、原型截屏与降级）。
+- **[dw-system 6.0-alpha 范式升级 · 技术 spec](./spec/2026-12-25-dw-system-v6-alpha-eng-spec.md)** — 决策摘要卡、Lean 可逆快车道、跨模型对抗复核、`ctx gate`/`gc`、运行态自闭环、PBT/变异/holdout 与 SemVer 预发布。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -90,6 +91,7 @@
 - **[repo_bulk 协同适配 · 评审报告](./report/2026-12-22-repo-bulk-compat-review-report.md)** — 五轴两轮评审的发现与处置：首轮 9 条 P1 与次轮 1 条跨平台 P1 全部清零。
 - **[全局 bulk 跨仓触发对齐 · 评审报告](./report/2026-12-23-dw-system-bulk-global-cli-review-report.md)** — A/D/S 三轴两轮评审的发现与处置：首轮 7 条 P1 与 4 条 P2 全部清零。
 - **[人读版 PRD 技能与 Word 导出 · 评审报告](./report/2026-12-24-dw-prd-human-review-report.md)** — 五轴三轮评审的发现与处置：8 条 P0 与 29 条 P1 全部清零，现行区 85 篇文档 0 失准。
+- **[dw-system 6.0.0-alpha.1 范式升级 · 评审报告](./report/2026-12-25-v6-alpha-review-report.md)** — 五轴与 Codex 异构跨模型对抗多轮评审闭环记录：全仓 764 项测试通过，五轴零缺陷。
 - **[测试场景覆盖度](./report/测试场景覆盖度.md)** — 临时文件清理的回归覆盖与未实测环节。
 - **[Bug 修复历史](./report/bug修复历史.md)** — 已处理过的 bug：根因、处理方案、修复版本、回归测试、测试样本。修 bug 前先用关键词检索它，不要整份读。
 

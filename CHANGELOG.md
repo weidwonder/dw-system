@@ -15,6 +15,31 @@
 
 ### 内部
 
+## 6.0.0-alpha.1 — 2026-12-25
+
+### 不兼容
+
+- `dw-workflow Lean 路径过稿时点` —— 旧：所有 Lean 改动均在编码前挂起等待拍板人过 `spec 过稿门`；新：同时满足 Triage 四问全否、兼容取舍清单为空、完全可逆且存在自动验证回路的改动默认走可逆快车道（先跑后审），跳过编码前挂起，在完成验证与代码评审门后、合并前以结果验收卡交拍板人一次性定稿（未获确认仍不合并）；迁移：仍希望每次 Lean 改动都在编码前确认时，可按标准 Lean 执行或在任务指令中显式要求编码前过稿。
+
+### 新增
+
+- `ctx gate` 确定性机械闸与 `install.mjs --install-hooks` —— `ctx` 新增零依赖子命令 `ctx gate [--staged] [--strict] [--hook-stdin] [--file-budget N] [--json]`，确定性拦截主工作树主分支直改、`tests/holdout/` 未授权修改、`.tmp/` 与 `**/secrets/` 入库、入口文件硬编码本机绝对路径、`lint-cards` 新增违规及孤儿 `active` 文档/超大文件警戒；安装器新增可选 `--install-hooks`（与 `--global` 互斥），幂等安装受管 `.githooks/pre-commit` 与 `.agents/hooks.json` 且绝不覆盖用户自写钩子或自定义 `core.hooksPath`。
+- `ctx gc` 纯只读持续熵减体检 —— `ctx` 新增纯只读命令 `ctx gc [--top N] [--file-budget N] [--stale-days N] [--as-of YYYY-MM-DD] [--json]`，扫描同仓重复核心函数、超大单体文件、卡片违规与空壳探针集（`NO-PROBE`）、过期或缺失到期日的替换清单保留项、文档索引与生命周期漂移及入口卫生，按严重度输出前 N 项微型重构候选清单；`dw-code-facts` 与 `dw-review-gate` 同步落地复利收口条款。
+- `dw-review-gate` 异构跨模型对抗复核 —— 在不改三类对象面闭集、不裁剪既有轴、不写死厂商型号的前提下，对命中程序代码面且属完整流程、高风险核心逻辑或拍板人要求的改动，支持并行派发异构只读对抗评审员（按 `runtime-env.md`、`DW_CROSS_REVIEW_CMD` 或本机可用异构只读 CLI 发现，不可用时显式标注降级不阻断），主会话按双模型共识与独有发现去重并回源码核验。
+- `engineering-context/runtime-env.md` 与运行态自验证闭环 —— `ctx init` 完整骨架新增 `runtime-env.md`（`--minimal` 保持仅两文件不变），统一声明本机或远程测试环境地址、部署同步命令、浏览器/CDP 与服务端日志观测入口及安全红线（禁明文凭据）；`dw-workflow` 接入交付前运行态自验证闭环规则。
+- 核心模块深度验证与只读盲测规范 —— `dw-workflow` `测试资产纪律.md` §6 落地对金融计算、鉴权签名、解析器、状态机与编解码算法定向补充属性测试（PBT）或轻量变异自检的规则，并支持 `tests/holdout/` 只读盲测目录（由 `ctx gate` 机械守护，经拍板人确认设 `DW_ALLOW_HOLDOUT_EDIT=1` 方可编辑）。
+
+### 变更
+
+- `dw-workflow spec 过稿门` —— 面向拍板人的过稿呈现统一收敛为不超过 20 行的决策摘要卡（固定包含改前与改后、明确不做什么、风险与兼容取舍、核心验收场景四块；可逆快车道在合并前改交结果验收卡），详细设计留存在规格正文或可执行规约中。
+- `install.mjs` 与 `dw-system/VERSION` SemVer 2.0 预发布支持 —— 升级版本解析、比较与迁移指南收集逻辑，完整兼容 `x.y.z` 与 `x.y.z-<prerelease>`（如 `6.0.0-alpha.1`），按 SemVer 2.0 优先级正确判定升/降级与迁移区间。
+
+### 修复
+
+### 内部
+
+- `test/` —— 新增 `test/ctx-gate-gc.test.mjs`、`test/installer-hooks.test.mjs` 与 `test/v6-paradigm-contracts.test.mjs` 机器闸，升级 `test/installer-migration.test.mjs` 覆盖 SemVer 2.0 预发布排序与迁移打印，并同步本仓库卡片、需求真相源与说明文档。
+
 ## 5.1.0 — 2026-12-24
 
 ### 不兼容
