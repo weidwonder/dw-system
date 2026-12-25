@@ -495,6 +495,43 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     );
     assert.equal(allowChmodTmp.decision, 'allow', 'chmod 600 .tmp/a 不应将权限位 600 当成主工作树路径');
 
+    // Codex R5 收口回归：env -C、hold* 通配符、短路 cd、chmod --reference、install -d、command -v、cp + sed 分段隔离
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'env -C tests touch holdout/a' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      'env -C tests touch holdout/a 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && rm hold*/a.js' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      'cd tests && rm hold*/a.js 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'false && cd .tmp; touch README.md' } }), { projectRoot: dir, env: {} }).decision,
+      'block',
+      '短路 cd 后主分支 touch README.md 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'chmod --reference=.tmp/ref tests/holdout/a .tmp/a' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      'chmod --reference 首个路径目标指向盲测目录必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'install -d tests/holdout/new .tmp/a' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      'install -d 创建盲测目录必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cp tests/holdout/a .tmp/a && sed -i s/a/b/ .tmp/a' } }), { projectRoot: wtDir, env: {} }).decision,
+      'allow',
+      '前段只读拷贝盲测 + 后段仅改 .tmp 不应跨段误拦',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'command -v touch' } }), { projectRoot: dir, env: {} }).decision,
+      'allow',
+      '只读 command -v touch 不应误判为写盘命令',
+    );
+
     const allowMainTmpRedir = evaluateHookStdin(
       JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ok > .tmp/task1/note.txt' } }),
       { projectRoot: dir, env: {} },

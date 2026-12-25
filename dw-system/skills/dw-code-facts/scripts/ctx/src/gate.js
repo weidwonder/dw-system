@@ -675,6 +675,7 @@ function expandTargetWithSymlink(absTarget) {
   const results = [];
   const seen = new Set();
   let cycleDetected = false;
+  let unresolvedLimit = false;
 
   const add = (p) => {
     const key = posix(p);
@@ -686,8 +687,9 @@ function expandTargetWithSymlink(absTarget) {
   let cur = path.resolve(absTarget);
   add(cur);
 
+  const MAX_HOPS = 16;
   const visitedHops = new Set([posix(cur)]);
-  for (let hop = 0; hop < 16; hop++) {
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
     const lexAnc = nearestExistingLexical(cur);
     if (!lexAnc) break;
     const tail = path.relative(lexAnc, cur);
@@ -718,6 +720,10 @@ function expandTargetWithSymlink(absTarget) {
     }
 
     if (!next || posix(next) === posix(cur)) break;
+    if (hop === MAX_HOPS) {
+      unresolvedLimit = true;
+      break;
+    }
     const nextKey = posix(next);
     if (visitedHops.has(nextKey)) {
       cycleDetected = true;
@@ -728,7 +734,7 @@ function expandTargetWithSymlink(absTarget) {
     cur = next;
   }
 
-  return { candidates: results, cycleDetected };
+  return { candidates: results, cycleDetected, unresolvedLimit };
 }
 
 /** 按引号感知拆出 shell 复合命令段，并保留前后连接符（区分管道子 shell `|` 与顺序执行 `&&`/`;`）。 */
@@ -823,20 +829,66 @@ function staticGlobPrefix(raw) {
   return dirPart || null;
 }
 
+/** 单段 glob 匹配（`*` 与 `?`），用于判定通配符路径（如 `hold*\/a.js`）是否可能命中 `holdout` / `tests`。 */
+function globSegmentMatches(patternSeg, literal) {
+  const escaped = patternSeg.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  try {
+    return new RegExp(`^${escaped}$`, 'i').test(literal);
+  } catch {
+    return true;
+  }
+}
+
+/** 检测含通配符的写入路径在 baseDir 下是否可能匹配到 `tests/holdout` 或 `test/holdout`。 */
+function globMayHitHoldout(baseDir, rawTarget) {
+  const combined = posix(path.isAbsolute(rawTarget) ? rawTarget : path.join(baseDir, rawTarget));
+  const segs = combined.split('/').filter(Boolean);
+  for (let i = 0; i < segs.length - 1; i++) {
+    if ((globSegmentMatches(segs[i], 'tests') || globSegmentMatches(segs[i], 'test')) && globSegmentMatches(segs[i + 1], 'holdout')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * 逐段解析 shell 命令的真实动词位置、工作目录切换（仅非管道 `cd` 生效）、重定向目标与写盘参数，
- * 区分只读参数、带引号字面量、权限参数、`cp` 源文件与实际写入目标。
+ * 逐段解析 shell 命令的真实动词位置、可能工作目录集（含短路/条件 `cd` 与 `env -C`）、重定向目标与写盘参数，
+ * 按段独立保留未知写入状态，区分只读查询（`command -v`）、带引号字面量、权限参数、`cp` 源文件与实际写入目标。
  */
 function analyzeShellCommand(command, sessionRoot) {
-  let currentDir = sessionRoot;
+  let possibleDirs = [sessionRoot];
   let dirUnknown = false;
-  let hasWrite = false;
-  let unknownWrite = false;
-  const writeTargets = [];
+  const segments = [];
 
   for (const { text: seg, prevOp, nextOp } of splitShellSegments(command)) {
     const rawTokens = tokenizeShellSegment(seg);
     if (rawTokens.length === 0) continue;
+
+    let segHasWrite = false;
+    let segUnknownWrite = false;
+    let segGlobHoldout = false;
+    const segTargets = [];
+    let segDirs = [...possibleDirs];
+
+    const recordTarget = (t, baseDirs) => {
+      if (!t) return;
+      if (dirUnknown || /[$~]/.test(t)) {
+        segUnknownWrite = true;
+        return;
+      }
+      if (/[*?[]/.test(t)) {
+        segUnknownWrite = true;
+        const prefix = staticGlobPrefix(t);
+        for (const d of baseDirs) {
+          if (globMayHitHoldout(d, t)) segGlobHoldout = true;
+          if (prefix) segTargets.push(path.isAbsolute(prefix) ? path.resolve(prefix) : path.resolve(d, prefix));
+        }
+        return;
+      }
+      for (const d of baseDirs) {
+        segTargets.push(path.isAbsolute(t) ? path.resolve(t) : path.resolve(d, t));
+      }
+    };
 
     // 1. 提取并剔除真正的未加引号重定向（忽略 `>&N` 与 `/dev/null`）
     const cmdTokens = [];
@@ -847,23 +899,16 @@ function analyzeShellCommand(command, sessionRoot) {
         const next = nextTok ? nextTok.value : '';
         i += 1;
         if (!next || next.startsWith('&') || next === '/dev/null') continue;
-        hasWrite = true;
-        if (dirUnknown || /[$~]/.test(next)) {
-          unknownWrite = true;
-        } else if (/[*?[]/.test(next)) {
-          unknownWrite = true;
-          const prefix = staticGlobPrefix(next);
-          if (prefix) writeTargets.push(path.isAbsolute(prefix) ? path.resolve(prefix) : path.resolve(currentDir, prefix));
-        } else {
-          writeTargets.push(path.isAbsolute(next) ? path.resolve(next) : path.resolve(currentDir, next));
-        }
+        segHasWrite = true;
+        recordTarget(next, segDirs);
         continue;
       }
       cmdTokens.push(tok.value);
     }
 
-    // 2. 剥离前置环境变量赋值与常见命令包装层（env/sudo/command/builtin/exec/nohup/time 及其选项）
+    // 2. 剥离前置环境变量赋值与命令包装层；识别 `command -v/-V` 只读查询与 `env -C <dir>` 目录切换
     let idx = 0;
+    let isCommandQuery = false;
     while (idx < cmdTokens.length) {
       const t = cmdTokens[idx];
       if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { idx += 1; continue; }
@@ -871,101 +916,149 @@ function analyzeShellCommand(command, sessionRoot) {
       if (COMMAND_WRAPPERS.has(base)) {
         idx += 1;
         while (idx < cmdTokens.length && cmdTokens[idx].startsWith('-')) {
-          if (cmdTokens[idx] === '--') { idx += 1; break; }
-          if ((base === 'sudo' || base === 'env') && (cmdTokens[idx] === '-u' || cmdTokens[idx] === '-C')) idx += 2;
+          const fl = cmdTokens[idx];
+          if (fl === '--') { idx += 1; break; }
+          if (base === 'command' && /^-[A-Za-z]*[vV][A-Za-z]*$/.test(fl)) {
+            isCommandQuery = true;
+            idx += 1;
+            continue;
+          }
+          if (base === 'env' && (fl === '-C' || fl === '--chdir')) {
+            const chdirArg = cmdTokens[idx + 1] || '';
+            idx += 2;
+            if (chdirArg && !/[$~]/.test(chdirArg)) {
+              segDirs = [...new Set(segDirs.map((d) => (path.isAbsolute(chdirArg) ? path.resolve(chdirArg) : path.resolve(d, chdirArg))))];
+            } else {
+              dirUnknown = true;
+            }
+            continue;
+          }
+          if (base === 'env' && fl.startsWith('--chdir=')) {
+            const chdirArg = fl.slice('--chdir='.length);
+            idx += 1;
+            if (chdirArg && !/[$~]/.test(chdirArg)) {
+              segDirs = [...new Set(segDirs.map((d) => (path.isAbsolute(chdirArg) ? path.resolve(chdirArg) : path.resolve(d, chdirArg))))];
+            } else {
+              dirUnknown = true;
+            }
+            continue;
+          }
+          if (base === 'sudo' && fl === '-u') idx += 2;
           else idx += 1;
         }
         continue;
       }
       break;
     }
-    if (idx >= cmdTokens.length) continue;
 
-    const verb = path.basename(cmdTokens[idx]).toLowerCase();
-    const args = cmdTokens.slice(idx + 1);
+    if (!isCommandQuery && idx < cmdTokens.length) {
+      const verb = path.basename(cmdTokens[idx]).toLowerCase();
+      const args = cmdTokens.slice(idx + 1);
 
-    // 3. 仅在非管道段跟踪 cd 目录切换（管道左侧子 shell 的 cd 不影响右侧命令工作目录）
-    if (verb === 'cd') {
-      if (prevOp !== '|' && nextOp !== '|') {
-        const dest = args.find((a) => !a.startsWith('-'));
-        if (!dest || dest === '-' || /[$~]/.test(dest)) {
-          dirUnknown = true;
+      // 3. 跟踪 cd 目录切换：仅当非管道且非条件短路时收敛，否则保留原可能目录并叠加新目录
+      if (verb === 'cd') {
+        if (prevOp !== '|' && nextOp !== '|') {
+          const dest = args.find((a) => !a.startsWith('-'));
+          if (!dest || dest === '-' || /[$~]/.test(dest)) {
+            dirUnknown = true;
+          } else {
+            const nextDirs = [...new Set(possibleDirs.map((d) => (path.isAbsolute(dest) ? path.resolve(dest) : path.resolve(d, dest))))];
+            const unconditional = (prevOp === null || prevOp === ';' || prevOp === '\n')
+              && (nextOp === '&&' || nextOp === ';' || nextOp === '\n' || nextOp === null)
+              && nextDirs.every((d) => fs.existsSync(d));
+            possibleDirs = unconditional ? nextDirs : [...new Set([...possibleDirs, ...nextDirs])];
+          }
+        }
+      } else if (WRITE_VERBS_ALL_ARGS.has(verb)) {
+        segHasWrite = true;
+        const pos = args.filter((a) => a && !a.startsWith('-'));
+        if (pos.length === 0) segUnknownWrite = true;
+        else for (const p of pos) recordTarget(p, segDirs);
+      } else if (WRITE_VERBS_SKIP_FIRST_ARG.has(verb)) {
+        segHasWrite = true;
+        const hasRefFlag = args.some((a) => a === '--reference' || a.startsWith('--reference='));
+        const pos = [];
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i];
+          if (a === '--reference') { i += 1; continue; }
+          if (a.startsWith('-')) continue;
+          pos.push(a);
+        }
+        const files = hasRefFlag ? pos : pos.slice(1);
+        if (files.length === 0) segUnknownWrite = true;
+        else for (const p of files) recordTarget(p, segDirs);
+      } else if (WRITE_VERBS_DEST_ONLY.has(verb)) {
+        segHasWrite = true;
+        const isInstallDirMode = verb === 'install'
+          && args.some((a) => a === '-d' || a === '--directory' || /^-[A-Za-z]*d[A-Za-z]*$/.test(a));
+        let targetDir = null;
+        const pos = [];
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i];
+          if (a === '-t' || a === '--target-directory') { targetDir = args[++i] || ''; continue; }
+          if (a.startsWith('--target-directory=')) { targetDir = a.slice('--target-directory='.length); continue; }
+          if (a.startsWith('-')) continue;
+          pos.push(a);
+        }
+        if (isInstallDirMode) {
+          if (pos.length === 0) segUnknownWrite = true;
+          else for (const p of pos) recordTarget(p, segDirs);
+        } else if (targetDir) {
+          recordTarget(targetDir, segDirs);
+        } else if (pos.length >= 2) {
+          recordTarget(pos[pos.length - 1], segDirs);
+        } else if (pos.length === 1) {
+          recordTarget(pos[0], segDirs);
         } else {
-          currentDir = path.isAbsolute(dest) ? path.resolve(dest) : path.resolve(currentDir, dest);
+          segUnknownWrite = true;
+        }
+      } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => a === '-i' || a.startsWith('-i') || a === '--in-place')) {
+        segHasWrite = true;
+        segUnknownWrite = true;
+        for (const a of args) {
+          if (!a.startsWith('-') && (a.includes('/') || a.includes('\\') || /\.[a-z0-9]+$/i.test(a))) recordTarget(a, segDirs);
+        }
+      } else if (verb === 'git' && args.length > 0) {
+        let gitDirs = segDirs;
+        const gitArgs = [];
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === '-C' && i + 1 < args.length) {
+            const gd = args[++i];
+            if (gd && !/[$~]/.test(gd)) {
+              gitDirs = [...new Set(gitDirs.map((d) => (path.isAbsolute(gd) ? path.resolve(gd) : path.resolve(d, gd))))];
+            } else {
+              dirUnknown = true;
+            }
+            continue;
+          }
+          gitArgs.push(args[i]);
+        }
+        const sub = (gitArgs.find((a) => !a.startsWith('-')) || '').toLowerCase();
+        if (GIT_MUTATING_SUBS.has(sub)) {
+          segHasWrite = true;
+          const subIdx = gitArgs.indexOf(sub);
+          const rest = gitArgs.slice(subIdx + 1).filter((a) => a !== '--' && !a.startsWith('-'));
+          if (rest.length === 0) segUnknownWrite = true;
+          else for (const p of rest) recordTarget(p, gitDirs);
         }
       }
-      continue;
     }
 
-    const pushTarget = (t) => {
-      if (!t) return;
-      if (dirUnknown || /[$~]/.test(t)) {
-        unknownWrite = true;
-      } else if (/[*?[]/.test(t)) {
-        unknownWrite = true;
-        const prefix = staticGlobPrefix(t);
-        if (prefix) writeTargets.push(path.isAbsolute(prefix) ? path.resolve(prefix) : path.resolve(currentDir, prefix));
-      } else {
-        writeTargets.push(path.isAbsolute(t) ? path.resolve(t) : path.resolve(currentDir, t));
-      }
-    };
-
-    if (WRITE_VERBS_ALL_ARGS.has(verb)) {
-      hasWrite = true;
-      const pos = args.filter((a) => a && !a.startsWith('-'));
-      if (pos.length === 0) unknownWrite = true;
-      else for (const p of pos) pushTarget(p);
-    } else if (WRITE_VERBS_SKIP_FIRST_ARG.has(verb)) {
-      hasWrite = true;
-      // chmod / chown 首个非选项参数为权限位或属主（如 600 / u+x），跳过它仅检查后续文件路径
-      const pos = args.filter((a) => a && !a.startsWith('-'));
-      const files = pos.slice(1);
-      if (files.length === 0) unknownWrite = true;
-      else for (const p of files) pushTarget(p);
-    } else if (WRITE_VERBS_DEST_ONLY.has(verb)) {
-      hasWrite = true;
-      // cp / install：只有目的路径被写入（-t <dir> 或最后一个位置参数），源文件只读
-      let targetDir = null;
-      const pos = [];
-      for (let i = 0; i < args.length; i++) {
-        const a = args[i];
-        if (a === '-t' || a === '--target-directory') { targetDir = args[++i] || ''; continue; }
-        if (a.startsWith('--target-directory=')) { targetDir = a.slice('--target-directory='.length); continue; }
-        if (a.startsWith('-')) continue;
-        pos.push(a);
-      }
-      if (targetDir) pushTarget(targetDir);
-      else if (pos.length >= 2) pushTarget(pos[pos.length - 1]);
-      else if (pos.length === 1) pushTarget(pos[0]);
-      else unknownWrite = true;
-    } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => a === '-i' || a.startsWith('-i') || a === '--in-place')) {
-      hasWrite = true;
-      unknownWrite = true;
-      for (const a of args) {
-        if (!a.startsWith('-') && (a.includes('/') || a.includes('\\') || /\.[a-z0-9]+$/i.test(a))) pushTarget(a);
-      }
-    } else if (verb === 'git' && args.length > 0) {
-      const sub = (args.find((a) => !a.startsWith('-')) || '').toLowerCase();
-      if (GIT_MUTATING_SUBS.has(sub)) {
-        hasWrite = true;
-        const subIdx = args.indexOf(sub);
-        const rest = args.slice(subIdx + 1).filter((a) => a !== '--' && !a.startsWith('-'));
-        if (rest.length === 0) unknownWrite = true;
-        else for (const p of rest) pushTarget(p);
-      }
+    if (segHasWrite) {
+      segments.push({ text: seg, unknownWrite: segUnknownWrite, globHoldout: segGlobHoldout, targets: segTargets });
     }
   }
 
-  return { hasWrite, unknownWrite, writeTargets };
+  return segments;
 }
 
 function checkTargetPath(rawTarget, sessionRoot, allowHoldout, caseInsensitive, env) {
   const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(sessionRoot, rawTarget);
-  const { candidates, cycleDetected } = expandTargetWithSymlink(absTarget);
-  if (cycleDetected) {
+  const { candidates, cycleDetected, unresolvedLimit } = expandTargetWithSymlink(absTarget);
+  if (cycleDetected || unresolvedLimit) {
     return {
       decision: 'block',
-      reason: `[worktree-gate] 目标路径存在循环符号链接（${posix(rawTarget)}），无法验证安全落点，拒绝写入`,
+      reason: `[worktree-gate] 目标路径存在循环或超深度符号链接（${posix(rawTarget)}），无法验证安全落点，拒绝写入`,
     };
   }
   for (const candidate of candidates) {
@@ -1026,16 +1119,21 @@ export function evaluateHookStdin(stdinText, opts = {}) {
   const allowHoldout = env.DW_ALLOW_HOLDOUT_EDIT === '1';
   const caseInsensitive = platform === 'win32';
 
-  // 命令执行类工具：逐段解析真实动词、cd 目录切换与写入目标，同时执行盲测与主工作树校验
+  // 命令执行类工具：逐段独立校验真实写入目标、通配符盲测命中与未知目标兜底
   if (command) {
-    const { hasWrite, unknownWrite, writeTargets } = analyzeShellCommand(command, sessionRoot);
-    if (hasWrite) {
-      for (const t of writeTargets) {
+    for (const segInfo of analyzeShellCommand(command, sessionRoot)) {
+      if (!allowHoldout && segInfo.globHoldout) {
+        return {
+          decision: 'block',
+          reason: '[holdout-guard] 检测到通配符可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',
+        };
+      }
+      for (const t of segInfo.targets) {
         const hit = checkTargetPath(t, sessionRoot, allowHoldout, caseInsensitive, env);
         if (hit) return hit;
       }
-      if (unknownWrite || writeTargets.length === 0) {
-        if (!allowHoldout && HOLDOUT_CMD_RE.test(command)) {
+      if (segInfo.unknownWrite || segInfo.targets.length === 0) {
+        if (!allowHoldout && HOLDOUT_CMD_RE.test(segInfo.text)) {
           return {
             decision: 'block',
             reason: '[holdout-guard] 检测到可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',

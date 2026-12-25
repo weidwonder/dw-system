@@ -920,34 +920,18 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
   } else {
     if (st.isSymlink || !st.isFile) return { status: 'skip', reason: '已存在符号链接或非普通文件（绝不覆写）' };
     let fd;
+    let origDev = null;
+    let origIno = null;
+    let oldContent = null;
     try {
-      const openFlags = fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW || 0);
+      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
       fd = fs.openSync(filePath, openFlags);
       const fdStat = fs.fstatSync(fd);
       if (!fdStat.isFile()) return { status: 'skip', reason: '目标句柄不是普通文件（绝不覆写）' };
-      const oldContent = fs.readFileSync(fd, 'utf8');
+      origDev = fdStat.dev;
+      origIno = fdStat.ino;
+      oldContent = fs.readFileSync(fd, 'utf8');
       if (!isManagedFn(oldContent)) return { status: 'skip', reason: '已存在未受管文件（绝不覆写）' };
-      if (oldContent !== content) {
-        try {
-          // 先完整写入再按新长度截断，失败时尽力恢复旧内容，避免先截断 0 字节致原钩子损坏
-          writeAllToFd(fd, buf);
-          fs.ftruncateSync(fd, buf.length);
-        } catch (writeErr) {
-          try {
-            const oldBuf = Buffer.from(oldContent, 'utf8');
-            writeAllToFd(fd, oldBuf);
-            fs.ftruncateSync(fd, oldBuf.length);
-          } catch {}
-          throw writeErr;
-        }
-      }
-      if (executable && process.platform !== 'win32') {
-        try {
-          fs.fchmodSync(fd, 0o755);
-        } catch (err) {
-          return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
-        }
-      }
     } catch (err) {
       if (err && (err.code === 'ELOOP' || err.code === 'EMLINK')) {
         return { status: 'skip', reason: '目标已变为符号链接（绝不覆写）' };
@@ -958,6 +942,54 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
       throw err;
     } finally {
       if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+    }
+
+    if (oldContent === content) {
+      if (executable && process.platform !== 'win32') {
+        let chFd;
+        try {
+          chFd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+          const chStat = fs.fstatSync(chFd);
+          if (chStat.dev !== origDev || chStat.ino !== origIno) {
+            return { status: 'skip', reason: '目标文件在校验后已变更身份（绝不修改）' };
+          }
+          fs.fchmodSync(chFd, 0o755);
+        } catch (err) {
+          return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
+        } finally {
+          if (chFd !== undefined) { try { fs.closeSync(chFd); } catch {} }
+        }
+      }
+    } else {
+      // 完整写入独立临时文件并经 tmpFd 赋权落盘，核验原文件 dev/ino 未漂移后原子 rename，避免 I/O 错误导致原钩子损坏
+      const tmpFile = path.join(path.dirname(filePath), `.dw-hook-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`);
+      let tmpFd;
+      let tmpCreated = false;
+      try {
+        tmpFd = fs.openSync(tmpFile, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, mode);
+        tmpCreated = true;
+        writeAllToFd(tmpFd, buf);
+        if (executable && process.platform !== 'win32') {
+          try {
+            fs.fchmodSync(tmpFd, 0o755);
+          } catch (err) {
+            return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
+          }
+        }
+        try { fs.fsyncSync(tmpFd); } catch {}
+        fs.closeSync(tmpFd);
+        tmpFd = undefined;
+
+        const recheck = fs.lstatSync(filePath);
+        if (recheck.isSymbolicLink() || !recheck.isFile() || recheck.dev !== origDev || recheck.ino !== origIno) {
+          return { status: 'skip', reason: '更新前目标文件身份已发生变化（绝不覆写）' };
+        }
+        fs.renameSync(tmpFile, filePath);
+        tmpCreated = false;
+      } finally {
+        if (tmpFd !== undefined) { try { fs.closeSync(tmpFd); } catch {} }
+        if (tmpCreated) { try { fs.unlinkSync(tmpFile); } catch {} }
+      }
     }
   }
 
