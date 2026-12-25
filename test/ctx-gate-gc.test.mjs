@@ -456,6 +456,45 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     );
     assert.equal(allowCpToTmp.decision, 'allow', 'cp 仅复制到 .tmp/ 不应把源文件误判为写目标');
 
+    // Codex R4 #01/#02/#03/#07/#08：command 包装、通配符盲测、管道 cd 不传播、cp 读 holdout、带引号 ">" 与 chmod 600
+    const blockWrapperHoldout = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'command touch tests/holdout/x' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(blockWrapperHoldout.decision, 'block', 'command touch tests/holdout/x 必须拦截');
+
+    const blockGlobHoldout = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && rm holdout/*.js' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(blockGlobHoldout.decision, 'block', 'cd tests && rm holdout/*.js 通配符删除盲测必须拦截');
+    assert.match(blockGlobHoldout.reason, /holdout-guard/);
+
+    const blockPipeCdMain = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd .tmp | touch src/a' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(blockPipeCdMain.decision, 'block', '管道左侧 cd .tmp 不得传播到右侧，主分支 touch src/a 必须拦截');
+    assert.match(blockPipeCdMain.reason, /worktree-gate/);
+
+    const allowCpHoldoutToTmp = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cp tests/holdout/a .tmp/task/a' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(allowCpHoldoutToTmp.decision, 'allow', 'cp 只读拷贝 tests/holdout/a 到 .tmp/ 应放行');
+
+    const allowQuotedRedirect = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ">" README.md' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(allowQuotedRedirect.decision, 'allow', '带引号 ">" 的纯 echo 不应被误判为重定向写盘');
+
+    const allowChmodTmp = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'chmod 600 .tmp/a' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(allowChmodTmp.decision, 'allow', 'chmod 600 .tmp/a 不应将权限位 600 当成主工作树路径');
+
     const allowMainTmpRedir = evaluateHookStdin(
       JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ok > .tmp/task1/note.txt' } }),
       { projectRoot: dir, env: {} },
@@ -475,9 +514,11 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     );
     assert.equal(brokenHookGit.decision, 'block', 'PreToolUse 遇 git 探测异常必须阻断');
 
-    // 4. 特性 worktree 内的文件符号链接（指向主工作树源码）与目录符号链接（指向 tests/holdout 下尚不存在的新文件）-> 必须沿真实目标拦截
+    // 4. 特性 worktree 内的文件软链、目录软链及多跳悬空软链（aliasA -> aliasB -> tests/holdout/new.txt）-> 必须沿真实目标拦截
     const aliasToMain = path.join(wtDir, 'src', 'alias-main.ts');
     const aliasDirHoldout = path.join(wtDir, 'alias-holdout');
+    const aliasHopB = path.join(wtDir, 'alias-hop-b');
+    const aliasHopA = path.join(wtDir, 'alias-hop-a');
     try {
       fs.symlinkSync(path.join(dir, 'src', 'app.ts'), aliasToMain);
       const symBlock = evaluateHookStdin(
@@ -495,6 +536,16 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
       );
       assert.equal(dirSymBlock.decision, 'block', '目录符号链接指向 tests/holdout 下的新文件必须拦截');
       assert.match(dirSymBlock.reason, /holdout-guard/);
+
+      // 多跳悬空软链：alias-hop-a -> alias-hop-b -> tests/holdout/uncreated.test.js
+      fs.symlinkSync(path.join(wtDir, 'tests', 'holdout', 'uncreated.test.js'), aliasHopB);
+      fs.symlinkSync(aliasHopB, aliasHopA);
+      const multiHopBlock = evaluateHookStdin(
+        JSON.stringify({ tool_name: 'write_file', tool_input: { Path: aliasHopA } }),
+        { projectRoot: wtDir, env: {} },
+      );
+      assert.equal(multiHopBlock.decision, 'block', '多跳悬空软链指向盲测目录必须拦截');
+      assert.match(multiHopBlock.reason, /holdout-guard/);
     } catch (err) {
       if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;
     }

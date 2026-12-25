@@ -876,21 +876,33 @@ function ensureSafeHookDir(target, relSegments, { create = true } = {}) {
   return { ok: true, dir: cur };
 }
 
+function writeAllToFd(fd, buf) {
+  let offset = 0;
+  while (offset < buf.length) {
+    const n = fs.writeSync(fd, buf, offset, buf.length - offset, offset);
+    if (n <= 0) throw new Error('短写导致受管文件写入不完整');
+    offset += n;
+  }
+}
+
 /**
- * 安全写入受管钩子文件（全程基于已打开 fd 操作，杜绝 TOCTOU 与路径替换竞态）：
- * - 缺失时用 `O_CREAT | O_EXCL | O_WRONLY` 排他创建，防止并发用户钩子被截断；
- * - 更新已有受管文件时用 `O_RDWR | O_NOFOLLOW` 直接打开原文件 fd、按 fd 校验普通文件与受管标记后原地更新并用 `fchmodSync` 赋权。
+ * 安全写入受管钩子文件（全程基于已打开 fd 操作，杜绝 TOCTOU、短写与先截断致损）：
+ * - 缺失时用 `O_CREAT | O_EXCL | O_WRONLY` 排他创建，写满全部字节并用 `fchmodSync` 赋权；
+ * - 更新已有受管文件时用 `O_RDWR | O_NOFOLLOW` 打开原 fd，校验普通文件与受管标记，完整写回后再截断至新长度，写入失败不破坏旧文件。
  */
 function writeManagedHookFile(filePath, content, isManagedFn, executable = false) {
   const st = inspectExistingPath(filePath);
   if (st.error) return { status: 'skip', reason: `无法检查原文件（${st.error}）` };
   const mode = executable ? 0o755 : 0o644;
+  const buf = Buffer.from(content, 'utf8');
 
   if (!st.exists) {
     let fd;
+    let created = false;
     try {
       fd = fs.openSync(filePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, mode);
-      fs.writeFileSync(fd, content, 'utf8');
+      created = true;
+      writeAllToFd(fd, buf);
       if (executable && process.platform !== 'win32') {
         try {
           fs.fchmodSync(fd, 0o755);
@@ -900,6 +912,7 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
       }
     } catch (err) {
       if (err && err.code === 'EEXIST') return { status: 'skip', reason: '写入时并发出现已存在文件（绝不覆盖）' };
+      if (created) { try { fs.unlinkSync(filePath); } catch {} }
       throw err;
     } finally {
       if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
@@ -915,9 +928,18 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
       const oldContent = fs.readFileSync(fd, 'utf8');
       if (!isManagedFn(oldContent)) return { status: 'skip', reason: '已存在未受管文件（绝不覆写）' };
       if (oldContent !== content) {
-        fs.ftruncateSync(fd, 0);
-        const buf = Buffer.from(content, 'utf8');
-        fs.writeSync(fd, buf, 0, buf.length, 0);
+        try {
+          // 先完整写入再按新长度截断，失败时尽力恢复旧内容，避免先截断 0 字节致原钩子损坏
+          writeAllToFd(fd, buf);
+          fs.ftruncateSync(fd, buf.length);
+        } catch (writeErr) {
+          try {
+            const oldBuf = Buffer.from(oldContent, 'utf8');
+            writeAllToFd(fd, oldBuf);
+            fs.ftruncateSync(fd, oldBuf.length);
+          } catch {}
+          throw writeErr;
+        }
       }
       if (executable && process.platform !== 'win32') {
         try {
@@ -930,7 +952,10 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
       if (err && (err.code === 'ELOOP' || err.code === 'EMLINK')) {
         return { status: 'skip', reason: '目标已变为符号链接（绝不覆写）' };
       }
-      return { status: 'skip', reason: `无法安全打开原文件（${err.code || err.message}）` };
+      if (err && err.code === 'EACCES') {
+        return { status: 'skip', reason: `无权打开原文件（${err.code}）` };
+      }
+      throw err;
     } finally {
       if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
     }
@@ -944,6 +969,22 @@ function writeManagedHookFile(filePath, content, isManagedFn, executable = false
     }
   }
   return { status: 'written' };
+}
+
+/** 拒绝跟随符号链接写出版本戳文件，防止仓外目标被覆盖。 */
+function writeStampNoFollow(filePath, content) {
+  const st = inspectExistingPath(filePath);
+  if (st.error) throw new Error(`安装中止：无法检查版本戳文件 ${filePath}（${st.error}）`);
+  if (st.exists && (st.isSymlink || !st.isFile)) {
+    throw new Error(`安装中止：版本戳路径 ${filePath} 为符号链接或非普通文件（绝不跟随写入）`);
+  }
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags, 0o644);
+  try {
+    writeAllToFd(fd, Buffer.from(content, 'utf8'));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // 为目标项目安装受管 Git pre-commit 与 .agents/hooks.json；遇到未受管文件、空文件、符号链接、目录链接、子目录或已有钩子配置绝不覆写。
@@ -1996,10 +2037,14 @@ async function main() {
     const { skillsRoot, skills, pkgRoot } = source;
 
   const skillsDestDir = path.join(target, '.agents', 'skills');
-  // 在任何目标读取/删除/复制前统一校验 .agents 与 .agents/skills 目录链，防止穿越仓外符号链接误删或落盘
+  // 在任何目标读取/删除/复制前统一校验 .agents 与 .agents/skills 目录链及版本戳文件，防止穿越仓外符号链接误删或落盘
   const skillsDirGuard = ensureSafeHookDir(target, ['.agents', 'skills'], { create: false });
   if (!skillsDirGuard.ok) {
     throw new Error(`安装中止：拒绝通过不受信任的目录链接写入 .agents/skills（${skillsDirGuard.reason}）`);
+  }
+  const stampPreCheck = inspectExistingPath(path.join(skillsDestDir, VERSION_STAMP));
+  if (stampPreCheck.error || (stampPreCheck.exists && (stampPreCheck.isSymlink || !stampPreCheck.isFile))) {
+    throw new Error(`安装中止：版本戳路径 ${path.join(skillsDestDir, VERSION_STAMP)} 为符号链接或不可写非普通文件`);
   }
 
   // 版本与迁移：源版本来自 dw-system/VERSION；已装版本来自目标 stamp，
@@ -2220,7 +2265,7 @@ async function main() {
   copySkills(skillsRoot, skills, skillsDestDir);
   console.log(`\n✓ ${skills.length} 个 skill 已复制 → ${skillsDestDir}（${skills.join('、')}）`);
   if (sourceVersion) {
-    for (const f of stampFiles) fs.writeFileSync(f, sourceVersion + '\n');
+    for (const f of stampFiles) writeStampNoFollow(f, sourceVersion + '\n');
     console.log(`✓ 已写入版本 stamp v${sourceVersion}（${VERSION_STAMP}）`);
   }
   printMigrationReminder({ installedVersion, sourceVersion, migrations, HL, HL_END });

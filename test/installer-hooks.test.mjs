@@ -185,18 +185,28 @@ test('--install-hooks 遇到未受管文件、零字节文件、文件符号链�
       const hpSym = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: dirSym, encoding: 'utf8' });
       assert.notEqual(hpSym.status, 0);
 
-      // Codex R3 #03：.agents 本身指向仓外目录软链时，安装器必须在任何删除/复制前中止，仓外内容零改动
+      // Codex R3 #03 / R4 #05：.agents 目录软链与 dw-system.version 文件软链指向仓外时均必须在落盘前中止
       const dirAgentsSym = makeGitDir('dw-hooks-agents-sym-');
+      const dirStampSym = makeGitDir('dw-hooks-stamp-sym-');
       const extAgents = path.join(outside, 'ext-agents');
+      const extStamp = path.join(outside, 'ext-stamp.txt');
       fs.mkdirSync(path.join(extAgents, 'skills', 'dw-workflow'), { recursive: true });
       fs.writeFileSync(path.join(extAgents, 'skills', 'dw-workflow', 'keep.txt'), 'precious\n', 'utf8');
+      fs.writeFileSync(extStamp, 'keep-outside-stamp\n', 'utf8');
       try {
         fs.symlinkSync(extAgents, path.join(dirAgentsSym, '.agents'));
         const rAbort = runInstaller([dirAgentsSym, '--install-hooks', '--yes', '--no-plugins']);
         assert.notEqual(rAbort.status, 0, '.agents 目录软链指向仓外时安装必须中止');
         assert.equal(fs.readFileSync(path.join(extAgents, 'skills', 'dw-workflow', 'keep.txt'), 'utf8'), 'precious\n', '中止后仓外目录不得被删除或覆盖');
+
+        fs.mkdirSync(path.join(dirStampSym, '.agents', 'skills'), { recursive: true });
+        fs.symlinkSync(extStamp, path.join(dirStampSym, '.agents', 'skills', 'dw-system.version'));
+        const rStampAbort = runInstaller([dirStampSym, '--install-hooks', '--yes', '--no-plugins']);
+        assert.notEqual(rStampAbort.status, 0, 'dw-system.version 为仓外软链时安装必须中止');
+        assert.equal(fs.readFileSync(extStamp, 'utf8'), 'keep-outside-stamp\n', '中止后仓外版本戳目标文件不得被覆盖');
       } finally {
         fs.rmSync(dirAgentsSym, { recursive: true, force: true });
+        fs.rmSync(dirStampSym, { recursive: true, force: true });
       }
     } catch (err) {
       if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;

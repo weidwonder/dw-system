@@ -36,8 +36,10 @@ const READONLY_TOOLS = new Set([
   'read_file', 'read', 'view_file', 'view_file_outline', 'view_code_item',
   'grep', 'grep_search', 'glob', 'find_by_name', 'list_dir', 'ls', 'search',
 ]);
-const WRITE_VERBS_ALL_ARGS = new Set(['mkdir', 'touch', 'rm', 'unlink', 'truncate', 'chmod', 'chown', 'tee', 'mv', 'rmdir']);
+const WRITE_VERBS_ALL_ARGS = new Set(['mkdir', 'touch', 'rm', 'unlink', 'truncate', 'tee', 'mv', 'rmdir']);
+const WRITE_VERBS_SKIP_FIRST_ARG = new Set(['chmod', 'chown']);
 const WRITE_VERBS_DEST_ONLY = new Set(['cp', 'install']);
+const COMMAND_WRAPPERS = new Set(['env', 'sudo', 'command', 'builtin', 'exec', 'nohup', 'time']);
 const GIT_MUTATING_SUBS = new Set(['rm', 'mv', 'checkout', 'restore', 'apply']);
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
@@ -666,13 +668,14 @@ export function relativeInside(rootDir, absTarget, caseInsensitive = false) {
 }
 
 /**
- * 解析目标路径的词法位置与真实符号链接落点（含目录符号链接下的新文件与悬空文件软链），
- * 用最近已存在祖先的词法路径切出剩余路径再拼到真实祖先，防止特性 worktree 内软链穿透受保护目录。
+ * 递归解析目标路径的词法位置与多跳符号链接真实落点（含多跳悬空软链与目录软链下的新文件），
+ * 每次取最近已存在词法祖先切出剩余路径再拼到下一跳目标，带循环检测防无限展开。
  */
 function expandTargetWithSymlink(absTarget) {
-  const abs = path.resolve(absTarget);
-  const seen = new Set();
   const results = [];
+  const seen = new Set();
+  let cycleDetected = false;
+
   const add = (p) => {
     const key = posix(p);
     if (seen.has(key)) return;
@@ -680,45 +683,65 @@ function expandTargetWithSymlink(absTarget) {
     results.push({ abs: p, probeDir: nearestExistingDir(p) });
   };
 
-  // 1. 词法路径本身（捕获名为 tests/holdout/x 或位于主工作树的软链本体）
-  const parentLex = path.dirname(abs);
-  const parentExisting = nearestExistingLexical(parentLex);
-  add(abs);
+  let cur = path.resolve(absTarget);
+  add(cur);
 
-  // 2. 通过最近已存在词法祖先解析目录或文件软链的真实落点
-  const lexAnc = nearestExistingLexical(abs);
-  if (lexAnc) {
-    const tail = path.relative(lexAnc, abs);
-    let realAnc;
+  const visitedHops = new Set([posix(cur)]);
+  for (let hop = 0; hop < 16; hop++) {
+    const lexAnc = nearestExistingLexical(cur);
+    if (!lexAnc) break;
+    const tail = path.relative(lexAnc, cur);
+
+    // 若磁盘上真实路径可完整解析，且与当前路径不同，加入真实目标
+    let next = null;
     try {
-      realAnc = fs.realpathSync(lexAnc);
+      const realAnc = fs.realpathSync(lexAnc);
+      const resolved = tail ? path.join(realAnc, tail) : realAnc;
+      if (posix(resolved) !== posix(cur)) next = resolved;
     } catch {
-      // 悬空软链：手工展开一层链接目标并再解析其真实祖先
-      try {
-        if (fs.lstatSync(lexAnc).isSymbolicLink()) {
-          const linkTarget = path.resolve(path.dirname(lexAnc), fs.readlinkSync(lexAnc));
-          const linkAnc = nearestExistingLexical(linkTarget);
-          const linkTail = linkAnc ? path.relative(linkAnc, linkTarget) : '';
-          realAnc = linkAnc ? path.join(realOrResolve(linkAnc), linkTail) : linkTarget;
+      // 悬空软链：沿词法祖先链逐跳展开 `readlinkSync`，覆盖多跳悬空链 aliasA -> aliasB -> target
+      let probe = lexAnc;
+      while (probe) {
+        let st;
+        try { st = fs.lstatSync(probe); } catch { break; }
+        if (st.isSymbolicLink()) {
+          const linkRaw = fs.readlinkSync(probe);
+          const linkResolved = path.resolve(path.dirname(probe), linkRaw);
+          const subTail = path.relative(probe, cur);
+          next = subTail ? path.join(linkResolved, subTail) : linkResolved;
+          break;
         }
-      } catch {}
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+      }
     }
-    if (realAnc) {
-      add(tail ? path.join(realAnc, tail) : realAnc);
+
+    if (!next || posix(next) === posix(cur)) break;
+    const nextKey = posix(next);
+    if (visitedHops.has(nextKey)) {
+      cycleDetected = true;
+      break;
     }
-  } else if (parentExisting) {
-    const tail = path.relative(parentExisting, abs);
-    add(path.join(realOrResolve(parentExisting), tail));
+    visitedHops.add(nextKey);
+    add(next);
+    cur = next;
   }
 
-  return results;
+  return { candidates: results, cycleDetected };
 }
 
-/** 按引号感知拆出 shell 复合命令段（&&、||、;、|、换行）。 */
+/** 按引号感知拆出 shell 复合命令段，并保留前后连接符（区分管道子 shell `|` 与顺序执行 `&&`/`;`）。 */
 function splitShellSegments(command) {
   const segments = [];
   let cur = '';
   let quote = null;
+  let prevOp = null;
+  const pushSeg = (nextOp) => {
+    if (cur.trim()) segments.push({ text: cur.trim(), prevOp, nextOp });
+    cur = '';
+    prevOp = nextOp;
+  };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
     if (quote) {
@@ -730,28 +753,34 @@ function splitShellSegments(command) {
     if (ch === '\'' || ch === '"') { quote = ch; cur += ch; continue; }
     if (ch === '\\' && i + 1 < command.length) { cur += ch + command[++i]; continue; }
     if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
-      if (cur.trim()) segments.push(cur.trim());
-      cur = '';
+      const op = ch + command[i + 1];
+      pushSeg(op);
       i += 1;
       continue;
     }
     if (ch === ';' || ch === '|' || ch === '\n') {
-      if (cur.trim()) segments.push(cur.trim());
-      cur = '';
+      pushSeg(ch);
       continue;
     }
     cur += ch;
   }
-  if (cur.trim()) segments.push(cur.trim());
+  pushSeg(null);
   return segments;
 }
 
-/** 词法分词：支持引号与紧贴重定向符（如 `>tests/holdout/x`）。 */
+/** 词法分词：保留未加引号的重定向操作符标记（`isOp: true`），避免把带引号的 `">"` 误判为重定向。 */
 function tokenizeShellSegment(seg) {
   const tokens = [];
   let cur = '';
+  let curQuoted = false;
   let quote = null;
-  const flush = () => { if (cur) { tokens.push(cur); cur = ''; } };
+  const flush = () => {
+    if (cur || curQuoted) {
+      tokens.push({ value: cur, isOp: false });
+      cur = '';
+      curQuoted = false;
+    }
+  };
   for (let i = 0; i < seg.length; i++) {
     const ch = seg[i];
     if (quote) {
@@ -760,21 +789,20 @@ function tokenizeShellSegment(seg) {
       cur += ch;
       continue;
     }
-    if (ch === '\'' || ch === '"') { quote = ch; continue; }
-    if (ch === '\\' && i + 1 < seg.length) { cur += seg[++i]; continue; }
+    if (ch === '\'' || ch === '"') { quote = ch; curQuoted = true; continue; }
+    if (ch === '\\' && i + 1 < seg.length) { cur += seg[++i]; curQuoted = true; continue; }
     if (/\s/.test(ch)) { flush(); continue; }
     if (ch === '>') {
-      // 把 `2>` / `1>` 与 `>>` 独立成重定向词元
-      if (/^\d+$/.test(cur)) {
+      if (!curQuoted && /^\d+$/.test(cur)) {
         const op = seg[i + 1] === '>' ? `${cur}>>` : `${cur}>`;
         if (seg[i + 1] === '>') i += 1;
         cur = '';
-        tokens.push(op);
+        tokens.push({ value: op, isOp: true });
       } else {
         flush();
         const op = seg[i + 1] === '>' ? '>>' : '>';
         if (seg[i + 1] === '>') i += 1;
-        tokens.push(op);
+        tokens.push({ value: op, isOp: true });
       }
       continue;
     }
@@ -784,9 +812,20 @@ function tokenizeShellSegment(seg) {
   return tokens;
 }
 
+/** 提取含通配符路径（如 `holdout/*.js`）最长的无通配符目录前缀，确保仍能命中目录级保护。 */
+function staticGlobPrefix(raw) {
+  const norm = posix(raw);
+  const idx = norm.search(/[*?[]/);
+  if (idx === -1) return null;
+  const before = norm.slice(0, idx);
+  const slash = before.lastIndexOf('/');
+  const dirPart = slash >= 0 ? before.slice(0, slash) : '';
+  return dirPart || null;
+}
+
 /**
- * 逐段解析 shell 命令的真实动词位置、工作目录切换（`cd`）、重定向目标与写盘参数，
- * 区分只读参数（如 `grep install install.mjs`）、`cp` 源文件与实际写入目标。
+ * 逐段解析 shell 命令的真实动词位置、工作目录切换（仅非管道 `cd` 生效）、重定向目标与写盘参数，
+ * 区分只读参数、带引号字面量、权限参数、`cp` 源文件与实际写入目标。
  */
 function analyzeShellCommand(command, sessionRoot) {
   let currentDir = sessionRoot;
@@ -795,51 +834,80 @@ function analyzeShellCommand(command, sessionRoot) {
   let unknownWrite = false;
   const writeTargets = [];
 
-  for (const seg of splitShellSegments(command)) {
+  for (const { text: seg, prevOp, nextOp } of splitShellSegments(command)) {
     const rawTokens = tokenizeShellSegment(seg);
     if (rawTokens.length === 0) continue;
 
-    // 1. 提取并剔除重定向（忽略 `>&N` 与 `/dev/null`）
+    // 1. 提取并剔除真正的未加引号重定向（忽略 `>&N` 与 `/dev/null`）
     const cmdTokens = [];
     for (let i = 0; i < rawTokens.length; i++) {
       const tok = rawTokens[i];
-      if (/^\d?>>?$/.test(tok)) {
-        const next = rawTokens[i + 1] || '';
+      if (tok.isOp && /^\d?>>?$/.test(tok.value)) {
+        const nextTok = rawTokens[i + 1];
+        const next = nextTok ? nextTok.value : '';
         i += 1;
         if (!next || next.startsWith('&') || next === '/dev/null') continue;
         hasWrite = true;
-        if (dirUnknown || /[$~*?]/.test(next)) unknownWrite = true;
-        else writeTargets.push(path.isAbsolute(next) ? path.resolve(next) : path.resolve(currentDir, next));
+        if (dirUnknown || /[$~]/.test(next)) {
+          unknownWrite = true;
+        } else if (/[*?[]/.test(next)) {
+          unknownWrite = true;
+          const prefix = staticGlobPrefix(next);
+          if (prefix) writeTargets.push(path.isAbsolute(prefix) ? path.resolve(prefix) : path.resolve(currentDir, prefix));
+        } else {
+          writeTargets.push(path.isAbsolute(next) ? path.resolve(next) : path.resolve(currentDir, next));
+        }
         continue;
       }
-      cmdTokens.push(tok);
+      cmdTokens.push(tok.value);
     }
 
-    // 2. 剥离前置环境变量赋值与 env/sudo 包装，定位真正的命令动词
+    // 2. 剥离前置环境变量赋值与常见命令包装层（env/sudo/command/builtin/exec/nohup/time 及其选项）
     let idx = 0;
-    while (idx < cmdTokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cmdTokens[idx]) || cmdTokens[idx] === 'env' || cmdTokens[idx] === 'sudo')) {
-      idx += 1;
+    while (idx < cmdTokens.length) {
+      const t = cmdTokens[idx];
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { idx += 1; continue; }
+      const base = path.basename(t).toLowerCase();
+      if (COMMAND_WRAPPERS.has(base)) {
+        idx += 1;
+        while (idx < cmdTokens.length && cmdTokens[idx].startsWith('-')) {
+          if (cmdTokens[idx] === '--') { idx += 1; break; }
+          if ((base === 'sudo' || base === 'env') && (cmdTokens[idx] === '-u' || cmdTokens[idx] === '-C')) idx += 2;
+          else idx += 1;
+        }
+        continue;
+      }
+      break;
     }
     if (idx >= cmdTokens.length) continue;
 
     const verb = path.basename(cmdTokens[idx]).toLowerCase();
     const args = cmdTokens.slice(idx + 1);
 
-    // 3. 跟踪 cd 目录切换
+    // 3. 仅在非管道段跟踪 cd 目录切换（管道左侧子 shell 的 cd 不影响右侧命令工作目录）
     if (verb === 'cd') {
-      const dest = args.find((a) => !a.startsWith('-'));
-      if (!dest || dest === '-' || /[$~]/.test(dest)) {
-        dirUnknown = true;
-      } else {
-        currentDir = path.isAbsolute(dest) ? path.resolve(dest) : path.resolve(currentDir, dest);
+      if (prevOp !== '|' && nextOp !== '|') {
+        const dest = args.find((a) => !a.startsWith('-'));
+        if (!dest || dest === '-' || /[$~]/.test(dest)) {
+          dirUnknown = true;
+        } else {
+          currentDir = path.isAbsolute(dest) ? path.resolve(dest) : path.resolve(currentDir, dest);
+        }
       }
       continue;
     }
 
     const pushTarget = (t) => {
       if (!t) return;
-      if (dirUnknown || /[$~*?]/.test(t)) unknownWrite = true;
-      else writeTargets.push(path.isAbsolute(t) ? path.resolve(t) : path.resolve(currentDir, t));
+      if (dirUnknown || /[$~]/.test(t)) {
+        unknownWrite = true;
+      } else if (/[*?[]/.test(t)) {
+        unknownWrite = true;
+        const prefix = staticGlobPrefix(t);
+        if (prefix) writeTargets.push(path.isAbsolute(prefix) ? path.resolve(prefix) : path.resolve(currentDir, prefix));
+      } else {
+        writeTargets.push(path.isAbsolute(t) ? path.resolve(t) : path.resolve(currentDir, t));
+      }
     };
 
     if (WRITE_VERBS_ALL_ARGS.has(verb)) {
@@ -847,6 +915,13 @@ function analyzeShellCommand(command, sessionRoot) {
       const pos = args.filter((a) => a && !a.startsWith('-'));
       if (pos.length === 0) unknownWrite = true;
       else for (const p of pos) pushTarget(p);
+    } else if (WRITE_VERBS_SKIP_FIRST_ARG.has(verb)) {
+      hasWrite = true;
+      // chmod / chown 首个非选项参数为权限位或属主（如 600 / u+x），跳过它仅检查后续文件路径
+      const pos = args.filter((a) => a && !a.startsWith('-'));
+      const files = pos.slice(1);
+      if (files.length === 0) unknownWrite = true;
+      else for (const p of files) pushTarget(p);
     } else if (WRITE_VERBS_DEST_ONLY.has(verb)) {
       hasWrite = true;
       // cp / install：只有目的路径被写入（-t <dir> 或最后一个位置参数），源文件只读
@@ -886,7 +961,14 @@ function analyzeShellCommand(command, sessionRoot) {
 
 function checkTargetPath(rawTarget, sessionRoot, allowHoldout, caseInsensitive, env) {
   const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(sessionRoot, rawTarget);
-  for (const candidate of expandTargetWithSymlink(absTarget)) {
+  const { candidates, cycleDetected } = expandTargetWithSymlink(absTarget);
+  if (cycleDetected) {
+    return {
+      decision: 'block',
+      reason: `[worktree-gate] 目标路径存在循环符号链接（${posix(rawTarget)}），无法验证安全落点，拒绝写入`,
+    };
+  }
+  for (const candidate of candidates) {
     const targetGit = getGitContext(candidate.probeDir || sessionRoot, env);
     if (targetGit.status === 'error') {
       return {
@@ -948,17 +1030,17 @@ export function evaluateHookStdin(stdinText, opts = {}) {
   if (command) {
     const { hasWrite, unknownWrite, writeTargets } = analyzeShellCommand(command, sessionRoot);
     if (hasWrite) {
-      if (!allowHoldout && HOLDOUT_CMD_RE.test(command)) {
-        return {
-          decision: 'block',
-          reason: '[holdout-guard] 检测到可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',
-        };
-      }
       for (const t of writeTargets) {
         const hit = checkTargetPath(t, sessionRoot, allowHoldout, caseInsensitive, env);
         if (hit) return hit;
       }
       if (unknownWrite || writeTargets.length === 0) {
+        if (!allowHoldout && HOLDOUT_CMD_RE.test(command)) {
+          return {
+            decision: 'block',
+            reason: '[holdout-guard] 检测到可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',
+          };
+        }
         const sessionGit = getGitContext(sessionRoot, env);
         if (sessionGit.status === 'error') {
           return {
