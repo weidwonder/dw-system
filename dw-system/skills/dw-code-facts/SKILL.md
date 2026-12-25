@@ -14,6 +14,7 @@ description: "代码事实层 engineering-context 与 ctx CLI：查某个能力�
 - 每条据此得到的事实 MUST 附 cite（来自卡片的给 `路径#符号` 与确认时间，现读源码的给 `文件:行`）；无出处的接口与字段视为幻觉。
 - 卡片按业务域分：每仓一张地图卡 `cards/<repo>.md`，每个业务域一张域卡 `cards/<repo>/<域>.md`，只写现状、只记判断。外部上游的事实落 `dependencies/<上游名>/<域>.md`（依赖仓事实卡），不放进 `cards/`；`ctx` 同等检索它，输出带 `[依赖]` 前缀。
 - **补卡（SHOULD）**：读源码时发现陷阱、跨模块约定，或下次还会有人来查的事实，当场补进卡片并随本次分支提交。不要求每读一个模块都补。
+- **确定性机械闸与持续熵减**：提交或评审前用 `ctx gate` 机检主分支直改、`tests/holdout/` 篡改、`.tmp`/凭证泄露、入口硬编码路径与卡片新增违规；定期用 `ctx gc` 只读扫描重复核心函数、超大文件、空壳探针集、过期替换清单与文档漂移（见 `references/代码事实纪律.md` §11）。
 - MUST 在项目根跑 `ctx`（或 `--dir <项目根>/engineering-context`）；在子目录跑会静默返回空且退出码为 0。
 
 ## `ctx` 命令找不到时
@@ -41,6 +42,7 @@ node <本 skill 根目录>/scripts/ctx/src/cli.js <命令>
 | 实现阶段写本次的 CHANGELOG 条目 | `references/代码事实纪律.md` §10.1 |
 | 要升级某个上游；读到或改到对某个上游的调用 | `references/代码事实纪律.md` §10.2；模板 `assets/context-layer/dependency.md` |
 | 读了上游源码，要落一张依赖仓事实卡 | `references/代码事实纪律.md` §4.1；模板 `card-domain.md` 与 `dependency.md` |
+| 要配置运行态测试环境（本地或远程）或异构评审命令；要做机械闸校验或定期熵减体检 | `references/代码事实纪律.md` §11；模板 `assets/context-layer/runtime-env.md`；命令细节见 `scripts/ctx/README.md` |
 | 要动资产结构：registry 字段、场景蓝图、词汇表、探针集、新鲜度机制 | `references/engineering-context设计.md` |
 | 项目根存在 `.codegraph/codegraph.db`，要做结构检索（调用边、符号定位、影响面） | `references/graph.md` |
 

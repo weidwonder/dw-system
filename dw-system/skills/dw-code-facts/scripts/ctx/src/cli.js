@@ -15,6 +15,8 @@ import { loadAllCards, loadRegistry, diagnoseRegistry, unreadableCards, UNDECLAR
 import { searchSemantic } from './semantic.js';
 import { loadProbes, evaluateGate, readHistory, writeHistory } from './probe.js';
 import { BASELINE_FILE, BaselineError, compareWithBaseline, formatReport, readBaseline, splitSuggestions, writeBaseline } from './lint.js';
+import { evaluateHookStdin, formatGateReport, runGate } from './gate.js';
+import { formatGcReport, runGc } from './gc.js';
 
 // registry 解析不出数据行时的提示：每种原因对应一个完全不同的修复动作，MUST 分开报。
 const REGISTRY_EMPTY_HINT = {
@@ -85,7 +87,20 @@ function takeNumber(argv, i, name, { min = 0, integer = false } = {}) {
 /** 从 argv 解析选项与位置参数。 */
 function parseArgs(argv) {
   const positional = [];
-  const opts = { dir: null, json: false, asOf: null, staleDays: 90, top: 5, minimal: false, initBaseline: false, pruneBaseline: false };
+  const opts = {
+    dir: null,
+    json: false,
+    asOf: null,
+    staleDays: null,
+    top: null,
+    minimal: false,
+    initBaseline: false,
+    pruneBaseline: false,
+    staged: false,
+    strict: false,
+    hookStdin: false,
+    fileBudget: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dir') opts.dir = takeValue(argv, ++i, '--dir');
@@ -93,6 +108,10 @@ function parseArgs(argv) {
     else if (a === '--minimal') opts.minimal = true;
     else if (a === '--init-baseline') opts.initBaseline = true;
     else if (a === '--prune-baseline') opts.pruneBaseline = true;
+    else if (a === '--staged') opts.staged = true;
+    else if (a === '--strict') opts.strict = true;
+    else if (a === '--hook-stdin') opts.hookStdin = true;
+    else if (a === '--file-budget') opts.fileBudget = takeNumber(argv, ++i, '--file-budget', { min: 0, integer: true });
     else if (a === '--as-of') opts.asOf = takeValue(argv, ++i, '--as-of');
     else if (a === '--stale-days') opts.staleDays = takeNumber(argv, ++i, '--stale-days', { min: 0 });
     else if (a === '--top') opts.top = takeNumber(argv, ++i, '--top', { min: 1, integer: true });
@@ -136,6 +155,13 @@ const HELP = `ctx — Engineering Context CLI
                                              题型：capability-mapping / deprecated-trap（读 context 层）、
                                              requirement-reachable / architecture-reachable /
                                              implementation-usable / rationale-traceable / authority-unique（读项目自身文件）
+  ctx gate [--staged] [--strict] [--hook-stdin] [--file-budget N] [--json]
+                                             确定性机械闸：检查主工作树主分支直改、tests/holdout/ 未授权修改、
+                                             .tmp/ 与 secrets/ 泄露、CHANGELOG 结构、入口硬编码路径、卡片新增违规、
+                                             孤儿 active 文档与超大文件警戒；存在 error 退出 1（--strict 含 warning）
+  ctx gc [--top N] [--file-budget N] [--stale-days N] [--as-of YYYY-MM-DD] [--json]
+                                             纯只读持续熵减体检：扫描重复核心函数、超大文件、卡片违规与空壳探针、
+                                             过期替换清单、文档漂移与入口卫生，输出 Top N 微型重构候选清单（恒退出 0）
 
 选项：--dir 指定 engineering-context 目录（默认 <cwd>/engineering-context）；--json 输出 JSON。
 --dir 只改 engineering-context 的位置，不改项目根：probe 的交接题型按**运行目录（cwd）**当项目根。
@@ -156,7 +182,7 @@ function main() {
     console.error(`用法错误：${e.message}\n\n${HELP}`);
     return 2;
   }
-  const { positional, dir, json, asOf, staleDays, top, minimal, initBaseline, pruneBaseline } = parsed;
+  const { positional, dir, json, asOf, staleDays, top, minimal, initBaseline, pruneBaseline, staged, strict, hookStdin, fileBudget } = parsed;
   const cmd = positional[0];
 
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
@@ -272,7 +298,7 @@ function main() {
     case 'search-semantic': {
       const q = positional.slice(1).join(' ');
       if (!q) { console.error('用法：ctx search-semantic "<query>" [--top N] [--as-of YYYY-MM-DD] [--stale-days N]'); return 2; }
-      const r = searchSemantic(ctxDir, q, { top, asOf, staleDays });
+      const r = searchSemantic(ctxDir, q, { top: top ?? 5, asOf, staleDays: staleDays ?? 90 });
       const human = r.results.length
         ? r.results.map((x) => {
             const staleFlag = x.stale ? (x.freshness === UNDECLARED_FRESHNESS ? `⏳${UNDECLARED_FRESHNESS}` : '⏳过期') : '';
@@ -375,6 +401,37 @@ function main() {
       }
       out(json, formatReport(r), r);
       return r.fresh.length ? 1 : 0;
+    }
+    case 'gate': {
+      if (hookStdin) {
+        const stdinText = fs.readFileSync(0, 'utf8');
+        const res = evaluateHookStdin(stdinText, { projectRoot: dir ? path.dirname(ctxDir) : process.cwd() });
+        if (res.diagnostic) console.error(res.diagnostic);
+        const outObj = res.decision === 'block'
+          ? { decision: 'block', reason: res.reason }
+          : { decision: 'allow' };
+        console.log(JSON.stringify(outObj));
+        return res.decision === 'block' ? 1 : 0;
+      }
+      const r = runGate(ctxDir, {
+        staged,
+        strict,
+        fileBudget: fileBudget ?? 1500,
+        projectRoot: dir ? path.dirname(ctxDir) : process.cwd(),
+      });
+      out(json, formatGateReport(r), r);
+      return r.ok ? 0 : 1;
+    }
+    case 'gc': {
+      const r = runGc(ctxDir, {
+        top: top ?? 15,
+        fileBudget: fileBudget ?? 800,
+        staleDays: staleDays ?? 60,
+        asOf,
+        projectRoot: dir ? path.dirname(ctxDir) : process.cwd(),
+      });
+      out(json, formatGcReport(r), r);
+      return 0;
     }
     default:
       console.error(`未知命令：${cmd}\n\n${HELP}`);

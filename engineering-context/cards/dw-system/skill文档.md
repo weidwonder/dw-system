@@ -12,7 +12,7 @@
 | 贯穿门总表与计数词 `五道门` | `dw-system/skills/dw-workflow/references/00-流程总纲.md#五道门` | 贯穿门清单与"一共几道"的唯一定义处；三道条件门（红回路 / 不可逆 / 大架构）在总表之后逐条声明。别处要引用 MUST 指名引用**具体那一道门**的小节，MUST NOT 引用总表——总表的小节名字面就含受检计数词。 |
 | 兼容取舍确认门、spec 过稿门的判据 | `dw-system/skills/dw-workflow/references/确认门.md#过稿门` | 总纲总表只给触发时机与指针，判据在这里。spec 过稿门的四个子节（摆什么给拍板人 / 怎么算过了这道门 / 跳过本门只有一条通路 / 结论 MUST 当场留痕）是各处引用的锚点，改名要查引用方。 |
 | 工作区隔离门、完成与自动合并门的判据 | `dw-system/skills/dw-worktree/references/worktree开发纪律.md#工作区隔离门` | 两道门的判据归 skill `dw-worktree`，总纲只留指针。 |
-| 代码评审门的判据 | `dw-system/skills/dw-review-gate/references/评审门禁.md#门禁` | 派几个、跑哪几条轴、积压怎么登记都归 skill `dw-review-gate`；轴集合按对象面推导，定义在 `dw-system/skills/dw-review-gate/references/评审轴.md#评审轴`。实现逻辑与被波及调用方的核对并在忠实轴里，没有单独的正确性轴。 |
+| 代码评审门的判据 | `dw-system/skills/dw-review-gate/references/评审门禁.md#门禁` | 派几个、跑哪几条轴、异构跨模型对抗复核与积压怎么登记都归 skill `dw-review-gate`；轴集合按对象面推导，定义在 `dw-system/skills/dw-review-gate/references/评审轴.md#评审轴`。实现逻辑与被波及调用方的核对并在忠实轴里，没有单独的正确性轴。 |
 | 大架构判据 | `dw-system/skills/dw-workflow/references/用户沟通纪律.md#主干路` | 判据与正反例的权威定义；总纲 MUST NOT 复述。落地位置在 `dw-system/skills/dw-workflow/references/步骤-1-7-设计与实现.md#大架构确认门`，Lean 侧在 `dw-system/skills/dw-workflow/references/路径-lean.md#顺序`。 |
 | 计数词机器闸 | `test/counter-word.test.mjs#CHECKED_WORDS` | 遍历整棵 `dw-system/skills/`，按**字面子串**匹配，MUST NOT 改成分词或模糊正则——小节名式的指名引用靠"不含受检子串"才不被误伤。每个计数词只有 `authority` 指的那一份文件可以写；`authority: null` 的词全仓零出现。豁免只在 `test/counter-word-exempt.mjs#EXEMPT_DIRS`：`config-snippets/` 被注入目标项目，读它的 AI 不一定加载了 skill，指名引用在那一刻兑现不了。 |
 | 贯穿门同步闸 | `test/gate-sync.test.mjs#MUST_RESTATE` | 门名从总纲现场解析；核对两件事：总表每个门名在 Lean 一页 `## 顺序` 里字面在场、总表行数与标题计数词一致。只查在不在场：全绿只说明各处都在场，描述写得对不对由评审门的文档轴判。 |
@@ -42,7 +42,7 @@
 - 靠放宽词表或扩大豁免清单让计数词闸转绿 — 自检 MUST 用"往非豁免文件写回一个受检词 → 判红"的方式做。
 
 ## 测试入口
-`test/counter-word.test.mjs`、`test/gate-sync.test.mjs`、`test/doc-index.test.mjs`、`test/cross-reference.test.mjs`、`test/single-home.test.mjs`、`test/doc-budgets.test.mjs`、`test/rule-destinations.test.mjs`（含规范词的规范文件不得无声消失）；都在仓库根跑，不随 skill 分发。
+`test/counter-word.test.mjs`、`test/gate-sync.test.mjs`、`test/doc-index.test.mjs`、`test/cross-reference.test.mjs`、`test/single-home.test.mjs`、`test/doc-budgets.test.mjs`、`test/rule-destinations.test.mjs`、`test/v6-paradigm-contracts.test.mjs`；都在仓库根跑，不随 skill 分发。
 
 ## 确认
-2026-12-24｜来源：新增 `dw-system/skills/dw-prd-human/references/写作与排版纪律.md` 归属登记，其余沿用 2026-12-20 核验结果（`test/doc-budgets-lib.mjs`、`test/doc-budgets.json`、各 skill 小节与机器闸）
+2026-12-25｜来源：`dw-workflow` 决策摘要卡/可逆快车道/运行态自闭环/深度验证、`dw-review-gate` 异构对抗复核、`dw-code-facts` §11 机械闸与熵减，以及 `test/v6-paradigm-contracts.test.mjs`

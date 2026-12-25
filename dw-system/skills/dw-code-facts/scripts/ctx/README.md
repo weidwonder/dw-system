@@ -303,4 +303,29 @@ node src/cli.js probe --dir <ctx目录> --json    # CI 读；退出码见下表
 
 **运行节奏**：只在 CI 发布 / 里程碑节点，**不进 coding agent 每轮 loop**。
 
+## `ctx gate` — 确定性机械闸
+
+把可机械判定的开发纪律下沉为毫秒级离线校验（可单跑、挂 Git `pre-commit` 或挂 Harness `PreToolUse`）：
+
+```bash
+ctx gate                               # 全工作区检查（存在 error 退出 1）
+ctx gate --staged                      # 仅检暂存区（供 Git pre-commit 调用）
+ctx gate --strict                      # warning 也以退出码 1 阻断
+ctx gate --hook-stdin                  # 读标准输入 JSON，拦截违规写盘并输出 allow/block JSON
+ctx gate --file-budget 1500 --json     # 自定义单文件行数警戒阈值并输出 JSON
+```
+
+检查项：`worktree-gate`（主工作树主分支禁直改，未跟踪 `.tmp/` 除外，error）、`holdout-guard`（未设 `DW_ALLOW_HOLDOUT_EDIT=1` 禁改 `tests/holdout/`，error）、`tmp-leak`（`.tmp/` 或 `**/secrets/` 不得入库或暂存，error）、`cards-lint`（复用 `lint-cards` 新增违规，error）、`changelog-check`（warning）、`entry-hygiene`（入口硬编码本机路径，warning）、`doc-index`（孤儿 `active` 文档，warning）、`file-budget`（超大源码文件，warning）。
+
+## `ctx gc` — 纯只读持续熵减体检
+
+纯只读扫描仓库慢性熵增，恒以退出码 0 返回（用法错误退出 2），按 `high > medium > low` 输出前 N 项微型重构候选清单：
+
+```bash
+ctx gc                                 # 输出 Top 15 熵减候选清单
+ctx gc --top 10 --file-budget 800 --stale-days 60 --json
+```
+
+扫描六类信号：同仓重复核心函数定义、超大单体源码文件、卡片违规与空壳 `probe-set.md`（`NO-PROBE`）、过期或缺失到期日的替换清单保留项、文档索引与生命周期漂移、入口文件硬编码路径与残留双入口。
+
 > 完整理念见 `../../references/engineering-context设计.md`；日常"有卡先查卡、没卡读源码、发现陷阱补卡"的纪律见 `../../references/代码事实纪律.md`。

@@ -340,6 +340,7 @@ export function initScaffold(targetDir, opts = {}) {
   writeIfAbsent(path.join(base, 'capability-registry.md'), REGISTRY_STUB);
   writeIfAbsent(path.join(base, 'probe-set.md'), PROBE_STUB);
   writeIfAbsent(path.join(base, 'glossary.md'), GLOSSARY_STUB);
+  writeIfAbsent(path.join(base, 'runtime-env.md'), RUNTIME_ENV_STUB);
   writeIfAbsent(path.join(base, 'README.md'), CTX_README_STUB);
   writeIfAbsent(path.join(base, '.gitignore'), GITIGNORE_STUB);
   return {
@@ -351,6 +352,7 @@ export function initScaffold(targetDir, opts = {}) {
       'scenes/README.md',
       'probe-set.md',
       'glossary.md',
+      'runtime-env.md',
       'README.md',
       '.gitignore',
     ],
@@ -510,6 +512,28 @@ const DEPENDENCIES_README_STUB = `# 依赖声明目录
 \`ctx get-card <上游名> <域>\` 取它，\`ctx discover\` / \`ctx search-semantic\` 的命中行带 \`[依赖]\` 前缀。
 上游源码不在本项目里，这类卡整卡跳过 cite 校验——正因如此它 MUST NOT 记本项目的调用点，
 调用点唯一的家是上面的〈用到的部分〉表。
+`;
+
+const RUNTIME_ENV_STUB = `# Runtime Env — 运行态测试环境与异构评审配置
+
+> 运行态自验证闭环（本地或远程测试环境）与可选异构跨模型对抗评审的唯一配置落点；完整说明见 dw-code-facts skill 的 assets/context-layer/runtime-env.md。
+> 全部字段保持 \`【】\` 占位时视为**未配置**：流程自动跳过运行态自闭环，不告警、不阻断。
+> **严禁在本文件写入任何明文密码、Token、API Key 或私钥**；凭据一律写环境变量名或已被 \`.gitignore\` 忽略的 \`secrets/\` 路径。
+
+## 运行态测试环境
+
+- 环境类型：【local / remote-url / remote-ssh】
+- 访问地址（前端或服务入口）：【如 http://127.0.0.1:3000 或 http://10.15.0.51:8080】
+- 启动 / 同步部署命令：【如 pnpm dev，或远端构建与重启脚本】
+- 浏览器 / CDP 观测入口：【如 playwright / http://127.0.0.1:9222；无界面写 无】
+- 服务端日志观测命令：【如 ssh test-host "tail -n 200 /var/log/app.log"；本机写日志路径或命令】
+- 凭据引用方式：【如 环境变量 TEST_API_TOKEN 或 tests/fixtures/login/secrets/account.json；无写 无】
+- 允许操作范围与安全红线：【如 仅允许操作测试租户 test_sandbox，禁止清库或触碰生产地址】
+
+## 异构跨模型对抗评审（可选）
+
+- 只读评审命令模板：【如 <异构只读CLI> --sandbox read-only <prompt>；也可通过环境变量 DW_CROSS_REVIEW_CMD 注入】
+- 并发与用量约束：【如 并发上限 3、连续派发间隔 ≥30s、周用量 ≥80% 先暂停询问】
 `;
 
 const CTX_README_STUB = `# engineering-context

@@ -27,6 +27,7 @@
 //   --source-dir=<dir> 使用本地仓库源码（仅用于开发和测试）
 //   --no-ctx-link      跳过把 skill 自带的 ctx CLI 链接成全局命令
 //   --no-codegraph     跳过 codegraph 的检查、安装、接线与建索引
+//   --install-hooks    在目标项目安装受管 Git pre-commit 与 Harness 薄钩子（不覆写用户自写钩子）
 //   --docs-in-git=<yes|no>
 //                      docs/ 与 engineering-context/ 是否提交进 git（不传则问一次，默认 yes）
 //   --codegraph-location=<local|global>
@@ -47,6 +48,8 @@ import { tmpdir, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_REPO = 'https://github.com/weidwonder/dw-system.git';
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const SEMVER_MD_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\.md$/;
 
 // 安装器自身所在目录。npm 包（package.json 的 files 带上 dw-system/VERSION）与 git 检出里，
 // install.mjs 都与 dw-system/ 同级，所以同一条相对路径在两种形态下都成立。
@@ -156,6 +159,8 @@ const PROJECT_DOCS_DIRS = ['/docs/', '/engineering-context/'];
 const PROJECT_DOCS_MARK = '# dw-system:project-docs-in-git=';
 const WORKFLOW_MODE_START = '<!-- dw-workflow:start -->';
 const WORKFLOW_MODE_END = '<!-- dw-workflow:end -->';
+const HOOK_SCRIPT_MARKER = '# dw-system:hook:managed';
+const HOOK_JSON_MANAGED_BY = 'dw-system';
 
 // 入口文件最前面的提示块：只说一句「动手前先加载 dw-workflow」，规则本身仍在标记块与各 skill 里。
 // 与标记块是两个独立的块，起止各认各的。
@@ -221,6 +226,7 @@ function parseArgs(argv) {
     companionRepos: {},
     noCtxLink: false,
     noCodegraph: false,
+    installHooks: false,
     codegraphLocation: 'local',
     codegraphLocationExplicit: false,
     // null = 未指定：沿用 .gitignore 里已记的决定，都没有才交互询问一次。
@@ -246,6 +252,7 @@ function parseArgs(argv) {
     else if (a === '--no-agentic' || a === '--no-companions') opt.noCompanions = true;
     else if (a === '--no-ctx-link') opt.noCtxLink = true;
     else if (a === '--no-codegraph') opt.noCodegraph = true;
+    else if (a === '--install-hooks') opt.installHooks = true;
     else if (a.startsWith('--codegraph-location=')) {
       const value = a.slice('--codegraph-location='.length);
       if (value !== 'local' && value !== 'global') {
@@ -303,6 +310,7 @@ function parseArgs(argv) {
     const rejected = [];
     if (opt.docsInGitExplicit) rejected.push('--docs-in-git 只对项目级安装有意义');
     if (opt.codexConflictsExplicit) rejected.push('--codex-conflicts 只对项目级安装有意义');
+    if (opt.installHooks) rejected.push('--install-hooks 只对项目级安装有意义');
     if (opt.codegraphLocationExplicit && opt.codegraphLocation === 'local') {
       rejected.push('--codegraph-location=local 只对项目级安装有意义');
     }
@@ -340,6 +348,7 @@ ${targetLines}
 ${COMPANION_SKILLS.map(c => `                     ${c.name}（默认 ${c.repo}）`).join('\n')}
   --no-ctx-link    跳过把 skill 自带的 ctx CLI 链接成全局命令
   --no-codegraph   跳过 codegraph 的检查、安装、接线与建索引
+  --install-hooks  在目标项目安装受管 .githooks/pre-commit 与 .agents/hooks.json（调用 ctx gate；不覆盖用户自写钩子）
   --docs-in-git=<yes|no>
                    docs/ 与 engineering-context/ 是否提交进 git；不传则交互询问一次
                    （默认 yes = 随仓库提交，不写进 .gitignore），已记过决定时直接沿用、不再询问
@@ -728,28 +737,134 @@ function buildWorkflowHintBlock(skillsRoot) {
   return inner ? `${WORKFLOW_HINT_START}\n${inner}\n${WORKFLOW_HINT_END}` : null;
 }
 
+function parseSemverParts(v) {
+  const m = SEMVER_RE.exec(String(v || '').trim());
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    prerelease: m[4] ? m[4].split('.') : [],
+  };
+}
+
 function readVersionFile(file) {
   if (!fs.existsSync(file)) return null;
   const v = fs.readFileSync(file, 'utf8').trim();
-  return /^\d+\.\d+\.\d+$/.test(v) ? v : null;
+  return SEMVER_RE.test(v) ? v : null;
 }
 
 function cmpVersion(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
-  return 0;
+  const pa = parseSemverParts(a);
+  const pb = parseSemverParts(b);
+  if (!pa || !pb) return String(a).localeCompare(String(b));
+  for (const key of ['major', 'minor', 'patch']) {
+    if (pa[key] !== pb[key]) return pa[key] - pb[key];
+  }
+  const aPre = pa.prerelease;
+  const bPre = pb.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;  // 正式版 > 预发布版
+  if (bPre.length === 0) return -1;
+  const len = Math.min(aPre.length, bPre.length);
+  for (let i = 0; i < len; i++) {
+    if (aPre[i] === bPre[i]) continue;
+    const aNum = /^\d+$/.test(aPre[i]);
+    const bNum = /^\d+$/.test(bPre[i]);
+    if (aNum && bNum) return Number(aPre[i]) - Number(bPre[i]);
+    if (aNum) return -1; // SemVer 2.0: 纯数字段优先级低于非数字段
+    if (bNum) return 1;
+    return aPre[i] < bPre[i] ? -1 : 1;
+  }
+  return aPre.length - bPre.length;
 }
 
 // migrations/ 下每个 <version>.md 是"升级到该版本"的迁移指南；
-// 取 (installed, source] 区间内的全部指南，按版本升序。
+// 取 (installed, source] 区间内的全部指南，按 SemVer 2.0 升序。
 function collectMigrations(migrationsDir, fromVersion, toVersion) {
   if (!fs.existsSync(migrationsDir)) return [];
   return fs.readdirSync(migrationsDir)
-    .filter(f => /^\d+\.\d+\.\d+\.md$/.test(f))
+    .filter(f => SEMVER_MD_RE.test(f))
     .map(f => ({ version: f.slice(0, -3), file: path.join(migrationsDir, f) }))
     .filter(m => cmpVersion(m.version, fromVersion) > 0 && cmpVersion(m.version, toVersion) <= 0)
     .sort((x, y) => cmpVersion(x.version, y.version));
+}
+
+function managedPreCommitContent() {
+  return `#!/usr/bin/env sh
+${HOOK_SCRIPT_MARKER}
+# 由 dw-system 安装器生成（幂等受管）。优先调用项目内安装的 ctx，避免命中旧版全局 ctx。
+if [ -f ".agents/skills/dw-code-facts/scripts/ctx/src/cli.js" ]; then
+  exec node ".agents/skills/dw-code-facts/scripts/ctx/src/cli.js" gate --staged
+fi
+if command -v ctx >/dev/null 2>&1; then
+  exec ctx gate --staged
+fi
+echo "⚠ dw-system pre-commit: 未找到本地 cli.js 或全局 ctx，已跳过机械闸检查" >&2
+exit 0
+`;
+}
+
+function managedAgentsHooksJson() {
+  return JSON.stringify({
+    managedBy: HOOK_JSON_MANAGED_BY,
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: '*',
+          command: 'node .agents/skills/dw-code-facts/scripts/ctx/src/cli.js gate --hook-stdin',
+        },
+      ],
+    },
+  }, null, 2) + '\n';
+}
+
+// 为目标项目安装受管 Git pre-commit 与 .agents/hooks.json；遇到未受管用户文件绝不覆盖。
+function installProjectHooks(target) {
+  const hookDir = path.join(target, '.githooks');
+  const preCommitPath = path.join(hookDir, 'pre-commit');
+  const existingPreCommit = readTextIfExists(preCommitPath);
+  if (existingPreCommit && !existingPreCommit.includes(HOOK_SCRIPT_MARKER)) {
+    console.log(`⚠ 跳过 .githooks/pre-commit：已存在未受管的用户钩子（绝不覆写）。可手动追加：ctx gate --staged`);
+  } else {
+    fs.mkdirSync(hookDir, { recursive: true });
+    fs.writeFileSync(preCommitPath, managedPreCommitContent(), 'utf8');
+    try { fs.chmodSync(preCommitPath, 0o755); } catch {}
+    console.log('✓ 已写入受管 .githooks/pre-commit（调用 ctx gate --staged）');
+  }
+
+  // 若目标为 Git 仓库，仅在未设置 core.hooksPath 或已是 .githooks 时启用，绝不覆盖用户自定义路径。
+  const isGit = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: target, encoding: 'utf8', windowsHide: true });
+  if (isGit.status === 0 && (isGit.stdout || '').trim() === 'true') {
+    const cur = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: target, encoding: 'utf8', windowsHide: true });
+    const curVal = cur.status === 0 ? (cur.stdout || '').trim() : '';
+    if (curVal && curVal !== '.githooks') {
+      console.log(`⚠ 跳过设置 git core.hooksPath：仓库已自定义为「${curVal}」（绝不覆写）。请在该目录 pre-commit 中调用 ctx gate --staged`);
+    } else if (!curVal) {
+      const setRes = spawnSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], { cwd: target, encoding: 'utf8', windowsHide: true });
+      if (setRes.status === 0) console.log('✓ 已设置仓库本地 git config core.hooksPath = .githooks');
+      else console.log('⚠ 设置 git core.hooksPath 失败，请手动执行：git config core.hooksPath .githooks');
+    }
+  }
+
+  const agentsHooksPath = path.join(target, '.agents', 'hooks.json');
+  const existingHooksJson = readTextIfExists(agentsHooksPath);
+  let canWriteHooksJson = !existingHooksJson;
+  if (existingHooksJson) {
+    try {
+      const parsed = JSON.parse(existingHooksJson);
+      canWriteHooksJson = parsed && parsed.managedBy === HOOK_JSON_MANAGED_BY;
+    } catch {
+      canWriteHooksJson = false;
+    }
+  }
+  if (!canWriteHooksJson) {
+    console.log('⚠ 跳过 .agents/hooks.json：已存在未受管的用户钩子配置（绝不覆写）。可手动挂接：node .agents/skills/dw-code-facts/scripts/ctx/src/cli.js gate --hook-stdin');
+  } else {
+    fs.mkdirSync(path.dirname(agentsHooksPath), { recursive: true });
+    fs.writeFileSync(agentsHooksPath, managedAgentsHooksJson(), 'utf8');
+    console.log('✓ 已写入受管 .agents/hooks.json（PreToolUse 调用 ctx gate --hook-stdin）');
+  }
 }
 
 function printVersionNotes({ installedVersion, sourceVersion, migrations, isUpgrade, isDowngrade }) {
@@ -1826,6 +1941,9 @@ async function main() {
     console.log(`       ${CODEGRAPH.indexDir}/ 不存在时 codegraph init 建索引（大仓库需要几分钟）；已存在则跳过`);
     console.log('       任何一步失败只降级为警告，不影响上面的 skill 安装');
   }
+  if (opt.installHooks) {
+    console.log('  7) 安装受管确定性钩子（--install-hooks）：.githooks/pre-commit 与 .agents/hooks.json（调用 ctx gate；不覆盖用户自写钩子）');
+  }
   if (residue.length) {
     console.log(`\n  旧版残留清理（${LEGACY.systemName} → dw-system）：`);
     for (const item of residue) console.log(`       - ${item.label}`);
@@ -2031,6 +2149,11 @@ async function main() {
 
   // 5) codegraph：保持最新 + 接线 + 建索引；同样失败只警告
   syncCodegraph(opt, target);
+
+  // 6) 可选确定性机械钩子：显式 --install-hooks 时安装受管 .githooks/pre-commit 与 .agents/hooks.json
+  if (opt.installHooks) {
+    installProjectHooks(target);
+  }
 
   console.log('\n完成。下一步：');
   console.log('  · 重启 Antigravity / Codex 等工具（或在本项目重新打开），项目级配置/指令才会进入新会话。');

@@ -128,6 +128,8 @@ The cost is honest: the first few tasks on an existing codebase take a little lo
 | `ctx lint-cards` | Card health check: fixed sections, size budget, resolvable cites and four more rules; existing violations go into a shrink-only baseline |
 | `ctx search-semantic "<q>"` | Semantic fallback when discover misses (local vector similarity) |
 | `ctx probe` | Run the Frozen Probe Set anti-rot gate (self-check + ratchet + decay report) |
+| `ctx gate` | Deterministic mechanical gate: blocks direct edits on main/master, unauthorized `tests/holdout/` edits, tracked `.tmp/` or `secrets/`, entry hardcoded paths, fresh card lint errors, and warns on orphan active docs / oversized files (`--staged`, `--strict`, `--hook-stdin`, `--json`) |
+| `ctx gc` | Read-only continuous entropy audit: scans duplicate core functions, oversized files, card lint issues & empty probe sets, expired replacement ledgers, doc drift, and entry hygiene (exits 0) |
 
 Full reference: [`dw-system/skills/dw-code-facts/scripts/ctx/README.md`](dw-system/skills/dw-code-facts/scripts/ctx/README.md) (in Chinese).
 
@@ -176,6 +178,7 @@ By default the installer fetches the tag matching its own `dw-system/VERSION`, s
 | `--docs-in-git=yes\|no` | Whether `docs/` and `engineering-context/` are committed to git (asked once otherwise; default `yes`) |
 | `--no-companions` | Skip installing the companion skills `agentic-principle` and `skill-principle` |
 | `--no-ctx-link` | Don't link `ctx` as a global command |
+| `--install-hooks` | Install managed `.githooks/pre-commit` and `.agents/hooks.json` invoking `ctx gate` (never overwrites user-authored hooks; project-only) |
 | `--no-codegraph` / `--codegraph-location=global` | Skip codegraph entirely / wire it for every project instead of just this one |
 
 **What the installer changes in your project** — every step, the conflicting Codex skill (`superpowers@openai-api-curated`) it guards against for this project only, global multi-harness installs, notes for Antigravity and Codex users, and how to undo it — is in [INSTALL.md](./INSTALL.md).

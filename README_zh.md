@@ -128,6 +128,8 @@ npx --yes git+https://github.com/weidwonder/dw-system.git .
 | `ctx lint-cards` | 卡片体检：固定小节、体积、cite 能否解析等七条规则；存量违规记入只减不增的基线 |
 | `ctx search-semantic "<q>"` | discover 未命中时的语义兜底（本地向量相似） |
 | `ctx probe` | 跑 Frozen Probe Set 防腐门禁（自检 + 棘轮 + 衰减） |
+| `ctx gate` | 确定性机械闸：拦主工作树主分支直改、`tests/holdout/` 篡改、`.tmp/` 与 `secrets/` 入库、入口硬编码路径与卡片新增违规（支持 `--staged` / `--strict` / `--hook-stdin` / `--json`） |
+| `ctx gc` | 纯只读持续熵减体检：扫描重复核心函数、超大单体文件、卡片违规与空壳探针、过期替换清单、文档漂移与入口卫生，输出前 N 项清理清单 |
 
 完整说明：[`dw-system/skills/dw-code-facts/scripts/ctx/README.md`](dw-system/skills/dw-code-facts/scripts/ctx/README.md)。
 
@@ -176,6 +178,7 @@ npx --yes git+https://github.com/weidwonder/dw-system.git --help
 | `--docs-in-git=yes\|no` | `docs/` 与 `engineering-context/` 是否提交进 git（不传则问一次，默认 `yes`） |
 | `--no-companions` | 跳过伴生 skill `agentic-principle` 与 `skill-principle` 的安装 |
 | `--no-ctx-link` | 不把 `ctx` 链接成全局命令 |
+| `--install-hooks` | 安装受管 `.githooks/pre-commit` 与 `.agents/hooks.json` 调用 `ctx gate`（不覆盖用户自写钩子；仅项目级安装可用） |
 | `--no-codegraph` / `--codegraph-location=global` | 整段跳过 codegraph / 接线到所有项目而不只是本项目 |
 
 **安装器会对你的项目做什么**——每一步动作、只在本项目约束的 Codex 冲突技能（`superpowers@openai-api-curated`）、全局多工具安装的行为、Antigravity 与 Codex 用户须知、如何撤销——见 [INSTALL_zh.md](./INSTALL_zh.md)。

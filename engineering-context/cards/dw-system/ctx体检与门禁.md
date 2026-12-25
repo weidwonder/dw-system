@@ -1,7 +1,7 @@
 # 业务域卡 — dw-system › ctx体检与门禁
 
 ## 职责
-`ctx` 的两条把关命令：`lint-cards` 体检卡片体例与 cite、`probe` 跑 Frozen Probe Set 防腐门禁。查询侧（读取层、discover / get-card / 语义兜底）在 `cards/dw-system/ctx命令行.md`。
+`ctx` 的四条把关与体检命令：`lint-cards` 体检卡片体例与 cite、`probe` 跑 Frozen Probe Set 防腐门禁、`gate` 跑零依赖确定性机械闸、`gc` 跑纯只读持续熵减体检。查询侧（读取层、discover / get-card / 语义兜底）在 `cards/dw-system/ctx命令行.md`。
 
 ## 权威实现与对外接口
 
@@ -19,6 +19,8 @@
 | probe 自检与判级 | `dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#selfCheck`、`dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#evaluateGate` | 真跑前植入必错样本，抓不到判 `GATE-BROKEN`，自检先于 `NO-PROBE` 判定。棘轮双向：基线外新增失败 RED、失败全在基线内 AMBER、基线里已不再失败的编号同样 RED；blocking 零容忍；加权通过率低于地板 RED。退出码：GREEN / AMBER → 0，其余 → 1。 |
 | probe 的入口与模块路径 | `dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#entryDocs`、`dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#modulePathCandidates` | 入口文档是项目根 `README*.md` 与 `docs/index.md`，真相源 ≤2 跳可达（`dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#reachTruthSource`）。模块路径只从反引号片段与相对链接里抽，判据是白名单（`dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#PATH_EXT`）；抽不到任何路径判失败。 |
 | 通过率历史 | `dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js#writeHistory` | 写 `engineering-context/.index/`，是机器状态，由 init 生成的 `.gitignore` 忽略；`--minimal` 也 MUST 生成它。 |
+| 确定性机械闸 | `dw-system/skills/dw-code-facts/scripts/ctx/src/gate.js#runGate`、`dw-system/skills/dw-code-facts/scripts/ctx/src/gate.js#evaluateHookStdin` | 零依赖检查主工作树主分支直改、`tests/holdout/` 篡改（`DW_ALLOW_HOLDOUT_EDIT=1` 放行）、`.tmp/` 与 `secrets/` 入库、CHANGELOG、入口硬编码路径、复用 `lint-cards` 新增违规、孤儿 `active` 文档与超大文件；`--hook-stdin` 输出 `allow/block` JSON，畸形输入安全降级放行。 |
+| 纯只读熵减体检 | `dw-system/skills/dw-code-facts/scripts/ctx/src/gc.js#runGc` | 恒纯只读退出 0：扫描重复顶级函数、超大文件、卡片与空壳 `probe-set.md`、过期替换清单、文档漂移与入口卫生，按严重度排序并 `--top` 截断。 |
 
 ## 陷阱项
 
@@ -33,7 +35,7 @@
 - 域名取成另一个域名的前缀（较短者 ≥4 个字符）— `domain-dup` 判红；两个这样的域名也让人分不清一条事实该进哪张卡。
 
 ## 测试入口
-在仓库根跑 `node --test test/ctx-domain-cards.test.mjs test/ctx-dependency-cards.test.mjs test/ctx-probe.test.mjs`：域卡读取与 `lint-cards` 七条规则、基线三态、`authority-unique` 在第一份；依赖仓事实卡的六条体检规则与 cite 豁免的成对样本在第二份；探针题型与判级在第三份。
+在仓库根跑 `node --test test/ctx-*.test.mjs`：`test/ctx-domain-cards.test.mjs`、`test/ctx-dependency-cards.test.mjs`、`test/ctx-probe.test.mjs` 与 `test/ctx-gate-gc.test.mjs`。
 
 ## 确认
-2026-09-22｜来源：`dw-system/skills/dw-code-facts/scripts/ctx/src/lint.js` 全文、`dw-system/skills/dw-code-facts/scripts/ctx/src/probe.js` 的 `answerProbe` / `selfCheck` / `evaluateGate` / `checkAuthorityUnique` / `entryDocs`、`dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js` 的 `lint-cards` 与 `probe` 分支，`dw-system/skills/dw-code-facts/scripts/ctx/README.md` 的 §lint-cards 与 §probe
+2026-12-25｜来源：`dw-system/skills/dw-code-facts/scripts/ctx/src/{lint.js,probe.js,gate.js,gc.js,cli.js}`、`dw-system/skills/dw-code-facts/scripts/ctx/README.md` 与 `test/ctx-gate-gc.test.mjs`
