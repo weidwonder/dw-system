@@ -422,6 +422,40 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     assert.equal(blockMainTouch.decision, 'block', '主工作树主分支 touch 源码命令必须拦截');
     assert.match(blockMainTouch.reason, /worktree-gate/);
 
+    // Codex R3 #01/#11：mkdir、cd && touch、只读 grep install、cp 到 .tmp
+    const blockMkdirHoldout = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'mkdir tests/holdout/new' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(blockMkdirHoldout.decision, 'block', 'mkdir tests/holdout/new 必须拦截');
+    assert.match(blockMkdirHoldout.reason, /holdout-guard/);
+
+    const blockCdTouchHoldout = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && touch holdout/x' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(blockCdTouchHoldout.decision, 'block', 'cd tests && touch holdout/x 必须跨 cd 拦截');
+    assert.match(blockCdTouchHoldout.reason, /holdout-guard/);
+
+    const blockMainMkdir = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'mkdir src/newdir' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(blockMainMkdir.decision, 'block', '主分支 mkdir src/newdir 必须拦截');
+    assert.match(blockMainMkdir.reason, /worktree-gate/);
+
+    const allowGrepInstall = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'grep install install.mjs' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(allowGrepInstall.decision, 'allow', '只读 grep install install.mjs 不应被误拦');
+
+    const allowCpToTmp = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cp README.md .tmp/task/a' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(allowCpToTmp.decision, 'allow', 'cp 仅复制到 .tmp/ 不应把源文件误判为写目标');
+
     const allowMainTmpRedir = evaluateHookStdin(
       JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ok > .tmp/task1/note.txt' } }),
       { projectRoot: dir, env: {} },
@@ -434,8 +468,16 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     );
     assert.equal(allowCmd.decision, 'allow');
 
-    // 4. 特性 worktree 内的文件符号链接指向主工作树源码或盲测目录 -> 必须沿真实目标拦截
+    // Codex R3 #04：PreToolUse 遇 git ENOENT 必须阻断而非静默放行
+    const brokenHookGit = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'write_file', tool_input: { Path: path.join(dir, 'src', 'app.ts') } }),
+      { projectRoot: dir, env: { PATH: '', Path: '' } },
+    );
+    assert.equal(brokenHookGit.decision, 'block', 'PreToolUse 遇 git 探测异常必须阻断');
+
+    // 4. 特性 worktree 内的文件符号链接（指向主工作树源码）与目录符号链接（指向 tests/holdout 下尚不存在的新文件）-> 必须沿真实目标拦截
     const aliasToMain = path.join(wtDir, 'src', 'alias-main.ts');
+    const aliasDirHoldout = path.join(wtDir, 'alias-holdout');
     try {
       fs.symlinkSync(path.join(dir, 'src', 'app.ts'), aliasToMain);
       const symBlock = evaluateHookStdin(
@@ -444,6 +486,15 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
       );
       assert.equal(symBlock.decision, 'block', '特性 worktree 内的软链穿透主工作树必须拦截');
       assert.match(symBlock.reason, /worktree-gate/);
+
+      fs.mkdirSync(path.join(wtDir, 'tests', 'holdout'), { recursive: true });
+      fs.symlinkSync(path.join(wtDir, 'tests', 'holdout'), aliasDirHoldout);
+      const dirSymBlock = evaluateHookStdin(
+        JSON.stringify({ tool_name: 'write_file', tool_input: { Path: path.join(aliasDirHoldout, 'new-blind.test.js') } }),
+        { projectRoot: wtDir, env: {} },
+      );
+      assert.equal(dirSymBlock.decision, 'block', '目录符号链接指向 tests/holdout 下的新文件必须拦截');
+      assert.match(dirSymBlock.reason, /holdout-guard/);
     } catch (err) {
       if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;
     }
@@ -502,14 +553,30 @@ test('ctx gate：子目录坐标一致、源码删改触发卡片断链、暂存
     fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '# CHANGELOG\n\n## 未发布说明\n\n- 错标题\n', 'utf8');
     git(dir, ['add', 'src/app.ts', 'docs/spec/2026-12-25-new.md', 'CHANGELOG.md']);
 
-    // 从子目录 src/ 运行 ctx gate --staged --strict，验证坐标统一且四项全部精准命中
-    const subRes = runGate(null, { projectRoot: path.join(dir, 'src'), staged: true, strict: true });
+    // 从子目录 src/ 运行真实 CLI `ctx gate --staged --strict --json`（验证未显式传 --dir 时仍按仓库根定位卡片与索引）
+    const subCli = runCli(path.join(dir, 'src'), ['gate', '--staged', '--strict', '--json']);
+    assert.equal(subCli.status, 1, subCli.stderr || subCli.stdout);
+    const subRes = JSON.parse(subCli.stdout);
     assert.equal(subRes.ok, false);
-    assert.ok(subRes.findings.some((f) => f.rule === 'cards-lint' && f.severity === 'error'), '仅改源码导致卡片 cite 断链必须在 staged 下拦停');
+    assert.ok(subRes.findings.some((f) => f.rule === 'cards-lint' && f.severity === 'error'), '子目录真实 CLI 仅改源码致 cite 断链必须在 staged 下拦停');
     assert.ok(subRes.findings.some((f) => f.rule === 'doc-index' && f.severity === 'warning'), 'staged 新增未登记 active 文档必须报 doc-index');
     assert.ok(subRes.findings.some((f) => f.rule === 'changelog-check' && f.target === 'CHANGELOG.md'), '错误标题 `## 未发布说明` 必须报 changelog-check');
 
+    // 仅暂存删除 docs/index.md 而保留 active 文档时也必须报 doc-index（Codex R3 #08）
+    git(dir, ['reset', '--hard', 'HEAD']);
+    fs.mkdirSync(path.join(dir, 'docs', 'spec'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs', 'spec', '2026-12-25-keep.md'), '---\nlifecycle: active\n---\n# Keep\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'docs', 'index.md'), '# Index\n- **[Keep](spec/2026-12-25-keep.md)**\n', 'utf8');
+    git(dir, ['add', 'docs']);
+    git(dir, ['commit', '-m', 'add active doc and index']);
+    git(dir, ['rm', 'docs/index.md']);
+    const delIdx = runGate(null, { projectRoot: dir, staged: true, strict: true });
+    assert.equal(delIdx.ok, false);
+    assert.ok(delIdx.findings.some((f) => f.rule === 'doc-index'), '暂存删除 docs/index.md 留下孤儿 active 文档必须报 doc-index');
+
     // 工作区模式下错误标题 CHANGELOG 也必须报 changelog-check 且 --strict 退出 1
+    git(dir, ['reset', '--hard', 'HEAD']);
+    fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '# CHANGELOG\n\n## 未发布说明\n\n- 错标题\n', 'utf8');
     const repoStrict = runCli(dir, ['gate', '--strict']);
     assert.equal(repoStrict.status, 1);
     assert.match(repoStrict.stdout, /changelog-check/);
@@ -520,10 +587,14 @@ test('ctx gate：子目录坐标一致、源码删改触发卡片断链、暂存
     const delSrc = runGate(null, { projectRoot: dir, staged: true });
     assert.ok(delSrc.findings.some((f) => f.rule === 'changelog-check'), '仅删除源码文件也应触发 changelog-check');
 
-    // Git 不可用（PATH 为空导致 ENOENT）时 MUST 阻断而非静默放行
+    // Git 不可用（PATH 为空导致 ENOENT）与无效 GIT_DIR 配置时均 MUST 阻断而非静默放行
     const brokenGit = runGate(null, { projectRoot: dir, staged: true, env: { PATH: '', Path: '' } });
     assert.equal(brokenGit.ok, false, 'git 不可用时 MUST 阻断，不得静默放行');
     assert.ok(brokenGit.findings.some((f) => f.severity === 'error'));
+
+    const badGitDir = runGate(null, { projectRoot: dir, staged: true, env: { GIT_DIR: path.join(dir, 'nonexistent-git-dir') } });
+    assert.equal(badGitDir.ok, false, '无效 GIT_DIR 配置 MUST 阻断，不得降级为非 Git 目录');
+    assert.ok(badGitDir.findings.some((f) => f.severity === 'error'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -553,11 +624,11 @@ test('ctx gc：cards-health 检出、归档索引第 3 列与已核销替换清�
         'last_confirmed: 2026-12-25',
         '---',
         '### 8.2 替换清单',
-        '| 被取代物 | 类型 | 取代者 | 处置 | 保留理由 + 到期日 | 核销 |',
+        '| 被取代物 | 类型 | 取代者 | 处置 | 保留期限 | 核销 |',
         '|---|---|---|---|---|---|',
         '| `oldA` | 函数 | `newA` | **删除** | 原保留项 | — |',
         '| `oldB` | 函数 | `newB` | 保留 | 兼容期至 2026-01-01 | ✅ 已核销 |',
-        '| `oldC` | 函数 | `newC` | 保留 | 2025-01-01 开始兼容，到期日 2027-06-01 | — |',
+        '| `oldC` | 函数 | `newC` | 保留 | 2025-01-01 至 2027-06-01 | — |',
         '',
         '### 8.3 其他表',
         '| 被取代物 | 类型 | 取代者 | 处置 | 保留理由 |',

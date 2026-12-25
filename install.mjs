@@ -847,8 +847,9 @@ function inspectExistingPath(p) {
 }
 
 /** 逐级校验目标父目录链路：禁止穿越符号链接或非目录节点在仓库外落盘。 */
-function ensureSafeHookDir(target, relSegments) {
+function ensureSafeHookDir(target, relSegments, { create = true } = {}) {
   const targetReal = fs.realpathSync(target).replace(/\\/g, '/').replace(/\/+$/, '');
+  const cmpTarget = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
   let cur = target;
   for (const seg of relSegments) {
     cur = path.join(cur, seg);
@@ -856,12 +857,18 @@ function ensureSafeHookDir(target, relSegments) {
     if (st.error) return { ok: false, reason: `目录不可访问（${st.error}）` };
     if (st.exists) {
       if (st.isSymlink || !st.isDirectory) return { ok: false, reason: `${relSegments.join('/')} 是符号链接或非目录（绝不穿越写入）` };
-    } else {
+      const curReal = fs.realpathSync(cur).replace(/\\/g, '/').replace(/\/+$/, '');
+      const cmpCur = process.platform === 'win32' ? curReal.toLowerCase() : curReal;
+      if (cmpCur !== cmpTarget && !cmpCur.startsWith(`${cmpTarget}/`)) {
+        return { ok: false, reason: '解析后真实目录位于目标项目之外' };
+      }
+    } else if (create) {
       fs.mkdirSync(cur);
+    } else {
+      return { ok: true, dir: cur };
     }
   }
   const curReal = fs.realpathSync(cur).replace(/\\/g, '/').replace(/\/+$/, '');
-  const cmpTarget = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
   const cmpCur = process.platform === 'win32' ? curReal.toLowerCase() : curReal;
   if (cmpCur !== cmpTarget && !cmpCur.startsWith(`${cmpTarget}/`)) {
     return { ok: false, reason: '解析后真实目录位于目标项目之外' };
@@ -870,47 +877,70 @@ function ensureSafeHookDir(target, relSegments) {
 }
 
 /**
- * 安全写入受管钩子文件：
- * - 缺失时用 `wx` 排他创建，防止并发进程刚建好的用户钩子被截断；
- * - 更新受管文件时写同目录临时文件 + 再次校验目标身份未变后原子 rename 替换。
+ * 安全写入受管钩子文件（全程基于已打开 fd 操作，杜绝 TOCTOU 与路径替换竞态）：
+ * - 缺失时用 `O_CREAT | O_EXCL | O_WRONLY` 排他创建，防止并发用户钩子被截断；
+ * - 更新已有受管文件时用 `O_RDWR | O_NOFOLLOW` 直接打开原文件 fd、按 fd 校验普通文件与受管标记后原地更新并用 `fchmodSync` 赋权。
  */
 function writeManagedHookFile(filePath, content, isManagedFn, executable = false) {
   const st = inspectExistingPath(filePath);
   if (st.error) return { status: 'skip', reason: `无法检查原文件（${st.error}）` };
+  const mode = executable ? 0o755 : 0o644;
+
   if (!st.exists) {
+    let fd;
     try {
-      fs.writeFileSync(filePath, content, { encoding: 'utf8', flag: 'wx', mode: executable ? 0o755 : 0o644 });
+      fd = fs.openSync(filePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, mode);
+      fs.writeFileSync(fd, content, 'utf8');
+      if (executable && process.platform !== 'win32') {
+        try {
+          fs.fchmodSync(fd, 0o755);
+        } catch (err) {
+          return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
+        }
+      }
     } catch (err) {
       if (err && err.code === 'EEXIST') return { status: 'skip', reason: '写入时并发出现已存在文件（绝不覆盖）' };
       throw err;
+    } finally {
+      if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
     }
   } else {
     if (st.isSymlink || !st.isFile) return { status: 'skip', reason: '已存在符号链接或非普通文件（绝不覆写）' };
-    let oldContent;
-    try { oldContent = fs.readFileSync(filePath, 'utf8'); } catch (err) {
-      return { status: 'skip', reason: `无法读取原文件（${err.code || err.message}）` };
-    }
-    if (!isManagedFn(oldContent)) return { status: 'skip', reason: '已存在未受管文件（绝不覆写）' };
-
-    const tmpFile = path.join(path.dirname(filePath), `.dw-hook-${process.pid}-${Date.now()}.tmp`);
+    let fd;
     try {
-      fs.writeFileSync(tmpFile, content, { encoding: 'utf8', flag: 'wx', mode: executable ? 0o755 : 0o644 });
-      const recheck = inspectExistingPath(filePath);
-      if (recheck.error || recheck.isSymlink || !recheck.isFile || !isManagedFn(fs.readFileSync(filePath, 'utf8'))) {
-        return { status: 'skip', reason: '更新前目标文件已变更为未受管文件（绝不覆写）' };
+      const openFlags = fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW || 0);
+      fd = fs.openSync(filePath, openFlags);
+      const fdStat = fs.fstatSync(fd);
+      if (!fdStat.isFile()) return { status: 'skip', reason: '目标句柄不是普通文件（绝不覆写）' };
+      const oldContent = fs.readFileSync(fd, 'utf8');
+      if (!isManagedFn(oldContent)) return { status: 'skip', reason: '已存在未受管文件（绝不覆写）' };
+      if (oldContent !== content) {
+        fs.ftruncateSync(fd, 0);
+        const buf = Buffer.from(content, 'utf8');
+        fs.writeSync(fd, buf, 0, buf.length, 0);
       }
-      fs.renameSync(tmpFile, filePath);
+      if (executable && process.platform !== 'win32') {
+        try {
+          fs.fchmodSync(fd, 0o755);
+        } catch (err) {
+          return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
+        }
+      }
+    } catch (err) {
+      if (err && (err.code === 'ELOOP' || err.code === 'EMLINK')) {
+        return { status: 'skip', reason: '目标已变为符号链接（绝不覆写）' };
+      }
+      return { status: 'skip', reason: `无法安全打开原文件（${err.code || err.message}）` };
     } finally {
-      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+      if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
     }
   }
 
   if (executable && process.platform !== 'win32') {
     try {
-      fs.chmodSync(filePath, 0o755);
       fs.accessSync(filePath, fs.constants.X_OK);
     } catch (err) {
-      return { status: 'chmod-failed', reason: `无法赋予可执行权限（${err.code || err.message}）` };
+      return { status: 'chmod-failed', reason: `脚本不可执行（${err.code || err.message}）` };
     }
   }
   return { status: 'written' };
@@ -955,23 +985,36 @@ function installProjectHooks(target) {
     if (!sameRoot) {
       console.log('⚠ 跳过设置 git core.hooksPath：安装目标不是 Git 工作树根目录，请在仓库根手动接入 .githooks/pre-commit');
     } else {
-      // 检查实际生效的 core.hooksPath（含 global/system/local）
+      // 检查实际生效的 core.hooksPath（含 global/system/local）；仅 status===1 才确认未配置，其他非零视为查询失败
       const eff = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: target, encoding: 'utf8', windowsHide: true });
+      const effQueryFailed = Boolean(eff.error) || (eff.status !== 0 && eff.status !== 1);
       const effVal = eff.status === 0 ? (eff.stdout || '').trim() : '';
-      // 用 `--git-path hooks` 解析 Git 实际公共 hooks 目录（在 linked worktree 下同样指向公共 .git/hooks，避免漏检现役钩子）
+      // 用 `--git-path hooks` 解析 Git 实际公共 hooks 目录（在 linked worktree 下同样指向公共 .git/hooks，失败时拒绝静默修改配置）
       const hooksPathRes = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: target, encoding: 'utf8', windowsHide: true });
-      const defaultHooksDir = hooksPathRes.status === 0 ? path.resolve(target, (hooksPathRes.stdout || '').trim()) : null;
-      const existingNativeHooks = defaultHooksDir && fs.existsSync(defaultHooksDir)
-        ? fs.readdirSync(defaultHooksDir).filter(f => !f.endsWith('.sample') && !f.startsWith('.'))
-        : [];
-      if (effVal && effVal !== '.githooks') {
-        console.log(`⚠ 跳过设置 git core.hooksPath：已有生效配置「${effVal}」（绝不覆写）。请在该目录 pre-commit 中调用 ctx gate --staged`);
-      } else if (!effVal && existingNativeHooks.length > 0) {
-        console.log(`⚠ 跳过设置 git core.hooksPath：默认 .git/hooks/ 已存在现役钩子（${existingNativeHooks.join('、')}），避免将其失效；请手动集成 ctx gate --staged`);
-      } else if (!effVal) {
-        const setRes = spawnSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], { cwd: target, encoding: 'utf8', windowsHide: true });
-        if (setRes.status === 0) console.log('✓ 已设置仓库本地 git config core.hooksPath = .githooks（将 .githooks/pre-commit 入库后，所有 linked worktree 同步生效）');
-        else console.log('⚠ 设置 git core.hooksPath 失败，请手动执行：git config core.hooksPath .githooks');
+      const hooksPathRaw = hooksPathRes.status === 0 && !hooksPathRes.error ? (hooksPathRes.stdout || '').trim() : '';
+      if (effQueryFailed || !hooksPathRaw) {
+        console.log('⚠ 跳过设置 git core.hooksPath：无法确认当前 core.hooksPath 或公共 hooks 目录状态，请手动检查后配置');
+      } else {
+        const defaultHooksDir = path.resolve(target, hooksPathRaw);
+        let existingNativeHooks = null;
+        try {
+          existingNativeHooks = fs.existsSync(defaultHooksDir)
+            ? fs.readdirSync(defaultHooksDir).filter(f => !f.endsWith('.sample') && !f.startsWith('.'))
+            : [];
+        } catch {
+          existingNativeHooks = null;
+        }
+        if (existingNativeHooks === null) {
+          console.log('⚠ 跳过设置 git core.hooksPath：无法读取公共 hooks 目录，避免覆盖现役原生钩子');
+        } else if (effVal && effVal !== '.githooks') {
+          console.log(`⚠ 跳过设置 git core.hooksPath：已有生效配置「${effVal}」（绝不覆写）。请在该目录 pre-commit 中调用 ctx gate --staged`);
+        } else if (!effVal && existingNativeHooks.length > 0) {
+          console.log(`⚠ 跳过设置 git core.hooksPath：默认 .git/hooks/ 已存在现役钩子（${existingNativeHooks.join('、')}），避免将其失效；请手动集成 ctx gate --staged`);
+        } else if (!effVal) {
+          const setRes = spawnSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], { cwd: target, encoding: 'utf8', windowsHide: true });
+          if (setRes.status === 0) console.log('✓ 已设置仓库本地 git config core.hooksPath = .githooks（将 .githooks/pre-commit 入库后，所有 linked worktree 同步生效）');
+          else console.log('⚠ 设置 git core.hooksPath 失败，请手动执行：git config core.hooksPath .githooks');
+        }
       }
     }
   }
@@ -1953,6 +1996,11 @@ async function main() {
     const { skillsRoot, skills, pkgRoot } = source;
 
   const skillsDestDir = path.join(target, '.agents', 'skills');
+  // 在任何目标读取/删除/复制前统一校验 .agents 与 .agents/skills 目录链，防止穿越仓外符号链接误删或落盘
+  const skillsDirGuard = ensureSafeHookDir(target, ['.agents', 'skills'], { create: false });
+  if (!skillsDirGuard.ok) {
+    throw new Error(`安装中止：拒绝通过不受信任的目录链接写入 .agents/skills（${skillsDirGuard.reason}）`);
+  }
 
   // 版本与迁移：源版本来自 dw-system/VERSION；已装版本来自目标 stamp，
   // 无 stamp 但已存在源同名 skill 的旧安装按 LEGACY_VERSION 处理；全新安装无需迁移。

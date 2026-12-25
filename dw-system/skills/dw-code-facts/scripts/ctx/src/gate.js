@@ -36,11 +36,17 @@ const READONLY_TOOLS = new Set([
   'read_file', 'read', 'view_file', 'view_file_outline', 'view_code_item',
   'grep', 'grep_search', 'glob', 'find_by_name', 'list_dir', 'ls', 'search',
 ]);
-const SHELL_WRITE_HINT_RE = /(?:>>?\s*|\b(?:rm|mv|cp|tee|truncate|touch|install|chmod|chown|unlink)\b|\bsed\s+-i|\bperl\s+-i|\bgit\s+(?:rm|mv|checkout|restore)\b)/i;
+const WRITE_VERBS_ALL_ARGS = new Set(['mkdir', 'touch', 'rm', 'unlink', 'truncate', 'chmod', 'chown', 'tee', 'mv', 'rmdir']);
+const WRITE_VERBS_DEST_ONLY = new Set(['cp', 'install']);
+const GIT_MUTATING_SUBS = new Set(['rm', 'mv', 'checkout', 'restore', 'apply']);
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
+function buildExecEnv(env) {
+  return env === process.env ? process.env : { ...process.env, ...env };
+}
+
 function gitRaw(cwd, args, env = process.env) {
-  const execEnv = env === process.env ? process.env : { ...process.env, ...env };
+  const execEnv = buildExecEnv(env);
   const r = spawnSync('git', args, {
     cwd,
     env: execEnv,
@@ -63,6 +69,25 @@ function realOrResolve(p) {
   } catch {
     return path.resolve(p);
   }
+}
+
+/**
+ * 向上查找磁盘上最近已存在节点的**词法路径**（不提前 realpath），
+ * 以便调用方用词法祖先切出剩余路径后再拼到真实祖先，防止目录符号链接被相对路径折回原名。
+ */
+function nearestExistingLexical(targetPath) {
+  let cur = path.resolve(targetPath);
+  for (let i = 0; i < 64; i++) {
+    try {
+      fs.lstatSync(cur);
+      return cur;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return null;
+      cur = parent;
+    }
+  }
+  return null;
 }
 
 function nearestExistingDir(targetPath) {
@@ -88,20 +113,39 @@ function nearestExistingDir(targetPath) {
   return null;
 }
 
+/** 向上检测是否存在 `.git` 文件或目录，用来区分“真不在仓库内”与“仓库元数据损坏/无效 GIT_DIR”。 */
+function hasGitMarkerUpward(dir) {
+  let cur = path.resolve(dir);
+  for (let i = 0; i < 64; i++) {
+    try {
+      fs.lstatSync(path.join(cur, '.git'));
+      return true;
+    } catch {}
+    const parent = path.dirname(cur);
+    if (parent === cur) return false;
+    cur = parent;
+  }
+  return false;
+}
+
 /**
  * 探测目录所属 Git 工作树上下文；显式区分：
  * - `git`：处于合法 Git 工作树
- * - `not-git`：确认不在 Git 仓库内（允许优雅降级跳过 Git 规则）
- * - `error`：git 命令不可用、权限失败或仓库损坏（绝不静默放行）
+ * - `not-git`：确认不在 Git 仓库内（且无显式 GIT_DIR/GIT_WORK_TREE 与祖先 .git 元数据）
+ * - `error`：git 命令不可用、权限失败、无效 GIT_DIR 或仓库损坏（绝不静默放行）
  */
 function getGitContext(dir, env = process.env) {
   if (!dir || !fs.existsSync(dir)) return { status: 'not-git' };
+  const execEnv = buildExecEnv(env);
   const inside = gitRaw(dir, ['rev-parse', '--is-inside-work-tree'], env);
   if (inside.error) {
     return { status: 'error', error: `无法执行 git（${inside.error}）` };
   }
   if (!inside.ok) {
-    if (/not a git repository/i.test(inside.stderr)) return { status: 'not-git' };
+    const hasExplicitGitEnv = Boolean(execEnv.GIT_DIR || execEnv.GIT_WORK_TREE);
+    if (/not a git repository/i.test(inside.stderr) && !hasExplicitGitEnv && !hasGitMarkerUpward(dir)) {
+      return { status: 'not-git' };
+    }
     return { status: 'error', error: inside.stderr || `git rev-parse 退出码 ${inside.status}` };
   }
   if (inside.stdout.trim() !== 'true') return { status: 'not-git' };
@@ -235,13 +279,18 @@ function scanEntryHardcodedPaths(projectRoot, stagedMap) {
   return hits;
 }
 
-function scanOrphanActiveDocs(rootDir) {
+function scanOrphanActiveDocs(rootDir, { treatMissingIndexAsEmpty = false } = {}) {
   const docsDir = path.join(rootDir, 'docs');
   if (!fs.existsSync(docsDir)) return [];
   const idxPath = path.join(docsDir, 'index.md');
-  if (!fs.existsSync(idxPath)) return [];
-  const idxText = fs.readFileSync(idxPath, 'utf8');
-  const idxLinks = extractMarkdownDocLinks(idxText);
+  let idxLinks;
+  if (fs.existsSync(idxPath)) {
+    idxLinks = extractMarkdownDocLinks(fs.readFileSync(idxPath, 'utf8'));
+  } else if (treatMissingIndexAsEmpty) {
+    idxLinks = new Set();
+  } else {
+    return [];
+  }
 
   const orphans = [];
   for (const sub of ['spec', 'plan', 'report']) {
@@ -278,14 +327,14 @@ function scanOversizedFiles(projectRoot, fileBudget) {
 }
 
 /**
- * 用单次 `git checkout-index -a -f --prefix=<snapRoot>/` 导出完整暂存快照，
- * 消除 O(N) 子进程风暴并原生兼容二进制/目录结构，统一供 staged 卡片体检与文档索引检查使用。
+ * 用单次 `git checkout-index --all --force --ignore-skip-worktree-bits --prefix=<snapRoot>/` 导出完整暂存快照，
+ * 包含 sparse-checkout 下标记 skip-worktree 的索引项，消除 O(N) 子进程风暴并原生兼容二进制/目录结构。
  */
 function withStagedSnapshot(repoRoot, env, fn) {
   const snapRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-gate-snap-'));
   const prefix = `${posix(snapRoot)}/`;
   try {
-    const co = gitRaw(repoRoot, ['checkout-index', '--all', '--force', `--prefix=${prefix}`], env);
+    const co = gitRaw(repoRoot, ['checkout-index', '--all', '--force', '--ignore-skip-worktree-bits', `--prefix=${prefix}`], env);
     if (!co.ok) {
       return { ok: false, error: co.error || co.stderr || 'git checkout-index 导出暂存快照失败' };
     }
@@ -308,11 +357,14 @@ export function runGate(ctxDir, opts = {}) {
     projectRoot: explicitRoot = null,
     env = process.env,
   } = opts;
-  const projectRoot = resolveProjectRoot(ctxDir, explicitRoot);
+  const requestedRoot = resolveProjectRoot(ctxDir, explicitRoot);
   const findings = [];
   const push = (rule, severity, target, message) => findings.push({ rule, severity, target, message });
 
-  const gitCtx = getGitContext(projectRoot, env);
+  const gitCtx = getGitContext(requestedRoot, env);
+  // 处于 Git 仓库且未显式传 --dir 时，统一以 Git 工作树根作为项目根与 engineering-context 落点，支持从任意子目录运行 `ctx gate`
+  const effectiveRoot = gitCtx.status === 'git' ? gitCtx.topLevel : requestedRoot;
+  const effectiveCtxDir = ctxDir ? path.resolve(ctxDir) : path.join(effectiveRoot, 'engineering-context');
   const allowHoldout = env.DW_ALLOW_HOLDOUT_EDIT === '1';
 
   let stagedEntries = [];
@@ -320,7 +372,7 @@ export function runGate(ctxDir, opts = {}) {
   let stagedEntryMap = null;
 
   if (gitCtx.status === 'error') {
-    push('worktree-gate', 'error', projectRoot, `Git 环境探测异常（${gitCtx.error}），拒绝静默放行`);
+    push('worktree-gate', 'error', requestedRoot, `Git 环境探测异常（${gitCtx.error}），拒绝静默放行`);
   } else if (gitCtx.status === 'git') {
     const repoRoot = gitCtx.topLevel;
     const idxRes = readIndexFilesZ(repoRoot, env);
@@ -459,21 +511,22 @@ export function runGate(ctxDir, opts = {}) {
         }
       }
 
-      // 暂存快照检查：有暂存变更时用单次 checkout-index 同时核验卡片体检（含源码改删致 cite 断链）与 docs/ 索引孤儿
-      const ctxRel = ctxDir
-        ? posix(path.relative(repoRoot, realOrResolve(ctxDir)))
-        : 'engineering-context';
-      const hasIndexCtx = indexFiles.some((f) => f.startsWith(`${ctxRel}/`));
+      // 暂存快照检查：单次 checkout-index 核验卡片体检（含源码改删致 cite 断链）与 docs/ 索引孤儿（含删除 docs/index.md）
+      const ctxRel = posix(path.relative(repoRoot, realOrResolve(effectiveCtxDir)));
+      const hasIndexCtx = Boolean(ctxRel && !ctxRel.startsWith('..') && indexFiles.some((f) => f.startsWith(`${ctxRel}/`)));
+      const deletedDocsIndex = stagedEntries.some((e) => e.paths.includes('docs/index.md') && (e.code === 'D' || e.code === 'R'));
       const hasIndexDocsIdx = indexFiles.includes('docs/index.md');
       const touchedDocs = stagedEntries.some((e) => e.paths.some((p) => p.startsWith('docs/')));
       const needCardsSnap = hasIndexCtx && stagedEntries.length > 0;
-      const needDocsSnap = hasIndexDocsIdx && touchedDocs;
+      const needDocsSnap = touchedDocs && (hasIndexDocsIdx || deletedDocsIndex);
 
       if (needCardsSnap || needDocsSnap) {
         const snapRes = withStagedSnapshot(repoRoot, env, (snapRoot) => {
           if (needCardsSnap) {
             const snapCtxDir = path.join(snapRoot, ...ctxRel.split('/'));
-            if (fs.existsSync(snapCtxDir)) {
+            if (!fs.existsSync(snapCtxDir)) {
+              push('cards-lint', 'error', ctxRel, `暂存快照中缺少预期的卡片目录 ${ctxRel}，拒绝静默跳过卡片体检`);
+            } else {
               try {
                 const lintRes = compareWithBaseline(snapCtxDir);
                 for (const v of lintRes.fresh) {
@@ -489,7 +542,7 @@ export function runGate(ctxDir, opts = {}) {
             }
           }
           if (needDocsSnap) {
-            const stagedOrphans = scanOrphanActiveDocs(snapRoot);
+            const stagedOrphans = scanOrphanActiveDocs(snapRoot, { treatMissingIndexAsEmpty: deletedDocsIndex });
             if (stagedOrphans.length > 0) {
               push(
                 'doc-index',
@@ -509,7 +562,7 @@ export function runGate(ctxDir, opts = {}) {
 
   // 非 staged（全工作区）检查
   if (!staged) {
-    const clPath = path.join(projectRoot, 'CHANGELOG.md');
+    const clPath = path.join(effectiveRoot, 'CHANGELOG.md');
     if (fs.existsSync(clPath)) {
       const clText = fs.readFileSync(clPath, 'utf8');
       if (!CHANGELOG_UNRELEASED_RE.test(clText)) {
@@ -517,9 +570,9 @@ export function runGate(ctxDir, opts = {}) {
       }
     }
 
-    if (ctxDir && fs.existsSync(ctxDir)) {
+    if (effectiveCtxDir && fs.existsSync(effectiveCtxDir)) {
       try {
-        const lintRes = compareWithBaseline(ctxDir);
+        const lintRes = compareWithBaseline(effectiveCtxDir);
         for (const v of lintRes.fresh) {
           push('cards-lint', 'error', v, `卡片体检新增违规：${v}（运行 ctx lint-cards 查看修复说明）`);
         }
@@ -532,7 +585,7 @@ export function runGate(ctxDir, opts = {}) {
       }
     }
 
-    const orphans = scanOrphanActiveDocs(projectRoot);
+    const orphans = scanOrphanActiveDocs(effectiveRoot);
     if (orphans.length > 0) {
       push(
         'doc-index',
@@ -543,7 +596,7 @@ export function runGate(ctxDir, opts = {}) {
     }
 
     if (fileBudget > 0) {
-      const big = scanOversizedFiles(projectRoot, fileBudget);
+      const big = scanOversizedFiles(effectiveRoot, fileBudget);
       if (big.length > 0) {
         push(
           'file-budget',
@@ -556,7 +609,7 @@ export function runGate(ctxDir, opts = {}) {
   }
 
   // entry-hygiene（工作区扫全部入口文件；staged 模式只扫本次暂存的入口文件）
-  for (const hit of scanEntryHardcodedPaths(projectRoot, stagedEntryMap)) {
+  for (const hit of scanEntryHardcodedPaths(effectiveRoot, stagedEntryMap)) {
     push(
       'entry-hygiene',
       'warning',
@@ -613,69 +666,234 @@ export function relativeInside(rootDir, absTarget, caseInsensitive = false) {
 }
 
 /**
- * 解析目标路径的词法位置与真实符号链接落点（含悬空软链），防止特性 worktree 内的软链穿透改写主工作树或盲测目录。
+ * 解析目标路径的词法位置与真实符号链接落点（含目录符号链接下的新文件与悬空文件软链），
+ * 用最近已存在祖先的词法路径切出剩余路径再拼到真实祖先，防止特性 worktree 内软链穿透受保护目录。
  */
 function expandTargetWithSymlink(absTarget) {
+  const abs = path.resolve(absTarget);
+  const seen = new Set();
   const results = [];
-  const parentDir = nearestExistingDir(absTarget);
-  const lexicalResolved = parentDir
-    ? path.join(realOrResolve(parentDir), path.relative(parentDir, absTarget))
-    : absTarget;
-  results.push({ abs: lexicalResolved, probeDir: parentDir });
+  const add = (p) => {
+    const key = posix(p);
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({ abs: p, probeDir: nearestExistingDir(p) });
+  };
 
-  // 若最终路径本身存在且是符号链接，同时解析其真实目标（含悬空软链目标）并纳入同一校验
-  try {
-    const st = fs.lstatSync(absTarget);
-    if (st.isSymbolicLink()) {
-      let realDest;
+  // 1. 词法路径本身（捕获名为 tests/holdout/x 或位于主工作树的软链本体）
+  const parentLex = path.dirname(abs);
+  const parentExisting = nearestExistingLexical(parentLex);
+  add(abs);
+
+  // 2. 通过最近已存在词法祖先解析目录或文件软链的真实落点
+  const lexAnc = nearestExistingLexical(abs);
+  if (lexAnc) {
+    const tail = path.relative(lexAnc, abs);
+    let realAnc;
+    try {
+      realAnc = fs.realpathSync(lexAnc);
+    } catch {
+      // 悬空软链：手工展开一层链接目标并再解析其真实祖先
       try {
-        realDest = fs.realpathSync(absTarget);
-      } catch {
-        const linkRaw = fs.readlinkSync(absTarget);
-        realDest = path.resolve(path.dirname(absTarget), linkRaw);
-      }
-      if (posix(realDest) !== posix(lexicalResolved)) {
-        results.push({ abs: realDest, probeDir: nearestExistingDir(realDest) });
-      }
+        if (fs.lstatSync(lexAnc).isSymbolicLink()) {
+          const linkTarget = path.resolve(path.dirname(lexAnc), fs.readlinkSync(lexAnc));
+          const linkAnc = nearestExistingLexical(linkTarget);
+          const linkTail = linkAnc ? path.relative(linkAnc, linkTarget) : '';
+          realAnc = linkAnc ? path.join(realOrResolve(linkAnc), linkTail) : linkTarget;
+        }
+      } catch {}
     }
-  } catch {
-    // 文件尚不存在，只校验 lexicalResolved
+    if (realAnc) {
+      add(tail ? path.join(realAnc, tail) : realAnc);
+    }
+  } else if (parentExisting) {
+    const tail = path.relative(parentExisting, abs);
+    add(path.join(realOrResolve(parentExisting), tail));
   }
+
   return results;
 }
 
-/** 从明显带写盘意图的 shell 命令中提取潜在目标路径（重定向目标及常见文件修改命令的非选项参数）。 */
-function extractCommandWriteTargets(command) {
-  const stripped = String(command || '')
-    .replace(/\d?>>?\s*\/dev\/null\b/g, ' ')
-    .replace(/\d?>&\d+/g, ' ');
-  if (!SHELL_WRITE_HINT_RE.test(stripped)) return { isWrite: false, targets: [] };
-
-  const targets = [];
-  // 1. 提取重定向目标 `>file` / `>> "file"`
-  const redirRe = />>?\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g;
-  let m;
-  while ((m = redirRe.exec(stripped)) !== null) {
-    const t = (m[1] || m[2] || m[3] || '').trim();
-    if (t && t !== '/dev/null' && !t.startsWith('&')) targets.push(t);
+/** 按引号感知拆出 shell 复合命令段（&&、||、;、|、换行）。 */
+function splitShellSegments(command) {
+  const segments = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) { cur += command[++i]; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') { quote = ch; cur += ch; continue; }
+    if (ch === '\\' && i + 1 < command.length) { cur += ch + command[++i]; continue; }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      i += 1;
+      continue;
+    }
+    if (ch === ';' || ch === '|' || ch === '\n') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
   }
-  // 2. 提取 touch / rm / mv / cp / tee / truncate / unlink / chmod / chown / git rm|mv|checkout|restore 后的路径参数
-  const cmdRe = /\b(?:touch|rm|mv|cp|tee|truncate|unlink|chmod|chown|git\s+(?:rm|mv|checkout|restore))\s+([^;&|\n]+)/gi;
-  while ((m = cmdRe.exec(stripped)) !== null) {
-    const rawArgs = m[1].match(/"[^"]+"|'[^']+'|\S+/g) || [];
-    for (const tok of rawArgs) {
-      const clean = tok.replace(/^['"]|['"]$/g, '');
-      if (!clean || clean.startsWith('-') || clean === '--') continue;
-      targets.push(clean);
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+/** 词法分词：支持引号与紧贴重定向符（如 `>tests/holdout/x`）。 */
+function tokenizeShellSegment(seg) {
+  const tokens = [];
+  let cur = '';
+  let quote = null;
+  const flush = () => { if (cur) { tokens.push(cur); cur = ''; } };
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < seg.length) { cur += seg[++i]; continue; }
+      if (ch === quote) { quote = null; continue; }
+      cur += ch;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') { quote = ch; continue; }
+    if (ch === '\\' && i + 1 < seg.length) { cur += seg[++i]; continue; }
+    if (/\s/.test(ch)) { flush(); continue; }
+    if (ch === '>') {
+      // 把 `2>` / `1>` 与 `>>` 独立成重定向词元
+      if (/^\d+$/.test(cur)) {
+        const op = seg[i + 1] === '>' ? `${cur}>>` : `${cur}>`;
+        if (seg[i + 1] === '>') i += 1;
+        cur = '';
+        tokens.push(op);
+      } else {
+        flush();
+        const op = seg[i + 1] === '>' ? '>>' : '>';
+        if (seg[i + 1] === '>') i += 1;
+        tokens.push(op);
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  flush();
+  return tokens;
+}
+
+/**
+ * 逐段解析 shell 命令的真实动词位置、工作目录切换（`cd`）、重定向目标与写盘参数，
+ * 区分只读参数（如 `grep install install.mjs`）、`cp` 源文件与实际写入目标。
+ */
+function analyzeShellCommand(command, sessionRoot) {
+  let currentDir = sessionRoot;
+  let dirUnknown = false;
+  let hasWrite = false;
+  let unknownWrite = false;
+  const writeTargets = [];
+
+  for (const seg of splitShellSegments(command)) {
+    const rawTokens = tokenizeShellSegment(seg);
+    if (rawTokens.length === 0) continue;
+
+    // 1. 提取并剔除重定向（忽略 `>&N` 与 `/dev/null`）
+    const cmdTokens = [];
+    for (let i = 0; i < rawTokens.length; i++) {
+      const tok = rawTokens[i];
+      if (/^\d?>>?$/.test(tok)) {
+        const next = rawTokens[i + 1] || '';
+        i += 1;
+        if (!next || next.startsWith('&') || next === '/dev/null') continue;
+        hasWrite = true;
+        if (dirUnknown || /[$~*?]/.test(next)) unknownWrite = true;
+        else writeTargets.push(path.isAbsolute(next) ? path.resolve(next) : path.resolve(currentDir, next));
+        continue;
+      }
+      cmdTokens.push(tok);
+    }
+
+    // 2. 剥离前置环境变量赋值与 env/sudo 包装，定位真正的命令动词
+    let idx = 0;
+    while (idx < cmdTokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cmdTokens[idx]) || cmdTokens[idx] === 'env' || cmdTokens[idx] === 'sudo')) {
+      idx += 1;
+    }
+    if (idx >= cmdTokens.length) continue;
+
+    const verb = path.basename(cmdTokens[idx]).toLowerCase();
+    const args = cmdTokens.slice(idx + 1);
+
+    // 3. 跟踪 cd 目录切换
+    if (verb === 'cd') {
+      const dest = args.find((a) => !a.startsWith('-'));
+      if (!dest || dest === '-' || /[$~]/.test(dest)) {
+        dirUnknown = true;
+      } else {
+        currentDir = path.isAbsolute(dest) ? path.resolve(dest) : path.resolve(currentDir, dest);
+      }
+      continue;
+    }
+
+    const pushTarget = (t) => {
+      if (!t) return;
+      if (dirUnknown || /[$~*?]/.test(t)) unknownWrite = true;
+      else writeTargets.push(path.isAbsolute(t) ? path.resolve(t) : path.resolve(currentDir, t));
+    };
+
+    if (WRITE_VERBS_ALL_ARGS.has(verb)) {
+      hasWrite = true;
+      const pos = args.filter((a) => a && !a.startsWith('-'));
+      if (pos.length === 0) unknownWrite = true;
+      else for (const p of pos) pushTarget(p);
+    } else if (WRITE_VERBS_DEST_ONLY.has(verb)) {
+      hasWrite = true;
+      // cp / install：只有目的路径被写入（-t <dir> 或最后一个位置参数），源文件只读
+      let targetDir = null;
+      const pos = [];
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '-t' || a === '--target-directory') { targetDir = args[++i] || ''; continue; }
+        if (a.startsWith('--target-directory=')) { targetDir = a.slice('--target-directory='.length); continue; }
+        if (a.startsWith('-')) continue;
+        pos.push(a);
+      }
+      if (targetDir) pushTarget(targetDir);
+      else if (pos.length >= 2) pushTarget(pos[pos.length - 1]);
+      else if (pos.length === 1) pushTarget(pos[0]);
+      else unknownWrite = true;
+    } else if ((verb === 'sed' || verb === 'perl') && args.some((a) => a === '-i' || a.startsWith('-i') || a === '--in-place')) {
+      hasWrite = true;
+      unknownWrite = true;
+      for (const a of args) {
+        if (!a.startsWith('-') && (a.includes('/') || a.includes('\\') || /\.[a-z0-9]+$/i.test(a))) pushTarget(a);
+      }
+    } else if (verb === 'git' && args.length > 0) {
+      const sub = (args.find((a) => !a.startsWith('-')) || '').toLowerCase();
+      if (GIT_MUTATING_SUBS.has(sub)) {
+        hasWrite = true;
+        const subIdx = args.indexOf(sub);
+        const rest = args.slice(subIdx + 1).filter((a) => a !== '--' && !a.startsWith('-'));
+        if (rest.length === 0) unknownWrite = true;
+        else for (const p of rest) pushTarget(p);
+      }
     }
   }
-  return { isWrite: true, targets };
+
+  return { hasWrite, unknownWrite, writeTargets };
 }
 
 function checkTargetPath(rawTarget, sessionRoot, allowHoldout, caseInsensitive, env) {
   const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(sessionRoot, rawTarget);
   for (const candidate of expandTargetWithSymlink(absTarget)) {
     const targetGit = getGitContext(candidate.probeDir || sessionRoot, env);
+    if (targetGit.status === 'error') {
+      return {
+        decision: 'block',
+        reason: `[worktree-gate] Git 环境探测异常（${targetGit.error}），拒绝静默放行写盘`,
+      };
+    }
     const relFromRepo = targetGit.status === 'git'
       ? relativeInside(realOrResolve(targetGit.topLevel), candidate.abs, caseInsensitive)
       : null;
@@ -726,23 +944,28 @@ export function evaluateHookStdin(stdinText, opts = {}) {
   const allowHoldout = env.DW_ALLOW_HOLDOUT_EDIT === '1';
   const caseInsensitive = platform === 'win32';
 
-  // 命令执行类工具：同时执行盲测保护与主工作树主分支防直写校验
+  // 命令执行类工具：逐段解析真实动词、cd 目录切换与写入目标，同时执行盲测与主工作树校验
   if (command) {
-    const { isWrite, targets } = extractCommandWriteTargets(command);
-    if (isWrite) {
+    const { hasWrite, unknownWrite, writeTargets } = analyzeShellCommand(command, sessionRoot);
+    if (hasWrite) {
       if (!allowHoldout && HOLDOUT_CMD_RE.test(command)) {
         return {
           decision: 'block',
           reason: '[holdout-guard] 检测到可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',
         };
       }
-      for (const t of targets) {
+      for (const t of writeTargets) {
         const hit = checkTargetPath(t, sessionRoot, allowHoldout, caseInsensitive, env);
         if (hit) return hit;
       }
-      // 主工作树主分支上无法确认全部写入目标都落在 .tmp/ 或独立 worktree 时，默认阻断写盘命令
-      if (targets.length === 0) {
+      if (unknownWrite || writeTargets.length === 0) {
         const sessionGit = getGitContext(sessionRoot, env);
+        if (sessionGit.status === 'error') {
+          return {
+            decision: 'block',
+            reason: `[worktree-gate] Git 环境探测异常（${sessionGit.error}），拒绝静默放行写盘命令`,
+          };
+        }
         if (sessionGit.status === 'git' && sessionGit.isMainWorktree && sessionGit.isDefaultBranch) {
           return {
             decision: 'block',

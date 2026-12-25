@@ -436,7 +436,8 @@ async function main() {
         console.log(JSON.stringify(outObj));
         return res.decision === 'block' ? 1 : 0;
       }
-      const r = runGate(ctxDir, {
+      // 未显式传 --dir 时传入 null，让 runGate 按 Git 工作树根自动定位 engineering-context/，支持从任意子目录运行
+      const r = runGate(dir ? ctxDir : null, {
         staged,
         strict,
         fileBudget: fileBudget ?? 1500,

@@ -171,23 +171,21 @@ function scanReplacementLedgersInDoc(rel, text, today, items) {
         if (/^(?:删除|直接删除|改写|替换|原地替换|移除)/.test(plainAction)) continue;
         if (!/保留|延期/.test(plainAction)) continue;
 
-        // 优先取专用「到期日」列，其次按显式到期语义提取；仅在单日期无歧义时判过期，多无标日期单独提示核验
-        const otherText = cols.filter((_, idx) => idx !== targetCol).join(' ');
-        const dueCellDate = dueCol >= 0 ? (cols[dueCol] || '').match(/20\d{2}-\d{2}-\d{2}/) : null;
-        const explicitDueMatches = [...otherText.matchAll(/(?:到期日?|保留至|兼容至|截止|至)\s*[:：]?\s*(20\d{2}-\d{2}-\d{2})/g)];
-        const allDates = [...new Set([...otherText.matchAll(/20\d{2}-\d{2}-\d{2}/g)].map((x) => x[0]))];
+        // 优先解析专用「到期日/期限」列（含区间如 `2025-01-01 至 2027-01-01` 时取显式区间终点），其次扫其余单元格；多无标日期单独提示核验
+        const pickDueDate = (text) => {
+          const explicit = [...text.matchAll(/(?:到期日?|保留至|兼容至|截止|至)\s*[:：]?\s*(20\d{2}-\d{2}-\d{2})/g)];
+          if (explicit.length > 0) return { dueDate: explicit[explicit.length - 1][1], ambiguous: null };
+          const uniq = [...new Set([...text.matchAll(/20\d{2}-\d{2}-\d{2}/g)].map((x) => x[0]))];
+          if (uniq.length === 1) return { dueDate: uniq[0], ambiguous: null };
+          if (uniq.length > 1) return { dueDate: null, ambiguous: uniq };
+          return { dueDate: null, ambiguous: null };
+        };
 
-        let dueDate = null;
-        let ambiguousDates = false;
-        if (dueCellDate) {
-          dueDate = dueCellDate[0];
-        } else if (explicitDueMatches.length > 0) {
-          dueDate = explicitDueMatches[explicitDueMatches.length - 1][1];
-        } else if (allDates.length === 1) {
-          dueDate = allDates[0];
-        } else if (allDates.length > 1) {
-          ambiguousDates = true;
-        }
+        const otherText = cols.filter((_, idx) => idx !== targetCol).join(' ');
+        const fromDueCol = dueCol >= 0 ? pickDueDate(cols[dueCol] || '') : { dueDate: null, ambiguous: null };
+        const picked = (fromDueCol.dueDate || fromDueCol.ambiguous) ? fromDueCol : pickDueDate(otherText);
+        const dueDate = picked.dueDate;
+        const ambiguousDates = picked.ambiguous;
 
         if (dueDate && dueDate <= today) {
           items.push({
@@ -202,7 +200,7 @@ function scanReplacementLedgersInDoc(rel, text, today, items) {
             category: 'expired-ledger',
             severity: 'low',
             target: `docs/${rel}`,
-            summary: `替换清单保留项「${target}」含多个未标明语义的日期（${allDates.join('、')}），请核验实际到期日`,
+            summary: `替换清单保留项「${target}」含多个未标明语义的日期（${ambiguousDates.join('、')}），请核验实际到期日`,
             suggestion: '在表格中明确标出「到期日 YYYY-MM-DD」或在独立到期日列填写',
           });
         } else if (!dueDate) {
