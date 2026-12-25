@@ -67,7 +67,6 @@
 - **[依赖仓事实卡 Coding Plan](./plan/2026-09-22-依赖仓事实卡-coding-plan.md)** — 八个垂直切片：读取层与 `origin`、`get-card` 四级、检索标记、体检扩面、缺依赖声明、模板与文档、卡片与账本、全量验证与跨仓实跑。
 - **[执行层补强与体积闸收窄 Coding Plan](./plan/2026-10-08-执行层补强与体积闸收窄-coding-plan.md)** — 四个任务：体积闸、评审门两处、dw-workflow 五处、诊断与合并收尾。
 - **[原型局域网多人批注 · coding plan](./plan/2026-12-04-原型局域网多人批注-coding-plan.md)** — 五个任务：R11 红回路、服务端纯函数与锁、服务与 share/import/wait、页面框架、文档与报告。
-- **[dw-system 6.0-alpha Coding Plan](./plan/2026-12-25-v6-alpha-coding-plan.md)** — 六个任务：`ctx gate`/`gc`、安装器预发布与钩子、`dw-workflow`/`dw-review-gate` 升级、机器闸与发版结算。
 
 其余已完成的计划见[归档索引](./index-archive.md)。
 
@@ -92,6 +91,7 @@
 - **[repo_bulk 协同适配 · 评审报告](./report/2026-12-22-repo-bulk-compat-review-report.md)** — 五轴两轮评审的发现与处置：首轮 9 条 P1 与次轮 1 条跨平台 P1 全部清零。
 - **[全局 bulk 跨仓触发对齐 · 评审报告](./report/2026-12-23-dw-system-bulk-global-cli-review-report.md)** — A/D/S 三轴两轮评审的发现与处置：首轮 7 条 P1 与 4 条 P2 全部清零。
 - **[人读版 PRD 技能与 Word 导出 · 评审报告](./report/2026-12-24-dw-prd-human-review-report.md)** — 五轴三轮评审的发现与处置：8 条 P0 与 29 条 P1 全部清零，现行区 85 篇文档 0 失准。
+- **[dw-system 6.0.0-alpha.1 范式升级 · 评审报告](./report/2026-12-25-v6-alpha-review-report.md)** — 五轴与 Codex 异构跨模型对抗多轮评审闭环记录：全仓 764 项测试通过，五轴零缺陷。
 - **[测试场景覆盖度](./report/测试场景覆盖度.md)** — 临时文件清理的回归覆盖与未实测环节。
 - **[Bug 修复历史](./report/bug修复历史.md)** — 已处理过的 bug：根因、处理方案、修复版本、回归测试、测试样本。修 bug 前先用关键词检索它，不要整份读。
 

@@ -1,7 +1,7 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-25'
 last_confirmed: '2026-12-25'
 authority_refs:
   - 'docs/spec/2026-12-25-dw-system-v6-alpha-eng-spec.md'

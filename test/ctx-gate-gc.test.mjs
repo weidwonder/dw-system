@@ -554,6 +554,27 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
       'allow',
       'install -d -m 755 .tmp/foo 不得将权限值 755 误判为主工作树目标',
     );
+    // Codex R7 剩余 3 项收口回归：POSIX 字符类、否定字符组、`--` 终结选项与 `-dm 755` 组合短选项
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && rm [[:lower:]]oldout/a.js' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      'POSIX 字符类 [[:lower:]]oldout/a.js 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && rm [!H]oldout/a.js' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      '否定字符组 [!H]oldout/a.js 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cd tests && install -d -- -m holdout/sub other' } }), { projectRoot: wtDir, env: {} }).decision,
+      'block',
+      '`--` 后的 -m 是位置目录名而非权限选项，后续 holdout/sub 必须拦截',
+    );
+    assert.equal(
+      evaluateHookStdin(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'install -dm 755 .tmp/foo' } }), { projectRoot: dir, env: {} }).decision,
+      'allow',
+      '组合短选项 install -dm 755 .tmp/foo 不得将权限值 755 误判为写入路径',
+    );
 
     const allowMainTmpRedir = evaluateHookStdin(
       JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ok > .tmp/task1/note.txt' } }),

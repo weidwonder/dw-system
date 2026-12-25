@@ -829,7 +829,10 @@ function staticGlobPrefix(raw) {
   return dirPart || null;
 }
 
-/** 单段 glob 匹配（支持 `*`、`?` 与 `[...]` 字符组；无法解析的复杂通配符保守判可能命中）。 */
+/**
+ * 单段 glob 匹配（支持 `*`、`?` 与 `[...]` / POSIX `[[:class:]]` 字符组）：
+ * 为防否定字符组大小写或 POSIX 字符类语义绕过盲测保护，任何 `[...]` 字符组统一保守视为单字符通配 `.`，未闭合则保守判可能命中。
+ */
 function globSegmentMatches(patternSeg, literal) {
   let reStr = '^';
   for (let i = 0; i < patternSeg.length; i++) {
@@ -837,12 +840,25 @@ function globSegmentMatches(patternSeg, literal) {
     if (ch === '*') { reStr += '.*'; continue; }
     if (ch === '?') { reStr += '.'; continue; }
     if (ch === '[') {
-      const end = patternSeg.indexOf(']', i + 1);
-      if (end === -1) return true;
-      let inner = patternSeg.slice(i + 1, end);
-      if (inner.startsWith('!')) inner = `^${inner.slice(1)}`;
-      reStr += `[${inner}]`;
-      i = end;
+      // 跳过可能的嵌套 POSIX 字符类（如 [[:lower:]]）以定位外层闭合 `]`
+      let j = i + 1;
+      let closed = false;
+      while (j < patternSeg.length) {
+        if (patternSeg[j] === '[' && (patternSeg[j + 1] === ':' || patternSeg[j + 1] === '.' || patternSeg[j + 1] === '=')) {
+          const closeInner = patternSeg.indexOf(`${patternSeg[j + 1]}]`, j + 2);
+          if (closeInner === -1) return true;
+          j = closeInner + 2;
+          continue;
+        }
+        if (patternSeg[j] === ']' && j > i + 1) {
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (!closed) return true;
+      reStr += '.';
+      i = j;
       continue;
     }
     reStr += ch.replace(/[.+^${}()|\\]/g, '\\$&');
@@ -1014,19 +1030,32 @@ function analyzeShellCommand(command, sessionRoot) {
         else for (const p of files) recordTarget(p, segDirs);
       } else if (WRITE_VERBS_DEST_ONLY.has(verb)) {
         segHasWrite = true;
-        const isInstallDirMode = verb === 'install'
-          && args.some((a) => a === '-d' || a === '--directory' || /^-[A-Za-z]*d[A-Za-z]*$/.test(a));
+        let isInstallDirMode = false;
         let targetDir = null;
+        let afterDoubleDash = false;
         const pos = [];
         for (let i = 0; i < args.length; i++) {
           const a = args[i];
-          if (a === '-t' || a === '--target-directory') { targetDir = args[++i] || ''; continue; }
-          if (a.startsWith('--target-directory=')) { targetDir = a.slice('--target-directory='.length); continue; }
-          if (verb === 'install' && (a === '-m' || a === '--mode' || a === '-o' || a === '--owner' || a === '-g' || a === '--group' || a === '-S' || a === '--suffix')) {
-            i += 1;
+          if (!afterDoubleDash && a === '--') { afterDoubleDash = true; continue; }
+          if (!afterDoubleDash && a.startsWith('-')) {
+            if (a === '-t' || a === '--target-directory') { targetDir = args[++i] || ''; continue; }
+            if (a.startsWith('--target-directory=')) { targetDir = a.slice('--target-directory='.length); continue; }
+            if (verb === 'install') {
+              if (a === '-d' || a === '--directory') { isInstallDirMode = true; continue; }
+              if (a === '-m' || a === '--mode' || a === '-o' || a === '--owner' || a === '-g' || a === '--group' || a === '-S' || a === '--suffix') {
+                i += 1;
+                continue;
+              }
+              if (/^-[A-Za-z]+$/.test(a)) {
+                if (a.includes('d')) isInstallDirMode = true;
+                const lastCh = a[a.length - 1];
+                if (lastCh === 't') targetDir = args[++i] || '';
+                else if (lastCh === 'm' || lastCh === 'o' || lastCh === 'g' || lastCh === 'S') i += 1;
+                continue;
+              }
+            }
             continue;
           }
-          if (a.startsWith('-')) continue;
           pos.push(a);
         }
         if (isInstallDirMode) {
