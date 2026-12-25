@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { initScaffold } from '../dw-system/skills/dw-code-facts/scripts/ctx/src/commands.js';
-import { evaluateHookStdin, runGate } from '../dw-system/skills/dw-code-facts/scripts/ctx/src/gate.js';
+import { evaluateHookStdin, relativeInside, runGate } from '../dw-system/skills/dw-code-facts/scripts/ctx/src/gate.js';
 import { runGc } from '../dw-system/skills/dw-code-facts/scripts/ctx/src/gc.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -400,7 +400,7 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     assert.equal(blockMain.decision, 'block', 'linked worktree 会话反向改主工作树必须拦截');
     assert.match(blockMain.reason, /worktree-gate/);
 
-    // 3. 命令工具破坏 tests/holdout/ -> 拦截；只读命令 -> 放行
+    // 3. 命令工具破坏 tests/holdout/（含无空格 >tests/holdout/x）-> 拦截；主分支 touch 写盘 -> 拦截；只读命令 -> 放行
     const blockCmd = evaluateHookStdin(
       JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'rm -rf tests/holdout/a.test.js' } }),
       { projectRoot: wtDir, env: {} },
@@ -408,21 +408,59 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     assert.equal(blockCmd.decision, 'block');
     assert.match(blockCmd.reason, /holdout-guard/);
 
+    const blockRedirNoSpace = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo x >tests/holdout/x' } }),
+      { projectRoot: wtDir, env: {} },
+    );
+    assert.equal(blockRedirNoSpace.decision, 'block', '紧贴 > 的盲测重定向必须拦截');
+    assert.match(blockRedirNoSpace.reason, /holdout-guard/);
+
+    const blockMainTouch = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'touch src/x.js' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(blockMainTouch.decision, 'block', '主工作树主分支 touch 源码命令必须拦截');
+    assert.match(blockMainTouch.reason, /worktree-gate/);
+
+    const allowMainTmpRedir = evaluateHookStdin(
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'echo ok > .tmp/task1/note.txt' } }),
+      { projectRoot: dir, env: {} },
+    );
+    assert.equal(allowMainTmpRedir.decision, 'allow', '主分支仅写入 .tmp/ 的命令应放行');
+
     const allowCmd = evaluateHookStdin(
-      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cat tests/holdout/a.test.js' } }),
+      JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'cat tests/holdout/a.test.js 2>/dev/null' } }),
       { projectRoot: wtDir, env: {} },
     );
     assert.equal(allowCmd.decision, 'allow');
 
-    // 4. Windows 大小写不敏感路径校验
-    const winTarget = path.join(dir.toUpperCase(), 'src', 'app.ts');
-    const winBlock = evaluateHookStdin(
-      JSON.stringify({ tool_name: 'write_file', tool_input: { Path: winTarget } }),
-      { projectRoot: dir, platform: 'win32' },
-    );
-    assert.equal(winBlock.decision, 'block');
+    // 4. 特性 worktree 内的文件符号链接指向主工作树源码或盲测目录 -> 必须沿真实目标拦截
+    const aliasToMain = path.join(wtDir, 'src', 'alias-main.ts');
+    try {
+      fs.symlinkSync(path.join(dir, 'src', 'app.ts'), aliasToMain);
+      const symBlock = evaluateHookStdin(
+        JSON.stringify({ tool_name: 'edit_file', tool_input: { Path: aliasToMain } }),
+        { projectRoot: wtDir, env: {} },
+      );
+      assert.equal(symBlock.decision, 'block', '特性 worktree 内的软链穿透主工作树必须拦截');
+      assert.match(symBlock.reason, /worktree-gate/);
+    } catch (err) {
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;
+    }
 
-    // 5. 大负载 stdin（>400KB）经真实 CLI 管道读取不触发 EAGAIN
+    // 5. 跨平台大小写不敏感路径纯函数测试（Linux/macOS/Windows 均确定性通过）
+    assert.equal(relativeInside('C:\\Repo\\Proj', 'c:\\repo\\proj\\src\\app.ts', true), 'src/app.ts');
+    assert.equal(relativeInside('C:\\Repo\\Proj', 'C:\\Repo\\Proj2\\src\\app.ts', true), null);
+    if (fs.existsSync(dir.toUpperCase())) {
+      const winTarget = path.join(dir.toUpperCase(), 'src', 'app.ts');
+      const winBlock = evaluateHookStdin(
+        JSON.stringify({ tool_name: 'write_file', tool_input: { Path: winTarget } }),
+        { projectRoot: dir, platform: 'win32' },
+      );
+      assert.equal(winBlock.decision, 'block');
+    }
+
+    // 6. 大负载 stdin（>400KB）经真实 CLI 管道读取不触发 EAGAIN
     const bigPayload = JSON.stringify({
       tool_name: 'write_file',
       tool_input: { file_path: path.join(wtDir, 'src', 'app.ts'), content: 'x'.repeat(420_000) },
@@ -432,6 +470,61 @@ test('ctx gate --hook-stdin：命令拦截、linked worktree 跨会话归属、W
     assert.equal(JSON.parse(bigCli.stdout).decision, 'allow');
   } finally {
     try { spawnSync('git', ['worktree', 'remove', '--force', wtDir], { cwd: dir }); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ctx gate：子目录坐标一致、源码删改触发卡片断链、暂存孤儿文档、错误 CHANGELOG 标题与 Git 不可用阻断', () => {
+  const dir = makeGitProject('ctx-gate-r2-');
+  try {
+    git(dir, ['checkout', '-b', 'feat/r2']);
+    const { base } = initScaffold(dir);
+    // 1. 卡片引用 src/app.ts#startApp，合入后仅暂存删除 startApp -> 即使未碰 engineering-context/ 也必须触发 cards-lint
+    fs.writeFileSync(
+      path.join(base, 'cards', 'demo.md'),
+      '# 仓库地图卡 — demo\n\n## 职责\n示例。\n\n## 业务域地图\n| 业务域 | 一句话 | 对应的需求小节 | 域卡 |\n|---|---|---|---|\n| 核心 | 启动 | 核心 | `cards/demo/核心.md` |\n\n## 确认\n2026-12-25\n',
+      'utf8',
+    );
+    fs.mkdirSync(path.join(base, 'cards', 'demo'), { recursive: true });
+    fs.writeFileSync(
+      path.join(base, 'cards', 'demo', '核心.md'),
+      '# 业务域卡 — demo › 核心\n\n## 职责\n启动入口。\n\n## 权威实现与对外接口\n- `src/app.ts#startApp`\n\n## 陷阱项\n- 无\n\n## 确认\n2026-12-25\n',
+      'utf8',
+    );
+    fs.mkdirSync(path.join(dir, 'docs', 'spec'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs', 'index.md'), '# Index\n', 'utf8');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'seed valid card and docs index']);
+
+    // 仅改 src/app.ts 删除符号 startApp + 暂存未登记的 active 文档 + 把 CHANGELOG 标题写成错误的 `## 未发布说明`
+    fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'export function renamedApp() { return 1 }\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'docs', 'spec', '2026-12-25-new.md'), '---\nlifecycle: active\n---\n# New\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '# CHANGELOG\n\n## 未发布说明\n\n- 错标题\n', 'utf8');
+    git(dir, ['add', 'src/app.ts', 'docs/spec/2026-12-25-new.md', 'CHANGELOG.md']);
+
+    // 从子目录 src/ 运行 ctx gate --staged --strict，验证坐标统一且四项全部精准命中
+    const subRes = runGate(null, { projectRoot: path.join(dir, 'src'), staged: true, strict: true });
+    assert.equal(subRes.ok, false);
+    assert.ok(subRes.findings.some((f) => f.rule === 'cards-lint' && f.severity === 'error'), '仅改源码导致卡片 cite 断链必须在 staged 下拦停');
+    assert.ok(subRes.findings.some((f) => f.rule === 'doc-index' && f.severity === 'warning'), 'staged 新增未登记 active 文档必须报 doc-index');
+    assert.ok(subRes.findings.some((f) => f.rule === 'changelog-check' && f.target === 'CHANGELOG.md'), '错误标题 `## 未发布说明` 必须报 changelog-check');
+
+    // 工作区模式下错误标题 CHANGELOG 也必须报 changelog-check 且 --strict 退出 1
+    const repoStrict = runCli(dir, ['gate', '--strict']);
+    assert.equal(repoStrict.status, 1);
+    assert.match(repoStrict.stdout, /changelog-check/);
+
+    // 仅删除源码文件（git rm）也必须触发未更新 CHANGELOG 告警
+    git(dir, ['reset', '--hard', 'HEAD']);
+    git(dir, ['rm', 'src/app.ts']);
+    const delSrc = runGate(null, { projectRoot: dir, staged: true });
+    assert.ok(delSrc.findings.some((f) => f.rule === 'changelog-check'), '仅删除源码文件也应触发 changelog-check');
+
+    // Git 不可用（PATH 为空导致 ENOENT）时 MUST 阻断而非静默放行
+    const brokenGit = runGate(null, { projectRoot: dir, staged: true, env: { PATH: '', Path: '' } });
+    assert.equal(brokenGit.ok, false, 'git 不可用时 MUST 阻断，不得静默放行');
+    assert.ok(brokenGit.findings.some((f) => f.severity === 'error'));
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -464,6 +557,7 @@ test('ctx gc：cards-health 检出、归档索引第 3 列与已核销替换清�
         '|---|---|---|---|---|---|',
         '| `oldA` | 函数 | `newA` | **删除** | 原保留项 | — |',
         '| `oldB` | 函数 | `newB` | 保留 | 兼容期至 2026-01-01 | ✅ 已核销 |',
+        '| `oldC` | 函数 | `newC` | 保留 | 2025-01-01 开始兼容，到期日 2027-06-01 | — |',
         '',
         '### 8.3 其他表',
         '| 被取代物 | 类型 | 取代者 | 处置 | 保留理由 |',

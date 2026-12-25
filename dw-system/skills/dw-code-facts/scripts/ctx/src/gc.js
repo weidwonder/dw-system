@@ -151,6 +151,7 @@ function scanReplacementLedgersInDoc(rel, text, today, items) {
       };
       const targetCol = findCol(/被取代|旧实现|旧逻辑|对象|条目/, 0);
       const actionCol = findCol(/处置|状态|去向|动作/, 3);
+      const dueCol = headers.findIndex((h) => /到期日|截止|期限/.test(h) && !/理由/.test(h));
       const verifyCol = headers.findIndex((h) => /核销|完成|备注/.test(h));
 
       // 从分隔行下一行起逐行解析表格数据
@@ -170,17 +171,41 @@ function scanReplacementLedgersInDoc(rel, text, today, items) {
         if (/^(?:删除|直接删除|改写|替换|原地替换|移除)/.test(plainAction)) continue;
         if (!/保留|延期/.test(plainAction)) continue;
 
+        // 优先取专用「到期日」列，其次按显式到期语义提取；仅在单日期无歧义时判过期，多无标日期单独提示核验
         const otherText = cols.filter((_, idx) => idx !== targetCol).join(' ');
-        const dateM = otherText.match(/20\d{2}-\d{2}-\d{2}/);
-        if (dateM && dateM[0] <= today) {
+        const dueCellDate = dueCol >= 0 ? (cols[dueCol] || '').match(/20\d{2}-\d{2}-\d{2}/) : null;
+        const explicitDueMatches = [...otherText.matchAll(/(?:到期日?|保留至|兼容至|截止|至)\s*[:：]?\s*(20\d{2}-\d{2}-\d{2})/g)];
+        const allDates = [...new Set([...otherText.matchAll(/20\d{2}-\d{2}-\d{2}/g)].map((x) => x[0]))];
+
+        let dueDate = null;
+        let ambiguousDates = false;
+        if (dueCellDate) {
+          dueDate = dueCellDate[0];
+        } else if (explicitDueMatches.length > 0) {
+          dueDate = explicitDueMatches[explicitDueMatches.length - 1][1];
+        } else if (allDates.length === 1) {
+          dueDate = allDates[0];
+        } else if (allDates.length > 1) {
+          ambiguousDates = true;
+        }
+
+        if (dueDate && dueDate <= today) {
           items.push({
             category: 'expired-ledger',
             severity: 'high',
             target: `docs/${rel}`,
-            summary: `替换清单保留项「${target}」已于 ${dateM[0]} 到期未清`,
+            summary: `替换清单保留项「${target}」已于 ${dueDate} 到期未清`,
             suggestion: '按到期动作删除被取代旧逻辑并在替换清单核销，同时将其移入卡片陷阱项',
           });
-        } else if (!dateM) {
+        } else if (ambiguousDates) {
+          items.push({
+            category: 'expired-ledger',
+            severity: 'low',
+            target: `docs/${rel}`,
+            summary: `替换清单保留项「${target}」含多个未标明语义的日期（${allDates.join('、')}），请核验实际到期日`,
+            suggestion: '在表格中明确标出「到期日 YYYY-MM-DD」或在独立到期日列填写',
+          });
+        } else if (!dueDate) {
           items.push({
             category: 'expired-ledger',
             severity: 'low',
@@ -294,6 +319,14 @@ function scanContextHealth(ctxDir, items) {
         target: 'engineering-context/cards-lint-baseline.json',
         summary: `卡片体检基线损坏：${err.message}`,
         suggestion: '从版本库恢复基线文件或修复 JSON 格式',
+      });
+    } else {
+      items.push({
+        category: 'cards-health',
+        severity: 'high',
+        target: 'engineering-context/cards/',
+        summary: `卡片体检执行失败：${err && err.message ? err.message : err}`,
+        suggestion: '检查 engineering-context/ 目录权限与文件可读性后重跑 `ctx lint-cards`',
       });
     }
   }

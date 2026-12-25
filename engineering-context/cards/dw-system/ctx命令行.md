@@ -46,5 +46,4 @@
 在仓库根跑 `node --test test/ctx-*.test.mjs`：`test/ctx-cards.test.mjs`（解析与诊断）、`test/ctx-cli.test.mjs`（全部命令与退出码）、`test/ctx-semantic.test.mjs`；依赖仓事实卡的读取层、`get-card` 四级查找与来源标记在 `test/ctx-dependency-cards.test.mjs`；fixtures 在 `test/fixtures/ctx-engineering-context/`。
 
 ## 确认
-2026-12-25｜新增 `gate.js`、`gc.js`、`audit-common.js` 分层与 `initScaffold` 生成 `runtime-env.md`：`dw-system/skills/dw-code-facts/scripts/ctx/src/{cli.js,commands.js,gate.js,gc.js,audit-common.js}`
-2026-09-22｜来源：`dw-system/skills/dw-code-facts/scripts/ctx/` 的 `src/cards.js` 读取层全文、`src/commands.js` 的 `getCard` / `discover` / `originTag` / `initScaffold`、`src/lint.js` 全文、`src/cli.js` 的 `get-card` 分支与两条人读行、`src/semantic.js` 的 `searchSemantic`，`README.md` 的 §card 格式约定与 §lint-cards，以及 `test/ctx-dependency-cards.test.mjs` 的用例清单
+2026-12-25｜来源：`dw-system/skills/dw-code-facts/scripts/ctx/src/{cli.js,cards.js,commands.js,lint.js,semantic.js,gate.js,gc.js,audit-common.js}`、`README.md` 与 `test/ctx-{cards,cli,semantic,dependency-cards,gate-gc}.test.mjs`

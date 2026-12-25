@@ -4,10 +4,10 @@
 //   worktree-gate   主工作树主分支禁直改源码（未跟踪的 .tmp/<任务名>/ 除外）
 //   holdout-guard   tests/holdout/（或 test/holdout/）只读盲测目录禁擅改（除非 DW_ALLOW_HOLDOUT_EDIT=1）
 //   tmp-leak        .tmp/ 或 **/secrets/（不含 secrets.example/）禁止存在或留在 Git 索引中
-//   changelog-check 仓库根 CHANGELOG.md 须含 ## 未发布；--staged 含源码改动时提示补条目
+//   changelog-check 仓库根 CHANGELOG.md 须含完整 `## 未发布` 标题；--staged 含源码改动时提示补条目
 //   entry-hygiene   AGENTS.md / GEMINI.md / CLAUDE.md 禁止残留硬编码本机绝对路径
-//   cards-lint      复用 lint-cards 拦截新增卡片违规（--staged 读索引快照，不混入未暂存工作树）
-//   doc-index       docs/spec|plan|report 中 lifecycle: active 未入索引的孤儿文档提示
+//   cards-lint      复用 lint-cards 拦截新增卡片违规（--staged 单次 checkout-index 快照，不混入未暂存工作树）
+//   doc-index       docs/spec|plan|report 中 lifecycle: active 未在 docs/index.md 登记的孤儿文档提示
 //   file-budget     单源码文件超行数阈值警戒（默认 1500 行，仅 warning，不误杀既有存量）
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,8 +28,10 @@ import {
 } from './audit-common.js';
 
 const HOLDOUT_RE = /(?:^|\/)tests?\/holdout(?:\/|$)/i;
+const HOLDOUT_CMD_RE = /(?:^|[\s"'/\\>=:])tests?[\\/]holdout(?:$|[\s"'/\\;|&])/i;
 // 精确匹配整段 `.tmp` 或 `secrets` 目录，不误伤 `secrets.example`，也不给 `secrets.example/secrets/...` 留绕过通道
 const SECRET_LEAK_RE = /(?:^|\/)(?:\.tmp|secrets)(?:\/|$)/i;
+const CHANGELOG_UNRELEASED_RE = /^##[ \t]+未发布[ \t]*$/m;
 const READONLY_TOOLS = new Set([
   'read_file', 'read', 'view_file', 'view_file_outline', 'view_code_item',
   'grep', 'grep_search', 'glob', 'find_by_name', 'list_dir', 'ls', 'search',
@@ -37,17 +39,18 @@ const READONLY_TOOLS = new Set([
 const SHELL_WRITE_HINT_RE = /(?:>>?\s*|\b(?:rm|mv|cp|tee|truncate|touch|install|chmod|chown|unlink)\b|\bsed\s+-i|\bperl\s+-i|\bgit\s+(?:rm|mv|checkout|restore)\b)/i;
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
-export { countTextLines };
-
-function gitRaw(cwd, args) {
+function gitRaw(cwd, args, env = process.env) {
+  const execEnv = env === process.env ? process.env : { ...process.env, ...env };
   const r = spawnSync('git', args, {
     cwd,
+    env: execEnv,
     encoding: 'utf8',
     maxBuffer: GIT_MAX_BUFFER,
     windowsHide: true,
   });
   return {
     ok: r.status === 0 && !r.error,
+    status: r.status,
     stdout: r.stdout || '',
     stderr: (r.stderr || '').trim(),
     error: r.error ? (r.error.code || r.error.message) : null,
@@ -65,47 +68,69 @@ function realOrResolve(p) {
 function nearestExistingDir(targetPath) {
   let cur = path.resolve(targetPath);
   for (let i = 0; i < 64; i++) {
-    if (fs.existsSync(cur)) {
-      try {
-        return fs.statSync(cur).isDirectory() ? cur : path.dirname(cur);
-      } catch {
-        return path.dirname(cur);
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isDirectory()) return cur;
+      if (st.isSymbolicLink()) {
+        try {
+          if (fs.statSync(cur).isDirectory()) return fs.realpathSync(cur);
+        } catch {
+          return path.dirname(cur);
+        }
       }
+      return path.dirname(cur);
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return null;
+      cur = parent;
     }
-    const parent = path.dirname(cur);
-    if (parent === cur) return null;
-    cur = parent;
   }
   return null;
 }
 
-function getGitContext(dir) {
-  if (!dir || !fs.existsSync(dir)) return null;
-  const inside = gitRaw(dir, ['rev-parse', '--is-inside-work-tree']);
-  if (!inside.ok || inside.stdout.trim() !== 'true') return null;
+/**
+ * 探测目录所属 Git 工作树上下文；显式区分：
+ * - `git`：处于合法 Git 工作树
+ * - `not-git`：确认不在 Git 仓库内（允许优雅降级跳过 Git 规则）
+ * - `error`：git 命令不可用、权限失败或仓库损坏（绝不静默放行）
+ */
+function getGitContext(dir, env = process.env) {
+  if (!dir || !fs.existsSync(dir)) return { status: 'not-git' };
+  const inside = gitRaw(dir, ['rev-parse', '--is-inside-work-tree'], env);
+  if (inside.error) {
+    return { status: 'error', error: `无法执行 git（${inside.error}）` };
+  }
+  if (!inside.ok) {
+    if (/not a git repository/i.test(inside.stderr)) return { status: 'not-git' };
+    return { status: 'error', error: inside.stderr || `git rev-parse 退出码 ${inside.status}` };
+  }
+  if (inside.stdout.trim() !== 'true') return { status: 'not-git' };
 
-  const topRes = gitRaw(dir, ['rev-parse', '--show-toplevel']);
-  const topLevel = topRes.ok ? realOrResolve(topRes.stdout.trim()) : realOrResolve(dir);
+  const topRes = gitRaw(dir, ['rev-parse', '--show-toplevel'], env);
+  if (!topRes.ok || !topRes.stdout.trim()) {
+    return { status: 'error', error: topRes.error || topRes.stderr || '无法解析 Git 工作树根' };
+  }
+  const topLevel = realOrResolve(topRes.stdout.trim());
 
   // 优先 symbolic-ref：在刚 git init 的 unborn HEAD 上也能正确读出 main/master
-  const symHead = gitRaw(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const symHead = gitRaw(topLevel, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env);
   let branch = symHead.ok ? symHead.stdout.trim() : null;
   if (!branch) {
-    const revHead = gitRaw(dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    const revHead = gitRaw(topLevel, ['rev-parse', '--abbrev-ref', 'HEAD'], env);
     branch = revHead.ok ? revHead.stdout.trim() : null;
   }
 
-  const gitDirRes = gitRaw(dir, ['rev-parse', '--git-dir']);
-  const commonDirRes = gitRaw(dir, ['rev-parse', '--git-common-dir']);
+  const gitDirRes = gitRaw(topLevel, ['rev-parse', '--git-dir'], env);
+  const commonDirRes = gitRaw(topLevel, ['rev-parse', '--git-common-dir'], env);
   let isMainWorktree = true;
   if (gitDirRes.ok && commonDirRes.ok) {
-    const absGit = realOrResolve(path.resolve(dir, gitDirRes.stdout.trim()));
-    const absCommon = realOrResolve(path.resolve(dir, commonDirRes.stdout.trim()));
+    const absGit = realOrResolve(path.resolve(topLevel, gitDirRes.stdout.trim()));
+    const absCommon = realOrResolve(path.resolve(topLevel, commonDirRes.stdout.trim()));
     isMainWorktree = posix(absGit).toLowerCase() === posix(absCommon).toLowerCase();
   }
 
   let defaultBranch = null;
-  const symRemote = gitRaw(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+  const symRemote = gitRaw(topLevel, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], env);
   if (symRemote.ok && symRemote.stdout.trim().includes('/')) {
     defaultBranch = symRemote.stdout.trim().split('/').slice(1).join('/');
   }
@@ -113,14 +138,14 @@ function getGitContext(dir) {
   const isDefaultBranch = Boolean(
     branch && (branch === 'main' || branch === 'master' || (defaultBranch && branch === defaultBranch)),
   );
-  return { branch, topLevel, isMainWorktree, isDefaultBranch };
+  return { status: 'git', branch, topLevel, isMainWorktree, isDefaultBranch };
 }
 
 /**
- * 解析 `git status --porcelain=v1 -z -uall`，保留完整状态字、原始未转义路径及重命名源/目标双路径。
+ * 解析 `git status --porcelain=v1 -z -uall`（恒在 repoRoot 执行，坐标统一相对仓库根）。
  */
-function readPorcelainZ(projectRoot) {
-  const res = gitRaw(projectRoot, ['status', '--porcelain=v1', '-z', '-uall']);
+function readPorcelainZ(repoRoot, env) {
+  const res = gitRaw(repoRoot, ['status', '--porcelain=v1', '-z', '-uall'], env);
   if (!res.ok) return { ok: false, error: res.error || res.stderr || 'git status 执行失败', entries: [] };
   const tokens = res.stdout.split('\0');
   const entries = [];
@@ -143,11 +168,10 @@ function readPorcelainZ(projectRoot) {
 }
 
 /**
- * 解析 `git diff --cached --name-status -z`，返回暂存变更条目（含状态码及重命名源/目标双路径）。
- * 在 unborn HEAD 上 `git diff --cached` 同样合法（Git 对比空树）。
+ * 解析 `git diff --cached --name-status -z`（恒在 repoRoot 执行，坐标统一相对仓库根）。
  */
-function readStagedZ(projectRoot) {
-  const res = gitRaw(projectRoot, ['diff', '--cached', '--name-status', '-z']);
+function readStagedZ(repoRoot, env) {
+  const res = gitRaw(repoRoot, ['diff', '--cached', '--name-status', '-z'], env);
   if (!res.ok) return { ok: false, error: res.error || res.stderr || 'git diff --cached 执行失败', entries: [] };
   const tokens = res.stdout.split('\0');
   const entries = [];
@@ -171,16 +195,19 @@ function readStagedZ(projectRoot) {
   return { ok: true, entries };
 }
 
-function readIndexFilesZ(projectRoot) {
-  const res = gitRaw(projectRoot, ['ls-files', '-z']);
+function readIndexFilesZ(repoRoot, env) {
+  const res = gitRaw(repoRoot, ['ls-files', '-z'], env);
   if (!res.ok) return { ok: false, error: res.error || res.stderr || 'git ls-files 执行失败', files: [] };
   const files = res.stdout.split('\0').filter(Boolean).map(posix);
   return { ok: true, files };
 }
 
-function readStagedBlob(projectRoot, relPath) {
-  const res = gitRaw(projectRoot, ['show', `:${posix(relPath)}`]);
-  return res.ok ? res.stdout : null;
+function readStagedBlob(repoRoot, relPath, env) {
+  const res = gitRaw(repoRoot, ['show', `:${posix(relPath)}`], env);
+  if (!res.ok) {
+    return { ok: false, content: null, error: res.error || res.stderr || `无法读取暂存对象 :${relPath}` };
+  }
+  return { ok: true, content: res.stdout, error: null };
 }
 
 function isTmpPath(rel) {
@@ -208,8 +235,8 @@ function scanEntryHardcodedPaths(projectRoot, stagedMap) {
   return hits;
 }
 
-function scanOrphanActiveDocs(projectRoot) {
-  const docsDir = path.join(projectRoot, 'docs');
+function scanOrphanActiveDocs(rootDir) {
+  const docsDir = path.join(rootDir, 'docs');
   if (!fs.existsSync(docsDir)) return [];
   const idxPath = path.join(docsDir, 'index.md');
   if (!fs.existsSync(idxPath)) return [];
@@ -250,34 +277,20 @@ function scanOversizedFiles(projectRoot, fileBudget) {
   return found;
 }
 
-/** 暂存模式下把索引中的 engineering-context/ 与相关源码快照导出到临时目录跑卡片体检，避免混入未暂存工作树。 */
-function lintStagedCards(projectRoot, ctxRelDir, indexFiles, push) {
-  const prefix = ctxRelDir ? `${posix(ctxRelDir)}/` : 'engineering-context/';
-  const ctxFiles = indexFiles.filter((f) => f.startsWith(prefix));
-  if (ctxFiles.length === 0) return;
-
-  const snapRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-gate-staged-'));
+/**
+ * 用单次 `git checkout-index -a -f --prefix=<snapRoot>/` 导出完整暂存快照，
+ * 消除 O(N) 子进程风暴并原生兼容二进制/目录结构，统一供 staged 卡片体检与文档索引检查使用。
+ */
+function withStagedSnapshot(repoRoot, env, fn) {
+  const snapRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-gate-snap-'));
+  const prefix = `${posix(snapRoot)}/`;
   try {
-    // 仅物化索引里的文件以校验暂存态卡片与 cite
-    for (const f of indexFiles) {
-      if (isSecretLeakPath(f)) continue;
-      const blob = readStagedBlob(projectRoot, f);
-      if (blob === null) continue;
-      const dst = path.join(snapRoot, ...f.split('/'));
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.writeFileSync(dst, blob, 'utf8');
+    const co = gitRaw(repoRoot, ['checkout-index', '--all', '--force', `--prefix=${prefix}`], env);
+    if (!co.ok) {
+      return { ok: false, error: co.error || co.stderr || 'git checkout-index 导出暂存快照失败' };
     }
-    const snapCtxDir = path.join(snapRoot, ...prefix.slice(0, -1).split('/'));
-    const lintRes = compareWithBaseline(snapCtxDir);
-    for (const v of lintRes.fresh) {
-      push('cards-lint', 'error', v, `暂存态卡片体检新增违规：${v}（运行 ctx lint-cards 查看修复说明）`);
-    }
-  } catch (err) {
-    if (err instanceof BaselineError) {
-      push('cards-lint', 'error', `${prefix}cards-lint-baseline.json`, `卡片体检基线损坏：${err.message}`);
-    } else {
-      throw err;
-    }
+    fn(snapRoot);
+    return { ok: true, error: null };
   } finally {
     fs.rmSync(snapRoot, { recursive: true, force: true });
   }
@@ -299,34 +312,37 @@ export function runGate(ctxDir, opts = {}) {
   const findings = [];
   const push = (rule, severity, target, message) => findings.push({ rule, severity, target, message });
 
-  const gitCtx = getGitContext(projectRoot);
+  const gitCtx = getGitContext(projectRoot, env);
   const allowHoldout = env.DW_ALLOW_HOLDOUT_EDIT === '1';
 
   let stagedEntries = [];
   let indexFiles = [];
   let stagedEntryMap = null;
 
-  if (gitCtx) {
-    const idxRes = readIndexFilesZ(projectRoot);
+  if (gitCtx.status === 'error') {
+    push('worktree-gate', 'error', projectRoot, `Git 环境探测异常（${gitCtx.error}），拒绝静默放行`);
+  } else if (gitCtx.status === 'git') {
+    const repoRoot = gitCtx.topLevel;
+    const idxRes = readIndexFilesZ(repoRoot, env);
     if (!idxRes.ok) {
-      push('tmp-leak', 'error', projectRoot, `无法读取 Git 索引文件列表（${idxRes.error}），拒绝静默放行`);
+      push('tmp-leak', 'error', repoRoot, `无法读取 Git 索引文件列表（${idxRes.error}），拒绝静默放行`);
     } else {
       indexFiles = idxRes.files;
     }
 
     let changedPaths = [];
     if (staged) {
-      const stRes = readStagedZ(projectRoot);
+      const stRes = readStagedZ(repoRoot, env);
       if (!stRes.ok) {
-        push('worktree-gate', 'error', projectRoot, `无法读取暂存区变更（${stRes.error}），拒绝静默放行`);
+        push('worktree-gate', 'error', repoRoot, `无法读取暂存区变更（${stRes.error}），拒绝静默放行`);
       } else {
         stagedEntries = stRes.entries;
         changedPaths = stagedEntries.flatMap((e) => e.paths);
       }
     } else {
-      const poRes = readPorcelainZ(projectRoot);
+      const poRes = readPorcelainZ(repoRoot, env);
       if (!poRes.ok) {
-        push('worktree-gate', 'error', projectRoot, `无法读取工作区状态（${poRes.error}），拒绝静默放行`);
+        push('worktree-gate', 'error', repoRoot, `无法读取工作区状态（${poRes.error}），拒绝静默放行`);
       } else {
         changedPaths = poRes.entries.flatMap((e) => e.paths);
         // 1. worktree-gate（工作区模式：允许未跟踪 .tmp/）
@@ -393,7 +409,10 @@ export function runGate(ctxDir, opts = {}) {
     // 4. staged 模式只检验实际待提交的暂存内容
     if (staged) {
       const liveStaged = stagedEntries.filter((e) => e.code !== 'D');
-      const hasSourceChange = liveStaged.some((e) => SOURCE_EXT_RE.test(e.path) && !TEST_FILE_RE.test(e.path));
+      // 源码变更判断包含删除与重命名源/目标路径，防止仅删源码文件绕过 CHANGELOG 提示
+      const hasSourceChange = stagedEntries.some((e) =>
+        e.paths.some((p) => SOURCE_EXT_RE.test(p) && !TEST_FILE_RE.test(p)),
+      );
       const touchedChangelog = liveStaged.some((e) => e.path === 'CHANGELOG.md');
       if (hasSourceChange && !touchedChangelog) {
         push(
@@ -404,16 +423,23 @@ export function runGate(ctxDir, opts = {}) {
         );
       }
       if (touchedChangelog) {
-        const clText = readStagedBlob(projectRoot, 'CHANGELOG.md');
-        if (clText !== null && !/^## 未发布/m.test(clText)) {
-          push('changelog-check', 'warning', 'CHANGELOG.md', '暂存的 CHANGELOG.md 缺少「## 未发布」小节');
+        const clBlob = readStagedBlob(repoRoot, 'CHANGELOG.md', env);
+        if (!clBlob.ok) {
+          push('changelog-check', 'error', 'CHANGELOG.md', `读取暂存 CHANGELOG.md 失败（${clBlob.error}）`);
+        } else if (!CHANGELOG_UNRELEASED_RE.test(clBlob.content)) {
+          push('changelog-check', 'warning', 'CHANGELOG.md', '暂存的 CHANGELOG.md 缺少完整「## 未发布」小节标题');
         }
       }
 
       stagedEntryMap = new Map();
       for (const e of liveStaged) {
         if (e.path === 'AGENTS.md' || e.path === 'GEMINI.md' || e.path === 'CLAUDE.md') {
-          stagedEntryMap.set(e.path, readStagedBlob(projectRoot, e.path) || '');
+          const entryBlob = readStagedBlob(repoRoot, e.path, env);
+          if (!entryBlob.ok) {
+            push('entry-hygiene', 'error', e.path, `读取暂存入口文件失败（${entryBlob.error}）`);
+          } else {
+            stagedEntryMap.set(e.path, entryBlob.content);
+          }
         }
       }
 
@@ -421,20 +447,62 @@ export function runGate(ctxDir, opts = {}) {
       if (fileBudget > 0) {
         for (const e of liveStaged) {
           if (!SOURCE_EXT_RE.test(e.path) || TEST_FILE_RE.test(e.path)) continue;
-          const blob = readStagedBlob(projectRoot, e.path);
-          if (blob === null) continue;
-          const lines = countTextLines(blob);
+          const blob = readStagedBlob(repoRoot, e.path, env);
+          if (!blob.ok) {
+            push('file-budget', 'error', e.path, `读取暂存源码文件失败（${blob.error}）`);
+            continue;
+          }
+          const lines = countTextLines(blob.content);
           if (lines > fileBudget) {
             push('file-budget', 'warning', e.path, `暂存源码文件超过 ${fileBudget} 行上限（${lines} 行），建议按边界拆分`);
           }
         }
       }
 
-      // 暂存模式下仅当暂存变更涉及 engineering-context/ 时检验索引态卡片
-      const ctxRel = ctxDir ? posix(path.relative(projectRoot, path.resolve(ctxDir))) : 'engineering-context';
-      const touchedCtx = stagedEntries.some((e) => e.paths.some((p) => p.startsWith(`${ctxRel}/`)));
-      if (touchedCtx) {
-        lintStagedCards(projectRoot, ctxRel, indexFiles, push);
+      // 暂存快照检查：有暂存变更时用单次 checkout-index 同时核验卡片体检（含源码改删致 cite 断链）与 docs/ 索引孤儿
+      const ctxRel = ctxDir
+        ? posix(path.relative(repoRoot, realOrResolve(ctxDir)))
+        : 'engineering-context';
+      const hasIndexCtx = indexFiles.some((f) => f.startsWith(`${ctxRel}/`));
+      const hasIndexDocsIdx = indexFiles.includes('docs/index.md');
+      const touchedDocs = stagedEntries.some((e) => e.paths.some((p) => p.startsWith('docs/')));
+      const needCardsSnap = hasIndexCtx && stagedEntries.length > 0;
+      const needDocsSnap = hasIndexDocsIdx && touchedDocs;
+
+      if (needCardsSnap || needDocsSnap) {
+        const snapRes = withStagedSnapshot(repoRoot, env, (snapRoot) => {
+          if (needCardsSnap) {
+            const snapCtxDir = path.join(snapRoot, ...ctxRel.split('/'));
+            if (fs.existsSync(snapCtxDir)) {
+              try {
+                const lintRes = compareWithBaseline(snapCtxDir);
+                for (const v of lintRes.fresh) {
+                  push('cards-lint', 'error', v, `暂存态卡片体检新增违规：${v}（运行 ctx lint-cards 查看修复说明）`);
+                }
+              } catch (err) {
+                if (err instanceof BaselineError) {
+                  push('cards-lint', 'error', `${ctxRel}/cards-lint-baseline.json`, `卡片体检基线损坏：${err.message}`);
+                } else {
+                  push('cards-lint', 'error', ctxRel, `暂存态卡片体检异常：${err && err.message ? err.message : err}`);
+                }
+              }
+            }
+          }
+          if (needDocsSnap) {
+            const stagedOrphans = scanOrphanActiveDocs(snapRoot);
+            if (stagedOrphans.length > 0) {
+              push(
+                'doc-index',
+                'warning',
+                stagedOrphans[0],
+                `暂存态存在 ${stagedOrphans.length} 篇 lifecycle: active 文档未在 docs/index.md 中登记（首个：${stagedOrphans[0]}）`,
+              );
+            }
+          }
+        });
+        if (!snapRes.ok) {
+          push('cards-lint', 'error', repoRoot, `暂存快照校验失败（${snapRes.error}），拒绝静默放行`);
+        }
       }
     }
   }
@@ -444,8 +512,8 @@ export function runGate(ctxDir, opts = {}) {
     const clPath = path.join(projectRoot, 'CHANGELOG.md');
     if (fs.existsSync(clPath)) {
       const clText = fs.readFileSync(clPath, 'utf8');
-      if (!/^## 未发布/m.test(clText)) {
-        push('changelog-check', 'warning', 'CHANGELOG.md', 'CHANGELOG.md 缺少「## 未发布」小节');
+      if (!CHANGELOG_UNRELEASED_RE.test(clText)) {
+        push('changelog-check', 'warning', 'CHANGELOG.md', 'CHANGELOG.md 缺少完整「## 未发布」小节标题');
       }
     }
 
@@ -504,7 +572,7 @@ export function runGate(ctxDir, opts = {}) {
   return {
     ok,
     mode: staged ? 'staged' : 'repo',
-    branch: gitCtx ? gitCtx.branch : null,
+    branch: gitCtx.status === 'git' ? gitCtx.branch : null,
     errorCount,
     warningCount,
     findings,
@@ -533,8 +601,9 @@ function extractHookTarget(payload) {
   return { toolName, paths: candidates, command };
 }
 
-function relativeInside(rootDir, absTarget, caseInsensitive) {
-  const normRoot = posix(realOrResolve(rootDir));
+/** 跨平台判断 absTarget 是否在 rootDir 内并返回正斜杠相对路径；纯字符串/路径比较，供三平台单测复用。 */
+export function relativeInside(rootDir, absTarget, caseInsensitive = false) {
+  const normRoot = posix(rootDir).replace(/\/+$/, '');
   const normTarget = posix(absTarget);
   const cmpRoot = caseInsensitive ? normRoot.toLowerCase() : normRoot;
   const cmpTarget = caseInsensitive ? normTarget.toLowerCase() : normTarget;
@@ -544,7 +613,93 @@ function relativeInside(rootDir, absTarget, caseInsensitive) {
 }
 
 /**
- * Harness PreToolUse 薄钩子模式：从标准输入读 JSON，按目标实际所属 Git worktree 拦截违规写盘与破坏性命令。
+ * 解析目标路径的词法位置与真实符号链接落点（含悬空软链），防止特性 worktree 内的软链穿透改写主工作树或盲测目录。
+ */
+function expandTargetWithSymlink(absTarget) {
+  const results = [];
+  const parentDir = nearestExistingDir(absTarget);
+  const lexicalResolved = parentDir
+    ? path.join(realOrResolve(parentDir), path.relative(parentDir, absTarget))
+    : absTarget;
+  results.push({ abs: lexicalResolved, probeDir: parentDir });
+
+  // 若最终路径本身存在且是符号链接，同时解析其真实目标（含悬空软链目标）并纳入同一校验
+  try {
+    const st = fs.lstatSync(absTarget);
+    if (st.isSymbolicLink()) {
+      let realDest;
+      try {
+        realDest = fs.realpathSync(absTarget);
+      } catch {
+        const linkRaw = fs.readlinkSync(absTarget);
+        realDest = path.resolve(path.dirname(absTarget), linkRaw);
+      }
+      if (posix(realDest) !== posix(lexicalResolved)) {
+        results.push({ abs: realDest, probeDir: nearestExistingDir(realDest) });
+      }
+    }
+  } catch {
+    // 文件尚不存在，只校验 lexicalResolved
+  }
+  return results;
+}
+
+/** 从明显带写盘意图的 shell 命令中提取潜在目标路径（重定向目标及常见文件修改命令的非选项参数）。 */
+function extractCommandWriteTargets(command) {
+  const stripped = String(command || '')
+    .replace(/\d?>>?\s*\/dev\/null\b/g, ' ')
+    .replace(/\d?>&\d+/g, ' ');
+  if (!SHELL_WRITE_HINT_RE.test(stripped)) return { isWrite: false, targets: [] };
+
+  const targets = [];
+  // 1. 提取重定向目标 `>file` / `>> "file"`
+  const redirRe = />>?\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g;
+  let m;
+  while ((m = redirRe.exec(stripped)) !== null) {
+    const t = (m[1] || m[2] || m[3] || '').trim();
+    if (t && t !== '/dev/null' && !t.startsWith('&')) targets.push(t);
+  }
+  // 2. 提取 touch / rm / mv / cp / tee / truncate / unlink / chmod / chown / git rm|mv|checkout|restore 后的路径参数
+  const cmdRe = /\b(?:touch|rm|mv|cp|tee|truncate|unlink|chmod|chown|git\s+(?:rm|mv|checkout|restore))\s+([^;&|\n]+)/gi;
+  while ((m = cmdRe.exec(stripped)) !== null) {
+    const rawArgs = m[1].match(/"[^"]+"|'[^']+'|\S+/g) || [];
+    for (const tok of rawArgs) {
+      const clean = tok.replace(/^['"]|['"]$/g, '');
+      if (!clean || clean.startsWith('-') || clean === '--') continue;
+      targets.push(clean);
+    }
+  }
+  return { isWrite: true, targets };
+}
+
+function checkTargetPath(rawTarget, sessionRoot, allowHoldout, caseInsensitive, env) {
+  const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(sessionRoot, rawTarget);
+  for (const candidate of expandTargetWithSymlink(absTarget)) {
+    const targetGit = getGitContext(candidate.probeDir || sessionRoot, env);
+    const relFromRepo = targetGit.status === 'git'
+      ? relativeInside(realOrResolve(targetGit.topLevel), candidate.abs, caseInsensitive)
+      : null;
+    const rel = relFromRepo !== null ? relFromRepo : posix(rawTarget);
+
+    if (!allowHoldout && HOLDOUT_RE.test(rel)) {
+      return {
+        decision: 'block',
+        reason: `[holdout-guard] 禁止在编码期修改只读盲测目录 ${rel}；确需改需求请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1`,
+      };
+    }
+
+    if (relFromRepo !== null && targetGit.status === 'git' && targetGit.isMainWorktree && targetGit.isDefaultBranch && !isTmpPath(rel)) {
+      return {
+        decision: 'block',
+        reason: `[worktree-gate] 禁止在主工作树主分支「${targetGit.branch}」直接写入 ${rel}；请先建独立 worktree（临时文件仅允许写入 .tmp/<任务名>/）`,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Harness PreToolUse 薄钩子模式：从标准输入读 JSON，按目标实际所属 Git worktree 与符号链接真实落点拦截违规写盘与破坏性命令。
  */
 export function evaluateHookStdin(stdinText, opts = {}) {
   const {
@@ -571,39 +726,38 @@ export function evaluateHookStdin(stdinText, opts = {}) {
   const allowHoldout = env.DW_ALLOW_HOLDOUT_EDIT === '1';
   const caseInsensitive = platform === 'win32';
 
-  // 命令执行类工具：拦截指向 tests/holdout 的明显写盘/删改命令
-  if (command && !allowHoldout && SHELL_WRITE_HINT_RE.test(command) && /(?:^|[\s"'/\\])tests?[\\/]holdout(?:$|[\s"'/\\])/i.test(command)) {
-    return {
-      decision: 'block',
-      reason: '[holdout-guard] 检测到可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',
-    };
+  // 命令执行类工具：同时执行盲测保护与主工作树主分支防直写校验
+  if (command) {
+    const { isWrite, targets } = extractCommandWriteTargets(command);
+    if (isWrite) {
+      if (!allowHoldout && HOLDOUT_CMD_RE.test(command)) {
+        return {
+          decision: 'block',
+          reason: '[holdout-guard] 检测到可能修改只读盲测目录 tests/holdout/ 的命令；确需变更请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1',
+        };
+      }
+      for (const t of targets) {
+        const hit = checkTargetPath(t, sessionRoot, allowHoldout, caseInsensitive, env);
+        if (hit) return hit;
+      }
+      // 主工作树主分支上无法确认全部写入目标都落在 .tmp/ 或独立 worktree 时，默认阻断写盘命令
+      if (targets.length === 0) {
+        const sessionGit = getGitContext(sessionRoot, env);
+        if (sessionGit.status === 'git' && sessionGit.isMainWorktree && sessionGit.isDefaultBranch) {
+          return {
+            decision: 'block',
+            reason: `[worktree-gate] 主工作树主分支「${sessionGit.branch}」禁止执行写盘命令；请先建独立 worktree 再执行`,
+          };
+        }
+      }
+    }
   }
 
   if (paths.length === 0) return { decision: 'allow', diagnostic: null };
 
   for (const rawTarget of paths) {
-    const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(sessionRoot, rawTarget);
-    const parentDir = nearestExistingDir(absTarget);
-    // 用目标文件最近已存在父目录解析其真正所属的 Git 工作树（避免主工作树会话误拦 .worktrees/<task>/，也防止反向绕过）
-    const targetGit = getGitContext(parentDir || sessionRoot);
-    const relFromRepo = targetGit
-      ? relativeInside(targetGit.topLevel, parentDir ? path.join(realOrResolve(parentDir), path.relative(parentDir, absTarget)) : absTarget, caseInsensitive)
-      : null;
-    const rel = relFromRepo !== null ? relFromRepo : posix(rawTarget);
-
-    if (!allowHoldout && HOLDOUT_RE.test(rel)) {
-      return {
-        decision: 'block',
-        reason: `[holdout-guard] 禁止在编码期修改只读盲测目录 ${rel}；确需改需求请经拍板人确认后设置 DW_ALLOW_HOLDOUT_EDIT=1`,
-      };
-    }
-
-    if (relFromRepo !== null && targetGit && targetGit.isMainWorktree && targetGit.isDefaultBranch && !isTmpPath(rel)) {
-      return {
-        decision: 'block',
-        reason: `[worktree-gate] 禁止在主工作树主分支「${targetGit.branch}」直接写入 ${rel}；请先建独立 worktree（临时文件仅允许写入 .tmp/<任务名>/）`,
-      };
-    }
+    const hit = checkTargetPath(rawTarget, sessionRoot, allowHoldout, caseInsensitive, env);
+    if (hit) return hit;
   }
 
   return { decision: 'allow', diagnostic: null };

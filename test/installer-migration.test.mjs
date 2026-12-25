@@ -20,15 +20,16 @@ function runInstaller(target, extraArgs = []) {
   ], { encoding: 'utf8' })
 }
 
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
-const SEMVER_MD_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\.md$/
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/
+const SEMVER_MD_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?\.md$/
 
 function cmpSemver(a, b) {
   const pa = SEMVER_RE.exec(a)
   const pb = SEMVER_RE.exec(b)
   for (let i = 1; i <= 3; i++) {
-    const diff = Number(pa[i]) - Number(pb[i])
-    if (diff !== 0) return diff
+    const da = BigInt(pa[i])
+    const db = BigInt(pb[i])
+    if (da !== db) return da < db ? -1 : 1
   }
   const ap = pa[4] ? pa[4].split('.') : []
   const bp = pb[4] ? pb[4].split('.') : []
@@ -39,7 +40,11 @@ function cmpSemver(a, b) {
     if (ap[i] === bp[i]) continue
     const an = /^\d+$/.test(ap[i])
     const bn = /^\d+$/.test(bp[i])
-    if (an && bn) return Number(ap[i]) - Number(bp[i])
+    if (an && bn) {
+      const diff = BigInt(ap[i]) - BigInt(bp[i])
+      if (diff !== 0n) return diff < 0n ? -1 : 1
+      continue
+    }
     if (an) return -1
     if (bn) return 1
     return ap[i] < bp[i] ? -1 : 1
@@ -124,6 +129,18 @@ test('SemVer 2.0 预发布版本排序：5.1.0 < 6.0.0-alpha.1 < 6.0.0-alpha.2 <
     assert.ok(i2 !== -1 && i10 !== -1 && ib !== -1 && ifinal !== -1, `应按区间打印 4 份指南：\n${multi.stdout}`)
     assert.ok(i2 < i10 && i10 < ib && ib < ifinal, '生产安装器必须按 SemVer 2.0 顺序输出 alpha.2 → alpha.10 → beta.1 → 6.0.0')
     assert.equal(multi.stdout.indexOf('6.0.0-alpha.1.md'), -1, '已装版本自身的迁移指南不应重复打印')
+
+    // BigInt 精度保护与拒绝非法前导零预发布（1.0.0-01 不被当合法迁移指南，9007199254740992 < 9007199254740993 正确识别升级）
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'migrations', '1.0.0-01.md'), '# bad\n\n## 需要的动作\n- x\n')
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'VERSION'), '9007199254740993.0.0\n')
+    writeFileSync(path.join(fakeSrc, 'dw-system', 'migrations', '9007199254740993.0.0.md'), '# big\n\n## 需要的动作\n- big\n')
+    writeFileSync(path.join(target, '.agents', 'skills', 'dw-system.version'), '9007199254740992.0.0\n')
+    const bigUp = spawnSync(process.execPath, [
+      path.join(repoRoot, 'install.mjs'), target, `--source-dir=${fakeSrc}`, '--no-agentic', '--no-codegraph', '--no-ctx-link', '--dry-run',
+    ], { encoding: 'utf8' })
+    assert.equal(bigUp.status, 0, bigUp.stderr || bigUp.stdout)
+    assert.match(bigUp.stdout, /9007199254740993\.0\.0\.md/, '超大主版本号必须用 BigInt 正确识别升级')
+    assert.equal(bigUp.stdout.indexOf('1.0.0-01.md'), -1, '非法前导零预发布文件名 MUST 被忽略')
   } finally {
     rmSync(fakeSrc, { recursive: true, force: true })
     rmSync(target, { recursive: true, force: true })

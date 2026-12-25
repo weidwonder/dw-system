@@ -121,7 +121,7 @@ test('--install-hooks 写入受管钩子并设 core.hooksPath，--dry-run 零落
     assert.notEqual(leakCommit.status, 0, 'linked worktree 暂存 secrets/ 必须被 pre-commit 拦停');
     assert.match(leakCommit.stdout + leakCommit.stderr, /tmp-leak/);
 
-    // linked worktree 下 PreToolUse 命令也应通过 --git-common-dir 正常工作
+    // linked worktree 下 PreToolUse 命令也应通过 --git-common-dir 正常工作：普通写盘放行 + 写盲测目录必须拦截（防止降级 allow 掩盖失效）
     const wtHookAllow = spawnSync(preToolCmd, {
       cwd: wtDir,
       shell: true,
@@ -130,14 +130,27 @@ test('--install-hooks 写入受管钩子并设 core.hooksPath，--dry-run 零落
     });
     assert.equal(wtHookAllow.status, 0, wtHookAllow.stderr || wtHookAllow.stdout);
     assert.equal(JSON.parse(wtHookAllow.stdout).decision, 'allow');
+
+    const wtHookBlock = spawnSync(preToolCmd, {
+      cwd: wtDir,
+      shell: true,
+      encoding: 'utf8',
+      input: JSON.stringify({ tool_name: 'write_file', tool_input: { file_path: 'tests/holdout/secret.test.js' } }),
+      env: { ...process.env, DW_ALLOW_HOLDOUT_EDIT: '' },
+    });
+    assert.equal(wtHookBlock.status, 1, `linked worktree 写 tests/holdout 必须被 PreToolUse 拦停，stdout=${wtHookBlock.stdout} stderr=${wtHookBlock.stderr}`);
+    assert.equal(JSON.parse(wtHookBlock.stdout).decision, 'block');
+    assert.match(JSON.parse(wtHookBlock.stdout).reason, /holdout-guard/);
   } finally {
     try { spawnSync('git', ['worktree', 'remove', '--force', wtDir], { cwd: dir }); } catch {}
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('--install-hooks 遇到未受管文件、零字节文件或符号链接绝不覆盖，且不激活 core.hooksPath', () => {
+test('--install-hooks 遇到未受管文件、零字节文件、文件符号链接或目录符号链接绝不覆盖/穿越，且不激活 core.hooksPath', () => {
   const dir = makeGitDir('dw-hooks-unmanaged-');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-hooks-outside-'));
+  const dirSym = makeGitDir('dw-hooks-dirsym-');
   try {
     fs.mkdirSync(path.join(dir, '.githooks'), { recursive: true });
     fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
@@ -154,14 +167,37 @@ test('--install-hooks 遇到未受管文件、零字节文件或符号链接绝�
     assert.equal(fs.readFileSync(path.join(dir, '.agents', 'hooks.json'), 'utf8'), '{"custom": true}\n');
     const hp = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
     assert.notEqual(hp.status, 0, '未写入受管 pre-commit 时 MUST NOT 设置 core.hooksPath');
+
+    // 真实文件符号链接 + 目录符号链接防护（无法建软链的受限 Windows 跳过软链子段）
+    const extHook = path.join(outside, 'ext-pre-commit');
+    fs.writeFileSync(extHook, '#!/bin/sh\necho external\n', 'utf8');
+    const extDir = path.join(outside, 'ext-hooks-dir');
+    fs.mkdirSync(extDir, { recursive: true });
+    try {
+      fs.symlinkSync(extDir, path.join(dirSym, '.githooks'));
+      fs.mkdirSync(path.join(dirSym, '.agents'), { recursive: true });
+      fs.symlinkSync(extHook, path.join(dirSym, '.agents', 'hooks.json'));
+
+      const rSym = runInstaller([dirSym, '--install-hooks', '--yes', '--no-plugins']);
+      assert.equal(rSym.status, 0, rSym.stderr || rSym.stdout);
+      assert.equal(fs.existsSync(path.join(extDir, 'pre-commit')), false, '绝不能穿过 .githooks 目录软链在仓外创建 pre-commit');
+      assert.equal(fs.readFileSync(extHook, 'utf8'), '#!/bin/sh\necho external\n', '绝不能改写文件软链指向的仓外文件');
+      const hpSym = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: dirSym, encoding: 'utf8' });
+      assert.notEqual(hpSym.status, 0);
+    } catch (err) {
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+    fs.rmSync(dirSym, { recursive: true, force: true });
   }
 });
 
-test('--install-hooks 不覆盖自定义 core.hooksPath，也不使已有 .git/hooks/ 现役钩子失效', () => {
+test('--install-hooks 不覆盖自定义 core.hooksPath，也不使主仓或 linked worktree 下已有公共 .git/hooks/ 现役钩子失效', () => {
   const dirCustom = makeGitDir('dw-hooks-custom-path-');
   const dirNative = makeGitDir('dw-hooks-native-');
+  const dirNativeWt = path.join(dirNative, '.worktrees', 'wt-native');
   const dirSub = makeGitDir('dw-hooks-subdir-');
   try {
     // 1. 已有自定义 core.hooksPath
@@ -171,13 +207,20 @@ test('--install-hooks 不覆盖自定义 core.hooksPath，也不使已有 .git/h
     assert.match(r1.stdout, /跳过设置 git core\.hooksPath/);
     assert.equal(git(dirCustom, ['config', '--local', '--get', 'core.hooksPath']), '.custom-hooks');
 
-    // 2. .git/hooks/ 已有非 .sample 现役钩子
+    // 2. .git/hooks/ 已有非 .sample 现役钩子（在主仓与 linked worktree 内都必须靠 --git-path hooks 识别并跳过设置 core.hooksPath）
     fs.writeFileSync(path.join(dirNative, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 0\n', 'utf8');
     const r2 = runInstaller([dirNative, '--install-hooks', '--yes', '--no-plugins']);
     assert.equal(r2.status, 0, r2.stderr || r2.stdout);
     assert.match(r2.stdout, /默认 \.git\/hooks\/ 已存在现役钩子/);
     const hp2 = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: dirNative, encoding: 'utf8' });
     assert.notEqual(hp2.status, 0, '存在现役原生钩子时 MUST NOT 覆写 core.hooksPath');
+
+    git(dirNative, ['worktree', 'add', dirNativeWt, '-b', 'feat/native-wt']);
+    const r2wt = runInstaller([dirNativeWt, '--install-hooks', '--yes', '--no-plugins']);
+    assert.equal(r2wt.status, 0, r2wt.stderr || r2wt.stdout);
+    assert.match(r2wt.stdout, /默认 \.git\/hooks\/ 已存在现役钩子/, '在 linked worktree 中安装也必须查到公共 .git/hooks 现役钩子');
+    const hp2wt = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: dirNativeWt, encoding: 'utf8' });
+    assert.notEqual(hp2wt.status, 0, 'linked worktree 中也不得覆盖共享 core.hooksPath 使公共钩子失效');
 
     // 3. 安装目标是仓库子目录时跳过 core.hooksPath
     const sub = path.join(dirSub, 'packages', 'app');
@@ -188,6 +231,7 @@ test('--install-hooks 不覆盖自定义 core.hooksPath，也不使已有 .git/h
     const hp3 = spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: dirSub, encoding: 'utf8' });
     assert.notEqual(hp3.status, 0);
   } finally {
+    try { spawnSync('git', ['worktree', 'remove', '--force', dirNativeWt], { cwd: dirNative }); } catch {}
     fs.rmSync(dirCustom, { recursive: true, force: true });
     fs.rmSync(dirNative, { recursive: true, force: true });
     fs.rmSync(dirSub, { recursive: true, force: true });
