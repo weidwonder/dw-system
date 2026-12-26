@@ -1,11 +1,12 @@
 // dw-prd-human 导出与结构机检工具（`dw-prd-human/scripts/export-docx.mjs`）的契约测试。
 //
-// 覆盖四层：
+// 覆盖五层：
 // ① Markdown 解析与 `--check` 规则（含按钮【保存】/【填写原因】不误报、乘法公式不吞星号、多态 state 校验与 CLI 退出码 1）；
-// ② 纯 Node OOXML / PKZIP 打包（CRC32+解压长校验、ECMA-376 子元素顺序与单 color、多级/松散/混合列表独立 numId、等比缩放、表头重复）；
+// ② 纯 Node OOXML / PKZIP 打包（CRC32+解压长校验、ECMA-376 子元素顺序与单 color、多级/松散/混合列表独立 numId、等比缩放、表头重复、单元格 <br> 软换行）；
 // ③ 跨平台与错误/离线降级路径（Windows .cmd shell 判定、--no-render、无效 --chrome/--mmdc、目录输入与坏图降级、参数错误退出码 2）；
 // ④ 真实端到端渲染链路（用 preview.mjs 生成多屏多状态原型 + 独立 HTML click 前后像素差异断言 + Mermaid 渲染进 docx，
-//    并核验原原型零改动、--assets-dir 纯净无临时件、默认临时目录自动清理）。
+//    并核验原原型零改动、--assets-dir 纯净无临时件、默认临时目录自动清理）；
+// ⑤ 零依赖 UTF-8 BOM CSV 表格导出（RFC 4180 转义、多章节用例表合并补「所属分组」、Agent 异构双表并集合并、`--csv` 双导、`--csv-only` 离线单导与无表格报错）。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,6 +19,7 @@ import { inflateRawSync } from 'node:zlib'
 import { checkMarkdown, parseMarkdown } from '../dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs'
 import { buildWinCmdLine, extractPrototypeScreens, findBrowser, findMmdc, needsWinShell, readImageSize } from '../dw-system/skills/dw-prd-human/scripts/lib/render.mjs'
 import { buildDocx, crc32, createZip, scaleImageEmu, xmlEscape } from '../dw-system/skills/dw-prd-human/scripts/lib/docx.mjs'
+import { cellToPlainText, exportMarkdownToCsv, extractCsvDataset, serializeCsv } from '../dw-system/skills/dw-prd-human/scripts/lib/csv.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const exportScript = path.join(repoRoot, 'dw-system', 'skills', 'dw-prd-human', 'scripts', 'export-docx.mjs')
@@ -709,5 +711,175 @@ flowchart LR
 
     // 7. 验证未传 --assets-dir 时临时目录全部清理、不泄漏
     assert.deepEqual(readdirSync(isolatedTmp), [], '未传 --assets-dir 导出后在私有临时目录中残留了临时文件')
+  })
+})
+
+// ── ⑤ 零依赖 UTF-8 BOM CSV 表格导出与单元格 <br> 换行 ─────────────────────────────
+
+test('单元格内 <br> 在 Word 导出中转为 <w:br/> 软换行，不残留字面 <br>', () => {
+  const md = '# 用例换行测试\n\n| 用例编号 | 操作步骤 | 预期结果 |\n|---|---|---|\n| TC-001 | 1. 点击【提交】<br>2. 刷新列表 | 1. 显示「成功」<br/>2. 计数加 1 |\n'
+  const parsed = parseMarkdown(md)
+  const docxBuf = buildDocx({ title: parsed.title, blocks: parsed.blocks, resolvedAssets: new Map() })
+  const docXml = unzipEntries(docxBuf).get('word/document.xml').toString('utf8')
+  assert.ok(docXml.includes('<w:br/>'), 'Word 表格单元格中的 <br> 必须渲染为 <w:br/> 软换行')
+  assert.ok(!docXml.includes('&lt;br'), 'Word 正文不得残留未解析的字面 <br> 标签')
+})
+
+test('lib/csv 纯函数：单张用例表不重复插分组列、无用例表回退最大同表头组、特殊字符与空单元格处理', () => {
+  assert.equal(cellToPlainText('**提交**后点`【确定】`<br/>第二行'), '提交后点【确定】\n第二行')
+
+  // 单张用例表无需额外插分组列
+  const single = extractCsvDataset(parseMarkdown('# 单表\n\n| 用例编号 | 场景 |\n|---|---|\n| TC-001 | 正常 |\n'))
+  assert.equal(single.ok, true)
+  assert.equal(single.mode, 'test_cases')
+  assert.deepEqual(single.headers, ['用例编号', '场景'])
+  assert.deepEqual(single.rows, [['TC-001', '正常']])
+
+  // 无用例表时回退到行数最多的同表头组
+  const fallback = extractCsvDataset(parseMarkdown('# 普通表\n\n## 小表\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n## 主表一\n\n| X | Y | Z |\n|---|---|---|\n| a | b | c |\n| d | e | f |\n\n## 主表二\n\n| X | Y | Z |\n|---|---|---|\n| g | h | i |\n'))
+  assert.equal(fallback.ok, true)
+  assert.equal(fallback.mode, 'largest_group')
+  assert.deepEqual(fallback.headers, ['所属章节', 'X', 'Y', 'Z'])
+  assert.equal(fallback.rows.length, 3)
+  assert.equal(fallback.rows[0][0], '主表一')
+  assert.equal(fallback.rows[2][0], '主表二')
+
+  // 序列化对齐缺失列与特殊字符
+  const out = serializeCsv(['K', 'V'], [['a,b', '"x"\ny'], ['only-one']])
+  assert.equal(out.charCodeAt(0), 0xfeff)
+  assert.equal(out.slice(1), 'K,V\r\n"a,b","""x""\ny"\r\nonly-one,\r\n')
+
+  // 无表格报错
+  assert.equal(exportMarkdownToCsv(parseMarkdown('# 空文档\n\n只有段落。\n')).ok, false)
+})
+
+test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、异构双表并集与无表格原子拦截', () => {
+  withTempDir('dw-prd-csv-', (dir) => {
+    const humanCasesMd = path.join(dir, '批量开票-端到端测试用例-V1.0.md')
+    writeFileSync(humanCasesMd, `# 财务系统-端到端测试用例清单-批量开票-V1.0
+
+## 1. 测试概览与前置准备
+
+**表 1-1 用例分布概览**
+
+| 所属功能 | P0 | P1 | 小计 |
+|---|---|---|---|
+| 开票提交 | 1 | 1 | 2 |
+| 异常重试 | 1 | 0 | 1 |
+
+## 2. 端到端测试用例清单
+
+### 2.1 开票提交
+
+**表 2-1 开票提交端到端测试用例**
+
+| 用例编号 | 优先级 | 测试场景 | 操作步骤 | 预期结果 | 备注 |
+|---|---|---|---|---|---|
+| TC-001 | P0 | 正常批量开票,含逗号与"双引号" | 1. 点击【提交】<br>2. 确认**金额 700 万** | 弹出「开票成功」<br/>状态变为\`已开票\` | |
+| TC-002 | P1 | 金额越界阻断 | 1. 输入 0 元<br>2. 点击【提交】 | 阻断并提示「金额须大于 0」 | |
+
+### 2.2 异常重试
+
+**表 2-2 异常重试端到端测试用例**
+
+| 用例编号 | 优先级 | 测试场景 | 操作步骤 | 预期结果 | 备注 |
+|---|---|---|---|---|---|
+| TC-003 | P0 | 部分失败单条重试 | 1. 点击【单条重试】 | 仅重发失败项，不重复开票 | |
+
+## 3. 验收通过标准与签收记录
+
+**表 3-1 人工验收签收表**
+
+| 验收角色 | 签收人 | 验收结论 |
+|---|---|---|
+| 测试验收 | | |
+`)
+
+    // 1. --csv-only 单导（纯离线、默认输出同目录 .csv）
+    const csvOnlyRes = runNode(exportScript, [humanCasesMd, '--csv-only', '--json'])
+    assert.equal(csvOnlyRes.status, 0, csvOnlyRes.stdout + csvOnlyRes.stderr)
+    const csvOnlyJson = JSON.parse(csvOnlyRes.stdout)
+    assert.equal(csvOnlyJson.mode, 'csv')
+    assert.equal(csvOnlyJson.ok, true)
+    assert.equal(csvOnlyJson.csvRows, 3, '应仅合并两张用例表共 3 条，跳过概览表与签收表')
+    assert.equal(csvOnlyJson.csvTables, 2)
+
+    const defaultCsvPath = path.join(dir, '批量开票-端到端测试用例-V1.0.csv')
+    assert.equal(csvOnlyJson.csvOutput, defaultCsvPath)
+    assert.ok(existsSync(defaultCsvPath), '默认 .csv 文件未生成')
+    assert.ok(!existsSync(path.join(dir, '批量开票-端到端测试用例-V1.0.docx')), '--csv-only 不得生成 .docx')
+
+    const rawBytes = readFileSync(defaultCsvPath)
+    // 校验 UTF-8 BOM (EF BB BF)
+    assert.equal(rawBytes[0], 0xef)
+    assert.equal(rawBytes[1], 0xbb)
+    assert.equal(rawBytes[2], 0xbf)
+    const csvText = rawBytes.slice(3).toString('utf8')
+    assert.ok(csvText.includes('\r\n'), 'CSV 必须使用 RFC 4180 的 CRLF 换行')
+    assert.ok(csvText.startsWith('所属分组,用例编号,优先级,测试场景,操作步骤,预期结果,备注\r\n'), `首行表头异常：${csvText.slice(0, 120)}`)
+    assert.ok(csvText.includes('"正常批量开票,含逗号与""双引号"""'), '逗号与双引号必须按 RFC 4180 转义')
+    assert.ok(csvText.includes('"1. 点击【提交】\n2. 确认金额 700 万"'), '<br> 必须转为单元格内真实换行，且剥离 Markdown 加粗符号')
+    assert.ok(csvText.includes('2.1 开票提交,TC-001'), '首列应自动补齐所属章节分组')
+    assert.ok(csvText.includes('2.2 异常重试,TC-003'), '多章节用例表应正确合并到同一 CSV')
+    assert.ok(!csvText.includes('测试验收'), '签收表不得混入测试用例 CSV')
+
+    // 2. --csv 与 .docx 双导
+    const outDocx = path.join(dir, 'both.docx')
+    const outCsv = path.join(dir, 'both.csv')
+    const bothRes = runNode(exportScript, [humanCasesMd, '-o', outDocx, '--csv', outCsv, '--no-render', '--json'])
+    assert.equal(bothRes.status, 0, bothRes.stdout + bothRes.stderr)
+    const bothJson = JSON.parse(bothRes.stdout)
+    assert.equal(bothJson.mode, 'export')
+    assert.equal(bothJson.csvOutput, outCsv)
+    assert.equal(bothJson.csvRows, 3)
+    assert.ok(existsSync(outDocx) && existsSync(outCsv), '双导模式必须同时生成 .docx 与 .csv')
+
+    // 3. 面向 Agent 版（机测表与人测表列不同）：求表头并集对齐并保留两章全部用例
+    const agentCasesMd = path.join(dir, 'agent-cases.md')
+    const agentCsv = path.join(dir, 'agent-cases.csv')
+    writeFileSync(agentCasesMd, `# 订单导出端到端测试用例
+
+## 2. 机器自动端到端测试
+
+| 用例编号 | 优先级 | 驱动入口 | 中间产物与最终客观断言 |
+|---|---|---|---|
+| E2E-AUTO-001 | P0 | CLI 命令 | 生成文件校验和一致 |
+
+## 3. 人工端到端测试
+
+| 用例编号 | 优先级 | 为何需人工测试 | 人工核验要点 |
+|---|---|---|---|
+| E2E-MAN-001 | P1 | 真实客户端视觉版式 | Excel 双击打开中文无乱码 |
+`)
+    const agentRes = runNode(exportScript, [agentCasesMd, '--csv-only', '-o', agentCsv, '--json'])
+    assert.equal(agentRes.status, 0, agentRes.stdout + agentRes.stderr)
+    const agentJson = JSON.parse(agentRes.stdout)
+    assert.equal(agentJson.csvRows, 2)
+    assert.equal(agentJson.csvTables, 2)
+    const agentCsvText = readFileSync(agentCsv, 'utf8').replace(/^\uFEFF/, '')
+    assert.ok(agentCsvText.includes('所属分组,用例编号,优先级,驱动入口,中间产物与最终客观断言,为何需人工测试,人工核验要点'))
+    assert.ok(agentCsvText.includes('2. 机器自动端到端测试,E2E-AUTO-001,P0,CLI 命令,生成文件校验和一致,,'))
+    assert.ok(agentCsvText.includes('3. 人工端到端测试,E2E-MAN-001,P1,,,真实客户端视觉版式,Excel 双击打开中文无乱码'))
+
+    // 4. 无任何表格的 Markdown：双导与单导均退出码 1，且双导不留下 .docx 半成品
+    const noTableMd = path.join(dir, 'no-table.md')
+    const ghostDocx = path.join(dir, 'ghost.docx')
+    const ghostCsv = path.join(dir, 'ghost.csv')
+    writeFileSync(noTableMd, '# 纯段落文档\n\n没有任何表格。\n')
+    const noTblSingle = runNode(exportScript, [noTableMd, '--csv-only', '-o', ghostCsv, '--json'])
+    assert.equal(noTblSingle.status, 1)
+    assert.ok(!existsSync(ghostCsv), '无表格失败时不得写出空 CSV')
+
+    const noTblBoth = runNode(exportScript, [noTableMd, '-o', ghostDocx, '--csv', ghostCsv, '--no-render', '--json'])
+    assert.equal(noTblBoth.status, 1)
+    assert.ok(!existsSync(ghostDocx), '同步导出 CSV 前置校验失败时不得写出 .docx 半成品')
+    assert.ok(!existsSync(ghostCsv), '同步导出失败时不得写出 .csv')
+
+    // 5. --check 优先于 --csv-only / --csv（纯只读不写盘）
+    const chkCsv = path.join(dir, 'should-not-write.csv')
+    const chkOnly = runNode(exportScript, [humanCasesMd, '--check', '--csv-only', '-o', chkCsv, '--json'])
+    assert.equal(chkOnly.status, 0, chkOnly.stdout + chkOnly.stderr)
+    assert.equal(JSON.parse(chkOnly.stdout).mode, 'check')
+    assert.ok(!existsSync(chkCsv), '--check 模式下不得写任何 CSV 文件')
   })
 })

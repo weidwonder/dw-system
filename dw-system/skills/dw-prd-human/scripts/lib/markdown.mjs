@@ -216,6 +216,17 @@ export function parseInline(text) {
       }
     }
 
+    // <br> / <br/> / <br /> 软换行（常用于表格单元格多步骤分行）
+    if (s[i] === '<') {
+      const brMatch = s.slice(i).match(/^<br\s*\/?>/i)
+      if (brMatch) {
+        flushPlain()
+        runs.push({ text: '', break: true })
+        i += brMatch[0].length
+        continue
+      }
+    }
+
     // <mark>...</mark> 高亮
     if (s.startsWith('<mark>', i)) {
       const end = s.indexOf('</mark>', i + 6)

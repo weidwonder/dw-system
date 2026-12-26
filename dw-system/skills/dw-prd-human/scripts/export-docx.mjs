@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { checkMarkdown, parseMarkdown } from './lib/markdown.mjs'
 import { captureProtoShot, findBrowser, findMmdc, readImageSize, renderMermaid } from './lib/render.mjs'
 import { buildDocx } from './lib/docx.mjs'
+import { exportMarkdownToCsv } from './lib/csv.mjs'
 
 export const HELP = `人读版 PRD 导出与机检工具（dw-prd-human）
 
@@ -18,13 +19,15 @@ export const HELP = `人读版 PRD 导出与机检工具（dw-prd-human）
   node export-docx.mjs <input.md> [选项]
 
 选项：
-  -o, --output <path>     输出 .docx 路径（默认与输入同目录同名，后缀改 .docx）
+  -o, --output <path>     输出 .docx 路径（默认与输入同目录同名，后缀改 .docx；--csv-only 且未传 --csv 时作 CSV 路径）
+  --csv <path>            同步导出 Excel 可直接打开的 UTF-8 BOM .csv 表格文件到 <path>
+  --csv-only              仅导出 .csv 表格文件，不生成 .docx（跳过浏览器与 mmdc 渲染）
   --prototype <path>      关联 HTML 原型文件路径（供 proto / proto-grid 指令自动截屏）
   --assets-dir <dir>      保留渲染生成的 PNG 配图目录（不传时用临时目录并在结束后清理）
   --no-render             禁用浏览器与 mmdc 渲染，纯离线生成 .docx（配图降级为占位卡片）
   --chrome <path>         显式指定 Chrome / Edge / Chromium 路径（或用环境变量 CHROME_BIN）
   --mmdc <path>           显式指定 Mermaid CLI 路径（或用环境变量 MMDC_BIN）
-  --check                 仅校验 Markdown 源稿（占位符、章节与表号引用、配图与屏名），不写 .docx
+  --check                 仅校验 Markdown 源稿（占位符、章节与表号引用、配图与屏名），不写 .docx / .csv
   --json                  以 JSON 输出执行摘要
   -h, --help              打印帮助
 
@@ -38,6 +41,8 @@ export function parseArgs(argv) {
   const opts = {
     input: '',
     output: '',
+    csv: '',
+    csvOnly: false,
     prototype: '',
     assetsDir: '',
     noRender: false,
@@ -47,7 +52,7 @@ export function parseArgs(argv) {
     json: false,
     help: false,
   }
-  const valueFlags = new Set(['-o', '--output', '--prototype', '--assets-dir', '--chrome', '--mmdc'])
+  const valueFlags = new Set(['-o', '--output', '--csv', '--prototype', '--assets-dir', '--chrome', '--mmdc'])
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -55,6 +60,8 @@ export function parseArgs(argv) {
       opts.help = true
     } else if (arg === '--no-render') {
       opts.noRender = true
+    } else if (arg === '--csv-only') {
+      opts.csvOnly = true
     } else if (arg === '--check') {
       opts.check = true
     } else if (arg === '--json') {
@@ -66,6 +73,7 @@ export function parseArgs(argv) {
       }
       i += 1
       if (arg === '-o' || arg === '--output') opts.output = next
+      else if (arg === '--csv') opts.csv = next
       else if (arg === '--prototype') opts.prototype = next
       else if (arg === '--assets-dir') opts.assetsDir = next
       else if (arg === '--chrome') opts.chrome = next
@@ -77,6 +85,7 @@ export function parseArgs(argv) {
       if (!valueFlags.has(k)) return { error: `未知选项：${k}` }
       if (!v) return { error: `选项 ${k} 缺少参数值` }
       if (k === '--output') opts.output = v
+      else if (k === '--csv') opts.csv = v
       else if (k === '--prototype') opts.prototype = v
       else if (k === '--assets-dir') opts.assetsDir = v
       else if (k === '--chrome') opts.chrome = v
@@ -93,9 +102,24 @@ export function parseArgs(argv) {
   return { opts }
 }
 
-function defaultOutputPath(inputAbs) {
+function replaceExt(inputAbs, newExt) {
   const ext = path.extname(inputAbs)
-  return ext ? `${inputAbs.slice(0, -ext.length)}.docx` : `${inputAbs}.docx`
+  return ext ? `${inputAbs.slice(0, -ext.length)}${newExt}` : `${inputAbs}${newExt}`
+}
+
+function writeAtomicFile(targetAbs, data, label) {
+  const outDir = path.dirname(targetAbs)
+  let tmpOut = ''
+  try {
+    mkdirSync(outDir, { recursive: true })
+    tmpOut = path.join(outDir, `.${path.basename(targetAbs)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
+    writeFileSync(tmpOut, data)
+    renameSync(tmpOut, targetAbs)
+    return { ok: true }
+  } catch (err) {
+    if (tmpOut) rmSync(tmpOut, { force: true })
+    return { ok: false, error: `写入${label}失败（${targetAbs}）：${err.message}` }
+  }
 }
 
 /**
@@ -131,7 +155,45 @@ export function exportDocx(rawOpts) {
     }
   }
 
-  const outputAbs = rawOpts.output ? path.resolve(rawOpts.output) : defaultOutputPath(inputAbs)
+  if (rawOpts.csvOnly) {
+    const csvOutAbs = rawOpts.csv
+      ? path.resolve(rawOpts.csv)
+      : (rawOpts.output ? path.resolve(rawOpts.output) : replaceExt(inputAbs, '.csv'))
+    const csvRes = exportMarkdownToCsv(parsed)
+    if (!csvRes.ok) {
+      return { exitCode: 1, error: csvRes.error }
+    }
+    const csvBuf = Buffer.from(csvRes.csv, 'utf8')
+    const writeRes = writeAtomicFile(csvOutAbs, csvBuf, ' CSV 文件')
+    if (!writeRes.ok) return { exitCode: 1, error: writeRes.error }
+    return {
+      exitCode: 0,
+      payload: {
+        mode: 'csv',
+        input: inputAbs,
+        csvOutput: csvOutAbs,
+        ok: true,
+        bytes: csvBuf.length,
+        csvRows: csvRes.rowCount,
+        csvTables: csvRes.tableCount,
+        headers: csvRes.headers,
+        checkErrors: checkRes.errors,
+        checkWarnings: checkRes.warnings,
+      },
+    }
+  }
+
+  // 若需要同步导出 CSV，先预检表格可抽取性，避免写出 .docx 后才发现无表格失败留下半成品
+  let prebuiltCsv = null
+  const csvOutAbs = rawOpts.csv ? path.resolve(rawOpts.csv) : ''
+  if (csvOutAbs) {
+    prebuiltCsv = exportMarkdownToCsv(parsed)
+    if (!prebuiltCsv.ok) {
+      return { exitCode: 1, error: prebuiltCsv.error }
+    }
+  }
+
+  const outputAbs = rawOpts.output ? path.resolve(rawOpts.output) : replaceExt(inputAbs, '.docx')
   const keepAssets = Boolean(rawOpts.assetsDir)
   let workDir = ''
   let scratchDir = ''
@@ -411,31 +473,34 @@ export function exportDocx(rawOpts) {
     })
 
     // 原子写盘：先建目录并写同目录临时文件，成功后 rename 替换目标
-    const outDir = path.dirname(outputAbs)
-    let tmpOut = ''
-    try {
-      mkdirSync(outDir, { recursive: true })
-      tmpOut = path.join(outDir, `.${path.basename(outputAbs)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
-      writeFileSync(tmpOut, docxBuffer)
-      renameSync(tmpOut, outputAbs)
-    } catch (err) {
-      if (tmpOut) rmSync(tmpOut, { force: true })
-      return { exitCode: 1, error: `写入输出文件失败（${outputAbs}）：${err.message}` }
+    const writeDocxRes = writeAtomicFile(outputAbs, docxBuffer, '输出文件')
+    if (!writeDocxRes.ok) return { exitCode: 1, error: writeDocxRes.error }
+
+    const payload = {
+      mode: 'export',
+      input: inputAbs,
+      output: outputAbs,
+      ok: true,
+      bytes: docxBuffer.length,
+      embeddedImages,
+      fallbacks,
+      checkErrors: checkRes.errors,
+      checkWarnings: checkRes.warnings,
+    }
+
+    if (csvOutAbs && prebuiltCsv) {
+      const csvBuf = Buffer.from(prebuiltCsv.csv, 'utf8')
+      const writeCsvRes = writeAtomicFile(csvOutAbs, csvBuf, ' CSV 文件')
+      if (!writeCsvRes.ok) return { exitCode: 1, error: writeCsvRes.error }
+      payload.csvOutput = csvOutAbs
+      payload.csvBytes = csvBuf.length
+      payload.csvRows = prebuiltCsv.rowCount
+      payload.csvTables = prebuiltCsv.tableCount
     }
 
     return {
       exitCode: 0,
-      payload: {
-        mode: 'export',
-        input: inputAbs,
-        output: outputAbs,
-        ok: true,
-        bytes: docxBuffer.length,
-        embeddedImages,
-        fallbacks,
-        checkErrors: checkRes.errors,
-        checkWarnings: checkRes.warnings,
-      },
+      payload,
     }
   } finally {
     if (scratchDir) rmSync(scratchDir, { recursive: true, force: true })
@@ -455,8 +520,18 @@ function printHumanCheck(p) {
   console.log(summary)
 }
 
+function printHumanCsv(p) {
+  console.log(`已导出 CSV 表格：${p.csvOutput}（${(p.bytes / 1024).toFixed(1)} KB，共 ${p.csvRows} 条记录，合并 ${p.csvTables} 张表）`)
+  if (p.checkErrors.length > 0) {
+    console.log(`提示：源稿存在 ${p.checkErrors.length} 处结构校验问题，建议运行 --check 逐条修净后再交付评审。`)
+  }
+}
+
 function printHumanExport(p) {
   console.log(`已导出 Word 文档：${p.output}（${(p.bytes / 1024).toFixed(1)} KB，嵌入图片 ${p.embeddedImages} 张）`)
+  if (p.csvOutput) {
+    console.log(`已同步导出 CSV 表格：${p.csvOutput}（${((p.csvBytes || 0) / 1024).toFixed(1)} KB，共 ${p.csvRows} 条记录，合并 ${p.csvTables} 张表）`)
+  }
   if (p.fallbacks.length > 0) {
     console.log(`以下 ${p.fallbacks.length} 处配图已降级为占位卡片：`)
     for (const fb of p.fallbacks) {
@@ -494,6 +569,8 @@ export function runCli(argv = process.argv.slice(2)) {
     console.log(JSON.stringify(res.payload, null, 2))
   } else if (res.payload.mode === 'check') {
     printHumanCheck(res.payload)
+  } else if (res.payload.mode === 'csv') {
+    printHumanCsv(res.payload)
   } else {
     printHumanExport(res.payload)
   }
