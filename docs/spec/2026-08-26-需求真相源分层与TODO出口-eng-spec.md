@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-20'
+last_confirmed: '2026-12-26'
 authority_refs:
   - '需求真相源的定位与承载形态（dw-system/skills/dw-doc-governance/references/文档治理.md §三层真相源 需求层那一行）'
   - '准出归并动作的落点集合（dw-system/skills/dw-doc-governance/references/文档生命周期.md §6 / dw-system/skills/dw-prd/references/00-prd生成流程.md §PRD 生命周期 / dw-system/skills/dw-workflow/references/路径-lean.md §顺序 第 11 步）'

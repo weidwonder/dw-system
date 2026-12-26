@@ -1,14 +1,15 @@
 // dw-prd-human 导出与结构机检工具（`dw-prd-human/scripts/export-docx.mjs`）的契约测试。
 //
-// 覆盖四层：
+// 覆盖五层：
 // ① Markdown 解析与 `--check` 规则（含按钮【保存】/【填写原因】不误报、乘法公式不吞星号、多态 state 校验与 CLI 退出码 1）；
-// ② 纯 Node OOXML / PKZIP 打包（CRC32+解压长校验、ECMA-376 子元素顺序与单 color、多级/松散/混合列表独立 numId、等比缩放、表头重复）；
+// ② 纯 Node OOXML / PKZIP 打包（CRC32+解压长校验、ECMA-376 子元素顺序与单 color、多级/松散/混合列表独立 numId、等比缩放、表头重复、单元格 <br> 软换行）；
 // ③ 跨平台与错误/离线降级路径（Windows .cmd shell 判定、--no-render、无效 --chrome/--mmdc、目录输入与坏图降级、参数错误退出码 2）；
 // ④ 真实端到端渲染链路（用 preview.mjs 生成多屏多状态原型 + 独立 HTML click 前后像素差异断言 + Mermaid 渲染进 docx，
-//    并核验原原型零改动、--assets-dir 纯净无临时件、默认临时目录自动清理）。
+//    并核验原原型零改动、--assets-dir 纯净无临时件、默认临时目录自动清理）；
+// ⑤ 零依赖 UTF-8 BOM CSV 表格导出（RFC 4180 转义、多章节用例表合并补「所属分组」、Agent 异构双表并集合并、`--csv` 双导、`--csv-only` 离线单导与无表格报错）。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -18,6 +19,8 @@ import { inflateRawSync } from 'node:zlib'
 import { checkMarkdown, parseMarkdown } from '../dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs'
 import { buildWinCmdLine, extractPrototypeScreens, findBrowser, findMmdc, needsWinShell, readImageSize } from '../dw-system/skills/dw-prd-human/scripts/lib/render.mjs'
 import { buildDocx, crc32, createZip, scaleImageEmu, xmlEscape } from '../dw-system/skills/dw-prd-human/scripts/lib/docx.mjs'
+import { cellToPlainText, exportMarkdownToCsv, extractCsvDataset, sanitizeFormulaCell, serializeCsv } from '../dw-system/skills/dw-prd-human/scripts/lib/csv.mjs'
+import { commitDualOutputs } from '../dw-system/skills/dw-prd-human/scripts/export-docx.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const exportScript = path.join(repoRoot, 'dw-system', 'skills', 'dw-prd-human', 'scripts', 'export-docx.mjs')
@@ -709,5 +712,346 @@ flowchart LR
 
     // 7. 验证未传 --assets-dir 时临时目录全部清理、不泄漏
     assert.deepEqual(readdirSync(isolatedTmp), [], '未传 --assets-dir 导出后在私有临时目录中残留了临时文件')
+  })
+})
+
+// ── ⑤ 零依赖 UTF-8 BOM CSV 表格导出与单元格 <br> 换行 ─────────────────────────────
+
+test('单元格内 <br> 在格式标记、嵌套行内代码与转义场景下精确按单元格渲染与提取', () => {
+  const md = '# 用例换行测试\n\n| 用例编号 | 操作步骤 | 预期结果 |\n|---|---|---|\n| TC-001 | **1. 点击【提交】<br>2. 刷新列表** | **用 `<br>` 分行**，字面 \\<br> 不拆<br/>[点`<br>`链接](https://example.com) |\n'
+  const parsed = parseMarkdown(md)
+  const docxBuf = buildDocx({ title: parsed.title, blocks: parsed.blocks, resolvedAssets: new Map() })
+  const docXml = unzipEntries(docxBuf).get('word/document.xml').toString('utf8')
+
+  // 逐单元格切出数据行（第 2 个 <w:tr>）的 3 个 <w:tc>，精确验证每格节点顺序与样式，拒绝全文 includes 假绿
+  const rowsXml = [...docXml.matchAll(/<w:tr\b[\s\S]*?<\/w:tr>/g)].map((m) => m[0])
+  assert.equal(rowsXml.length, 2, '表格应包含 1 行表头与 1 行数据')
+  const cellsXml = [...rowsXml[1].matchAll(/<w:tc\b[\s\S]*?<\/w:tc>/g)].map((m) => m[0])
+  assert.equal(cellsXml.length, 3)
+
+  // 第 2 格（操作步骤）：两段文字均含 <w:b/>，且中间恰好 1 个 <w:br/>、无字面 &lt;br&gt;
+  const stepCell = cellsXml[1]
+  assert.equal((stepCell.match(/<w:br\/>/g) || []).length, 1, '操作步骤单元格应恰好包含 1 个 <w:br/>')
+  assert.equal((stepCell.match(/&lt;br/g) || []).length, 0, '操作步骤单元格不得残留字面 <br>')
+  assert.match(stepCell, /<w:b\/>[\s\S]*?1\. 点击【提交】[\s\S]*?<w:br\/>[\s\S]*?<w:b\/>[\s\S]*?2\. 刷新列表/, '加粗跨行两侧均须保留 <w:b/> 与节点顺序')
+
+  // 第 3 格（预期结果）：恰好 1 个真换行 <w:br/>，以及 3 处字面 &lt;br&gt;（嵌套加粗反引号、反斜杠转义、链接内反引号）
+  const expectCell = cellsXml[2]
+  assert.equal((expectCell.match(/<w:br\/>/g) || []).length, 1, '预期结果单元格应恰好包含 1 个 <w:br/>')
+  assert.equal((expectCell.match(/&lt;br&gt;/g) || []).length, 3, '三处字面 <br>（加粗内代码、转义、链接内代码）均不得被拆成换行')
+
+  // CSV 侧验证：嵌套反引号行内代码、含外层定界符的代码与链接内代码同样保持字面 <br>、不残留反引号
+  assert.equal(cellToPlainText('**甲`<br>`乙**'), '甲<br>乙')
+  assert.equal(cellToPlainText('**甲`a**<br>b`乙**'), '甲a**<br>b乙')
+  assert.equal(cellToPlainText('[甲`<br>`乙](https://example.com)'), '甲<br>乙')
+  // 转义反引号与 Windows 路径反斜杠闭合反引号均不引起表格列错位
+  const escapedBt = extractCsvDataset(parseMarkdown('# 反引号边界\n\n| 用例编号 | 输入 | 预期 |\n|---|---|---|\n| TC-001 | 输入 \\` | 成功 |\n| TC-002 | `C:\\a|b\\` | 成功 |\n'))
+  assert.equal(escapedBt.ok, true)
+  assert.deepEqual(escapedBt.rows, [['TC-001', '输入 `', '成功'], ['TC-002', 'C:\\a|b\\', '成功']])
+})
+
+test('lib/csv 纯函数：行内代码/加粗换行保真、重复列名不丢数据、公式注入防护与异构表补分组', () => {
+  assert.equal(cellToPlainText('**甲<br>乙**'), '甲\n乙')
+  assert.equal(cellToPlainText('用 `<br>` 分行<br>第二行'), '用 <br> 分行\n第二行')
+  assert.equal(cellToPlainText('字面 \\<br> 保留'), '字面 <br> 保留')
+
+  // 重复列名保真（不静默丢第二列非空数据）
+  const dup = extractCsvDataset(parseMarkdown('# 重复列\n\n| 用例编号 | 备注 | 备注 |\n|---|---|---|\n| TC-001 | 甲 | 乙 |\n'))
+  assert.equal(dup.ok, true)
+  assert.deepEqual(dup.headers, ['用例编号', '备注', '备注'])
+  assert.deepEqual(dup.rows, [['TC-001', '甲', '乙']])
+
+  // 异构表中仅表 A 含「所属模块」而表 B 不含时，仍需补齐首列「所属分组」避免表 B 分组为空
+  const partialGroup = extractCsvDataset(parseMarkdown('# 分组\n\n## A 章\n\n| 用例编号 | 所属模块 |\n|---|---|\n| TC-001 | 订单 |\n\n## B 章\n\n| 用例编号 | 备注 |\n|---|---|\n| TC-002 | 补充 |\n'))
+  assert.equal(partialGroup.ok, true)
+  assert.equal(partialGroup.headers[0], '所属分组')
+  assert.equal(partialGroup.rows[0][0], 'A 章')
+  assert.equal(partialGroup.rows[1][0], 'B 章')
+
+  // 公式注入防护覆盖表头、分组与数据行，同时保留纯负数与连字符占位
+  assert.equal(sanitizeFormulaCell('=1+1'), "'=1+1")
+  assert.equal(sanitizeFormulaCell(' =SUM(A1:A2)'), "' =SUM(A1:A2)")
+  assert.equal(sanitizeFormulaCell('+cmd|/C calc'), "'+cmd|/C calc")
+  assert.equal(sanitizeFormulaCell('-1+1'), "'-1+1")
+  assert.equal(sanitizeFormulaCell('@SUM(1)'), "'@SUM(1)")
+  assert.equal(sanitizeFormulaCell('\t=1+1'), "'\t=1+1")
+  assert.equal(sanitizeFormulaCell('-100.50'), '-100.50')
+  assert.equal(sanitizeFormulaCell('-'), '-')
+  const safeCsv = serializeCsv(['=H1', '值'], [['=1+1', '-2+3'], ['-100.5', '-']])
+  assert.equal(safeCsv.slice(1), "'=H1,值\r\n'=1+1,'-2+3\r\n-100.5,-\r\n")
+
+  // 无用例表时回退到行数最多的同表头组
+  const fallback = extractCsvDataset(parseMarkdown('# 普通表\n\n## 小表\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n## 主表一\n\n| X | Y | Z |\n|---|---|---|\n| a | b | c |\n| d | e | f |\n\n## 主表二\n\n| X | Y | Z |\n|---|---|---|\n| g | h | i |\n'))
+  assert.equal(fallback.ok, true)
+  assert.equal(fallback.mode, 'largest_group')
+  assert.deepEqual(fallback.headers, ['所属章节', 'X', 'Y', 'Z'])
+  assert.equal(fallback.rows.length, 3)
+  assert.equal(fallback.rows[0][0], '主表一')
+  assert.equal(fallback.rows[2][0], '主表二')
+
+  // 序列化对齐缺失列与特殊字符
+  const out = serializeCsv(['K', 'V'], [['a,b', '"x"\ny'], ['only-one']])
+  assert.equal(out.charCodeAt(0), 0xfeff)
+  assert.equal(out.slice(1), 'K,V\r\n"a,b","""x""\ny"\r\nonly-one,\r\n')
+
+  // 无表格报错
+  assert.equal(exportMarkdownToCsv(parseMarkdown('# 空文档\n\n只有段落。\n')).ok, false)
+})
+
+test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、异构双表并集与无表格原子拦截', () => {
+  withTempDir('dw-prd-csv-', (dir) => {
+    const humanCasesMd = path.join(dir, '批量开票-端到端测试用例-V1.0.md')
+    writeFileSync(humanCasesMd, `# 财务系统-端到端测试用例清单-批量开票-V1.0
+
+## 1. 测试概览与前置准备
+
+**表 1-1 用例分布概览**
+
+| 所属功能 | P0 | P1 | 小计 |
+|---|---|---|---|
+| 开票提交 | 1 | 1 | 2 |
+| 异常重试 | 1 | 0 | 1 |
+
+## 2. 端到端测试用例清单
+
+### 2.1 开票提交
+
+**表 2-1 开票提交端到端测试用例**
+
+| 用例编号 | 优先级 | 测试场景 | 操作步骤 | 预期结果 | 备注 |
+|---|---|---|---|---|---|
+| TC-001 | P0 | 正常批量开票,含逗号与"双引号" | 1. 点击【提交】<br>2. 确认**金额 700 万** | 弹出「开票成功」<br/>状态变为\`已开票\` | |
+| TC-002 | P1 | 金额越界阻断 | 1. 输入 0 元<br>2. 点击【提交】 | 阻断并提示「金额须大于 0」 | |
+
+### 2.2 异常重试
+
+**表 2-2 异常重试端到端测试用例**
+
+| 用例编号 | 优先级 | 测试场景 | 操作步骤 | 预期结果 | 备注 |
+|---|---|---|---|---|---|
+| TC-003 | P0 | 部分失败单条重试 | 1. 点击【单条重试】 | 仅重发失败项，不重复开票 | |
+
+## 3. 验收通过标准与签收记录
+
+**表 3-1 人工验收签收表**
+
+| 验收角色 | 签收人 | 验收结论 |
+|---|---|---|
+| 测试验收 | | |
+`)
+
+    // 1. --csv-only 单导（纯离线、默认输出同目录 .csv）
+    const csvOnlyRes = runNode(exportScript, [humanCasesMd, '--csv-only', '--json'])
+    assert.equal(csvOnlyRes.status, 0, csvOnlyRes.stdout + csvOnlyRes.stderr)
+    const csvOnlyJson = JSON.parse(csvOnlyRes.stdout)
+    assert.equal(csvOnlyJson.mode, 'csv')
+    assert.equal(csvOnlyJson.ok, true)
+    assert.equal(csvOnlyJson.csvRows, 3, '应仅合并两张用例表共 3 条，跳过概览表与签收表')
+    assert.equal(csvOnlyJson.csvTables, 2)
+
+    const defaultCsvPath = path.join(dir, '批量开票-端到端测试用例-V1.0.csv')
+    assert.equal(csvOnlyJson.csvOutput, defaultCsvPath)
+    assert.ok(existsSync(defaultCsvPath), '默认 .csv 文件未生成')
+    assert.ok(!existsSync(path.join(dir, '批量开票-端到端测试用例-V1.0.docx')), '--csv-only 不得生成 .docx')
+
+    const rawBytes = readFileSync(defaultCsvPath)
+    // 校验 UTF-8 BOM (EF BB BF)
+    assert.equal(rawBytes[0], 0xef)
+    assert.equal(rawBytes[1], 0xbb)
+    assert.equal(rawBytes[2], 0xbf)
+    const csvText = rawBytes.slice(3).toString('utf8')
+    assert.ok(csvText.includes('\r\n'), 'CSV 必须使用 RFC 4180 的 CRLF 换行')
+    assert.ok(csvText.startsWith('所属分组,用例编号,优先级,测试场景,操作步骤,预期结果,备注\r\n'), `首行表头异常：${csvText.slice(0, 120)}`)
+    assert.ok(csvText.includes('"正常批量开票,含逗号与""双引号"""'), '逗号与双引号必须按 RFC 4180 转义')
+    assert.ok(csvText.includes('"1. 点击【提交】\n2. 确认金额 700 万"'), '<br> 必须转为单元格内真实换行，且剥离 Markdown 加粗符号')
+    assert.ok(csvText.includes('2.1 开票提交,TC-001'), '首列应自动补齐所属章节分组')
+    assert.ok(csvText.includes('2.2 异常重试,TC-003'), '多章节用例表应正确合并到同一 CSV')
+    assert.ok(!csvText.includes('测试验收'), '签收表不得混入测试用例 CSV')
+
+    // 2. --csv 与 .docx 双导
+    const outDocx = path.join(dir, 'both.docx')
+    const outCsv = path.join(dir, 'both.csv')
+    const bothRes = runNode(exportScript, [humanCasesMd, '-o', outDocx, '--csv', outCsv, '--no-render', '--json'])
+    assert.equal(bothRes.status, 0, bothRes.stdout + bothRes.stderr)
+    const bothJson = JSON.parse(bothRes.stdout)
+    assert.equal(bothJson.mode, 'export')
+    assert.equal(bothJson.csvOutput, outCsv)
+    assert.equal(bothJson.csvRows, 3)
+    assert.ok(existsSync(outDocx) && existsSync(outCsv), '双导模式必须同时生成 .docx 与 .csv')
+
+    // 3. 面向 Agent 版（机测表与人测表列不同）：求表头并集对齐并保留两章全部用例
+    const agentCasesMd = path.join(dir, 'agent-cases.md')
+    const agentCsv = path.join(dir, 'agent-cases.csv')
+    writeFileSync(agentCasesMd, `# 订单导出端到端测试用例
+
+## 2. 机器自动端到端测试
+
+| 用例编号 | 优先级 | 驱动入口 | 中间产物与最终客观断言 |
+|---|---|---|---|
+| E2E-AUTO-001 | P0 | CLI 命令 | 生成文件校验和一致 |
+
+## 3. 人工端到端测试
+
+| 用例编号 | 优先级 | 为何需人工测试 | 人工核验要点 |
+|---|---|---|---|
+| E2E-MAN-001 | P1 | 真实客户端视觉版式 | Excel 双击打开中文无乱码 |
+`)
+    const agentRes = runNode(exportScript, [agentCasesMd, '--csv-only', '-o', agentCsv, '--json'])
+    assert.equal(agentRes.status, 0, agentRes.stdout + agentRes.stderr)
+    const agentJson = JSON.parse(agentRes.stdout)
+    assert.equal(agentJson.csvRows, 2)
+    assert.equal(agentJson.csvTables, 2)
+    const agentCsvText = readFileSync(agentCsv, 'utf8').replace(/^\uFEFF/, '')
+    assert.ok(agentCsvText.includes('所属分组,用例编号,优先级,驱动入口,中间产物与最终客观断言,为何需人工测试,人工核验要点'))
+    assert.ok(agentCsvText.includes('2. 机器自动端到端测试,E2E-AUTO-001,P0,CLI 命令,生成文件校验和一致,,'))
+    assert.ok(agentCsvText.includes('3. 人工端到端测试,E2E-MAN-001,P1,,,真实客户端视觉版式,Excel 双击打开中文无乱码'))
+
+    // 4. 无任何表格的 Markdown：双导与单导均退出码 1，且双导不留下 .docx 半成品
+    const noTableMd = path.join(dir, 'no-table.md')
+    const ghostDocx = path.join(dir, 'ghost.docx')
+    const ghostCsv = path.join(dir, 'ghost.csv')
+    writeFileSync(noTableMd, '# 纯段落文档\n\n没有任何表格。\n')
+    const noTblSingle = runNode(exportScript, [noTableMd, '--csv-only', '-o', ghostCsv, '--json'])
+    assert.equal(noTblSingle.status, 1)
+    assert.ok(!existsSync(ghostCsv), '无表格失败时不得写出空 CSV')
+
+    const noTblBoth = runNode(exportScript, [noTableMd, '-o', ghostDocx, '--csv', ghostCsv, '--no-render', '--json'])
+    assert.equal(noTblBoth.status, 1)
+    assert.ok(!existsSync(ghostDocx), '同步导出 CSV 前置校验失败时不得写出 .docx 半成品')
+    assert.ok(!existsSync(ghostCsv), '同步导出失败时不得写出 .csv')
+
+    // 5. --check 优先于 --csv-only / --csv（纯只读不写盘）
+    const chkCsv = path.join(dir, 'should-not-write.csv')
+    const chkOnly = runNode(exportScript, [humanCasesMd, '--check', '--csv-only', '-o', chkCsv, '--json'])
+    assert.equal(chkOnly.status, 0, chkOnly.stdout + chkOnly.stderr)
+    assert.equal(JSON.parse(chkOnly.stdout).mode, 'check')
+    assert.ok(!existsSync(chkCsv), '--check 模式下不得写任何 CSV 文件')
+
+    // 6. 路径冲突拦截（覆盖源稿、覆盖原型、行内图片、渲染产物、双导同路径与父子路径）均退码 2 且源文件零改动
+    const protoDummy = path.join(dir, 'proto.html')
+    writeFileSync(protoDummy, '<html><body>keep</body></html>')
+    const inlineImgPath = path.join(dir, 'inline-pic.png')
+    writeFileSync(inlineImgPath, TINY_PNG)
+    const headingImgPath = path.join(dir, 'heading-pic.png')
+    writeFileSync(headingImgPath, TINY_PNG)
+    const inlineImgMd = path.join(dir, 'with-inline-img.md')
+    writeFileSync(inlineImgMd, '# 图文 ![标题图](./heading-pic.png)\n\n正文引用 ![行内图](./inline-pic.png) 与 <!-- proto: screen="首页" -->\n\n| 用例编号 | 场景 |\n|---|---|\n| TC-001 | 正常 |\n')
+    const existingProtoPng = path.join(dir, 'proto-01.png')
+    writeFileSync(existingProtoPng, TINY_PNG)
+    const assetConflictMd = path.join(dir, 'asset-conflict.md')
+    writeFileSync(assetConflictMd, '# 渲染冲突\n\n![原图](./proto-01.png)\n\n<!-- proto: screen="首页" -->\n')
+
+    const mdSnapshot = readFileSync(humanCasesMd)
+    assert.equal(runNode(exportScript, [humanCasesMd, '--csv-only', '-o', humanCasesMd, '--json']).status, 2)
+    assert.equal(runNode(exportScript, [humanCasesMd, '-o', protoDummy, '--prototype', protoDummy, '--no-render', '--json']).status, 2)
+    assert.equal(runNode(exportScript, [humanCasesMd, '-o', outDocx, '--csv', outDocx, '--no-render', '--json']).status, 2)
+    assert.equal(runNode(exportScript, [inlineImgMd, '--csv-only', '-o', inlineImgPath, '--json']).status, 2, '不得覆盖段落中的行内本地图片')
+    assert.equal(runNode(exportScript, [inlineImgMd, '--csv-only', '-o', headingImgPath, '--json']).status, 2, '不得覆盖标题中的行内本地图片')
+    assert.equal(runNode(exportScript, [assetConflictMd, '-o', path.join(dir, 'ac.docx'), '--assets-dir', dir, '--prototype', protoDummy, '--json']).status, 2, '--assets-dir 计划写出的 proto-01.png 不得覆盖已引用的本地图片')
+    assert.equal(runNode(exportScript, [humanCasesMd, '-o', path.join(dir, 'nested-out'), '--csv', path.join(dir, 'nested-out', 'data.csv'), '--no-render', '--json']).status, 2, '父子输出路径冲突必须退码 2')
+    assert.deepEqual(readFileSync(humanCasesMd), mdSnapshot, '路径冲突拒绝后源稿字节不得被改动')
+    assert.equal(readFileSync(protoDummy, 'utf8'), '<html><body>keep</body></html>')
+    assert.deepEqual(readFileSync(inlineImgPath), TINY_PNG)
+    assert.deepEqual(readFileSync(headingImgPath), TINY_PNG)
+    assert.deepEqual(readFileSync(existingProtoPng), TINY_PNG)
+
+    // 7. 参数缺值两种写法均退码 2（含空字符串）
+    assert.equal(runNode(exportScript, [humanCasesMd, '--csv', '']).status, 2)
+    assert.equal(runNode(exportScript, [humanCasesMd, '--csv=']).status, 2)
+
+    // 8. 双导目标 CSV 是已存在目录时前置拦截并保持原 .docx 完好、不留 .tmp-* 临时件
+    const existingDir = path.join(dir, 'occupied-dir')
+    mkdirSync(existingDir)
+    const oldDocx = path.join(dir, 'preserved.docx')
+    writeFileSync(oldDocx, 'OLD-DOCX-CONTENT')
+    const dirFail = runNode(exportScript, [humanCasesMd, '-o', oldDocx, '--csv', existingDir, '--no-render', '--json'])
+    assert.equal(dirFail.status, 1)
+    assert.equal(readFileSync(oldDocx, 'utf8'), 'OLD-DOCX-CONTENT', '双导失败时旧 .docx 必须保持原样')
+    assert.deepEqual(readdirSync(dir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [], '失败路径不得残留临时或备份文件')
+
+    // 9. 直接注入 CSV 阶段 rename 失败，真实覆盖 commitDualOutputs 的三条回滚与并发归属保护分支
+    const rollbackDir = path.join(dir, 'rollback-cases')
+    mkdirSync(rollbackDir)
+    const targetDocx1 = path.join(rollbackDir, 'r1.docx')
+    const targetCsv1 = path.join(rollbackDir, 'r1.csv')
+    writeFileSync(targetDocx1, 'ORIGINAL-V1')
+    const r1 = commitDualOutputs({
+      outputAbs: targetDocx1,
+      csvOutAbs: targetCsv1,
+      docxBuffer: Buffer.from('NEW-V2'),
+      csvBuf: Buffer.from('\uFEFFa,b\r\n'),
+      renameFn: (from, to) => {
+        if (to === targetCsv1) {
+          const e = new Error('simulated EBUSY')
+          e.code = 'EBUSY'
+          throw e
+        }
+        renameSync(from, to)
+      },
+    })
+    assert.equal(r1.ok, false)
+    assert.match(r1.error, /请关闭正打开该文件的/)
+    assert.equal(readFileSync(targetDocx1, 'utf8'), 'ORIGINAL-V1', 'CSV 提交失败必须将已覆盖的 Word 回滚为旧版')
+    assert.ok(!existsSync(targetCsv1))
+    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [])
+
+    // 9b. 原先无 Word 时 CSV 失败：必须撤销新写的 Word
+    const targetDocx2 = path.join(rollbackDir, 'r2.docx')
+    const targetCsv2 = path.join(rollbackDir, 'r2.csv')
+    const r2 = commitDualOutputs({
+      outputAbs: targetDocx2,
+      csvOutAbs: targetCsv2,
+      docxBuffer: Buffer.from('NEW-ONLY'),
+      csvBuf: Buffer.from('\uFEFFa,b\r\n'),
+      renameFn: (from, to) => {
+        if (to === targetCsv2) throw new Error('disk full')
+        renameSync(from, to)
+      },
+    })
+    assert.equal(r2.ok, false)
+    assert.ok(!existsSync(targetDocx2), '原无 Word 时 CSV 失败必须撤销新写的 Word')
+    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [])
+
+    // 9c. 并发场景：A 提交 Word 后第三方 B 覆盖为 CONCURRENT-B，随后 A 的 CSV 失败 → A 绝不得删除或回滚 B 的新 Word
+    const targetDocx3 = path.join(rollbackDir, 'r3.docx')
+    const targetCsv3 = path.join(rollbackDir, 'r3.csv')
+    writeFileSync(targetDocx3, 'OLD-BEFORE-A')
+    const r3 = commitDualOutputs({
+      outputAbs: targetDocx3,
+      csvOutAbs: targetCsv3,
+      docxBuffer: Buffer.from('COMMIT-BY-A'),
+      csvBuf: Buffer.from('\uFEFFa,b\r\n'),
+      renameFn: (from, to) => {
+        if (to === targetCsv3) {
+          // 模拟进程 B 并发原子替换了 targetDocx3
+          const bTmp = path.join(rollbackDir, '.b-winner.tmp')
+          writeFileSync(bTmp, 'CONCURRENT-WINNER-B')
+          renameSync(bTmp, targetDocx3)
+          throw new Error('csv failed after concurrent update')
+        }
+        renameSync(from, to)
+      },
+    })
+    assert.equal(r3.ok, false)
+    assert.equal(readFileSync(targetDocx3, 'utf8'), 'CONCURRENT-WINNER-B', '回滚前检测到文件已被其他进程替换时必须保留他人新 Word')
+    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-') || f.endsWith('.lock')), [])
+
+    // 9d. 目标锁被另一进程持有时，在 lockTimeoutMs 内确定性超时退出且不删除他人锁文件与目标文件
+    const targetDocx4 = path.join(rollbackDir, 'r4.docx')
+    const targetCsv4 = path.join(rollbackDir, 'r4.csv')
+    const foreignLock = path.join(rollbackDir, '.r4.docx.dw-export.lock')
+    writeFileSync(foreignLock, '99999\n')
+    const r4 = commitDualOutputs({
+      outputAbs: targetDocx4,
+      csvOutAbs: targetCsv4,
+      docxBuffer: Buffer.from('WAIT-LOCK'),
+      csvBuf: Buffer.from('\uFEFFa,b\r\n'),
+      lockTimeoutMs: 60,
+    })
+    assert.equal(r4.ok, false)
+    assert.match(r4.error, /锁超时/)
+    assert.ok(existsSync(foreignLock), '超时退出不得误删另一进程持有的有效锁')
+    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [])
+    rmSync(foreignLock, { force: true })
   })
 })

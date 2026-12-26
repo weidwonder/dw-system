@@ -118,7 +118,12 @@ function parsePositiveInt(val) {
   return n > 0 ? n : NaN
 }
 
-/** 按 GFM 规则拆分表格行单元格，忽略行内代码与转义竖线。 */
+/** 判断从位置 `start` 起的反引号在当前行内是否存在闭合反引号（行内代码内部不转义反斜杠，与 parseInline 一致）。 */
+function hasClosingBacktick(str, start) {
+  return str.indexOf('`', start + 1) > start
+}
+
+/** 按 GFM 规则拆分表格行单元格，忽略有效行内代码与转义竖线/反引号。 */
 function splitTableRow(line) {
   let s = line.trim()
   if (s.startsWith('|')) s = s.slice(1)
@@ -128,12 +133,25 @@ function splitTableRow(line) {
   let inCode = false
   for (let i = 0; i < s.length; i += 1) {
     const ch = s[i]
-    if (ch === '\\' && s[i + 1] === '|' && !inCode) {
+    if (ch === '\\' && !inCode && s[i + 1] === '|') {
       buf += '|'
       i += 1
       continue
     }
-    if (ch === '`') inCode = !inCode
+    if (ch === '\\' && !inCode && s[i + 1] === '`') {
+      buf += '\\`'
+      i += 1
+      continue
+    }
+    if (ch === '`') {
+      if (inCode) {
+        inCode = false
+      } else if (hasClosingBacktick(s, i)) {
+        inCode = true
+      }
+      buf += ch
+      continue
+    }
     if (ch === '|' && !inCode) {
       cells.push(buf.trim())
       buf = ''
@@ -167,7 +185,65 @@ function parseTableAlignments(line, colCount) {
 
 const WORD_OR_CJK = /[0-9A-Za-z_\u4e00-\u9fff%]/
 
-/** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接）。 */
+/** 将格式片段按未转义的 `<br>` 拆分为继承原样式的 runs，同时保留内部反引号行内代码的字面语义。 */
+function pushFormattedRuns(runs, rawText, style) {
+  const str = String(rawText ?? '')
+  let buf = ''
+  let i = 0
+  const flush = () => {
+    if (buf) {
+      runs.push({ text: buf, ...style })
+      buf = ''
+    }
+  }
+  while (i < str.length) {
+    if (str[i] === '\\' && i + 1 < str.length && /[\\`*_{}[\]()#+\-.!~=|<>]/.test(str[i + 1])) {
+      buf += str[i + 1]
+      i += 2
+      continue
+    }
+    if (str[i] === '`') {
+      const end = str.indexOf('`', i + 1)
+      if (end > i + 1) {
+        flush()
+        runs.push({ text: str.slice(i + 1, end), ...style, code: true })
+        i = end + 1
+        continue
+      }
+    }
+    if (str[i] === '<') {
+      const brMatch = str.slice(i).match(/^<br\s*\/?>/i)
+      if (brMatch) {
+        flush()
+        runs.push({ text: '', break: true })
+        i += brMatch[0].length
+        continue
+      }
+    }
+    buf += str[i]
+    i += 1
+  }
+  flush()
+}
+
+/** 查找从 `from` 起的外层格式结束定界符，跳过内部完整的反引号行内代码区间，防止代码内出现 `**` 等字符提前闭合。 */
+function findClosingDelim(s, from, delim) {
+  let j = from
+  while (j < s.length) {
+    if (s[j] === '`') {
+      const codeEnd = s.indexOf('`', j + 1)
+      if (codeEnd > j + 1) {
+        j = codeEnd + 1
+        continue
+      }
+    }
+    if (s.startsWith(delim, j)) return j
+    j += 1
+  }
+  return -1
+}
+
+/** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接、`<br>` 软换行）。 */
 export function parseInline(text) {
   const runs = []
   const s = String(text ?? '')
@@ -189,7 +265,7 @@ export function parseInline(text) {
       continue
     }
 
-    // 行内代码 `code`
+    // 行内代码 `code`（保持字面语义，不拆内部 <br>）
     if (s[i] === '`') {
       const end = s.indexOf('`', i + 1)
       if (end > i + 1) {
@@ -202,26 +278,37 @@ export function parseInline(text) {
 
     // 链接 [text](url)
     if (s[i] === '[') {
-      const closeBracket = s.indexOf(']', i + 1)
+      const closeBracket = findClosingDelim(s, i + 1, ']')
       if (closeBracket > i + 1 && s[closeBracket + 1] === '(') {
         const closeParen = s.indexOf(')', closeBracket + 2)
         if (closeParen > closeBracket + 2) {
           const label = s.slice(i + 1, closeBracket)
           const href = s.slice(closeBracket + 2, closeParen).trim()
           flushPlain()
-          runs.push({ text: label, href })
+          pushFormattedRuns(runs, label, { href })
           i = closeParen + 1
           continue
         }
       }
     }
 
+    // <br> / <br/> / <br /> 软换行（常用于表格单元格多步骤分行）
+    if (s[i] === '<') {
+      const brMatch = s.slice(i).match(/^<br\s*\/?>/i)
+      if (brMatch) {
+        flushPlain()
+        runs.push({ text: '', break: true })
+        i += brMatch[0].length
+        continue
+      }
+    }
+
     // <mark>...</mark> 高亮
     if (s.startsWith('<mark>', i)) {
-      const end = s.indexOf('</mark>', i + 6)
+      const end = findClosingDelim(s, i + 6, '</mark>')
       if (end > i + 6) {
         flushPlain()
-        runs.push({ text: s.slice(i + 6, end), highlight: true })
+        pushFormattedRuns(runs, s.slice(i + 6, end), { highlight: true })
         i = end + 7
         continue
       }
@@ -229,10 +316,10 @@ export function parseInline(text) {
 
     // ==高亮==
     if (s.startsWith('==', i)) {
-      const end = s.indexOf('==', i + 2)
+      const end = findClosingDelim(s, i + 2, '==')
       if (end > i + 2 && !s.slice(i + 2, end).includes('\n')) {
         flushPlain()
-        runs.push({ text: s.slice(i + 2, end), highlight: true })
+        pushFormattedRuns(runs, s.slice(i + 2, end), { highlight: true })
         i = end + 2
         continue
       }
@@ -240,10 +327,10 @@ export function parseInline(text) {
 
     // ~~删除线~~
     if (s.startsWith('~~', i)) {
-      const end = s.indexOf('~~', i + 2)
+      const end = findClosingDelim(s, i + 2, '~~')
       if (end > i + 2) {
         flushPlain()
-        runs.push({ text: s.slice(i + 2, end), strike: true })
+        pushFormattedRuns(runs, s.slice(i + 2, end), { strike: true })
         i = end + 2
         continue
       }
@@ -251,10 +338,10 @@ export function parseInline(text) {
 
     // ***粗斜体***
     if (s.startsWith('***', i)) {
-      const end = s.indexOf('***', i + 3)
+      const end = findClosingDelim(s, i + 3, '***')
       if (end > i + 3) {
         flushPlain()
-        runs.push({ text: s.slice(i + 3, end), bold: true, italic: true })
+        pushFormattedRuns(runs, s.slice(i + 3, end), { bold: true, italic: true })
         i = end + 3
         continue
       }
@@ -262,10 +349,10 @@ export function parseInline(text) {
 
     // **加粗**
     if (s.startsWith('**', i)) {
-      const end = s.indexOf('**', i + 2)
+      const end = findClosingDelim(s, i + 2, '**')
       if (end > i + 2) {
         flushPlain()
-        runs.push({ text: s.slice(i + 2, end), bold: true })
+        pushFormattedRuns(runs, s.slice(i + 2, end), { bold: true })
         i = end + 2
         continue
       }
@@ -274,7 +361,7 @@ export function parseInline(text) {
     // *斜体*：排除公式乘号（如 `发生额*覆盖率*系数`、`a*b*c`、`70%*1000`）
     if (s[i] === '*' && s[i + 1] && s[i + 1] !== ' ' && s[i + 1] !== '*') {
       const prev = i > 0 ? s[i - 1] : ''
-      const end = s.indexOf('*', i + 1)
+      const end = findClosingDelim(s, i + 1, '*')
       if (end > i + 1 && s[end - 1] !== ' ' && s[end + 1] !== '*') {
         const after = end + 1 < s.length ? s[end + 1] : ''
         const looksLikeMultiply =
@@ -282,7 +369,7 @@ export function parseInline(text) {
           (WORD_OR_CJK.test(prev) && WORD_OR_CJK.test(after))
         if (!looksLikeMultiply) {
           flushPlain()
-          runs.push({ text: s.slice(i + 1, end), italic: true })
+          pushFormattedRuns(runs, s.slice(i + 1, end), { italic: true })
           i = end + 1
           continue
         }

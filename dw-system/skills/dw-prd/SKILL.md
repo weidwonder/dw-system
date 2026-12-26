@@ -1,6 +1,6 @@
 ---
 name: dw-prd
-description: "AI 协助产出面向 AI 全自动开发的 PRD。当用户要写/生成 PRD、把需求或想法整理成产品需求文档、做需求立项、把脑子里的功能变更落成可评审的 PRD，或提到'帮我写个 PRD / 生成需求文档 / 把这个需求写成 PRD / 需求文档怎么写 / 梳理需求 / 把需求写清楚'，或用英文说 write a PRD、draft a PRD、product requirements document、requirements doc 时使用。产出专门给人类研发团队阅读、按功能五段式排版并导出 Word（.docx）的人读版 PRD 时改用 dw-prd-human；已有 PRD 且要做技术设计 / Overview / spec / 写代码时不要用本 skill，用 dw-workflow（改 PRD 本身仍用本 skill）。采用批量提问（非一问一答）分批澄清目标/非目标/现状/边界/验收，按变更PRD·轻量Issue·整品PRD 三类模板成稿；涉及用户可见 UI 新增/调整时，必须参考现有 UI 样式并产出独立 HTML 高保真交互原型。产物可直接作为 dw-workflow Step 1 的输入。"
+description: "AI 协助产出面向 AI 全自动开发的 PRD。当用户要写/生成 PRD、把需求或想法整理成产品需求文档、做需求立项、把脑子里的功能变更落成可评审的 PRD，或提到'帮我写个 PRD / 生成需求文档 / 把这个需求写成 PRD / 需求文档怎么写 / 梳理需求 / 把需求写清楚'，或用英文说 write a PRD、draft a PRD、product requirements document、requirements doc 时使用。产出专门给人类研发团队阅读、按功能五段式排版并导出 Word（.docx）的人读版 PRD 时改用 dw-prd-human；已有 PRD 且要做技术设计 / Overview / spec / 写代码时不要用本 skill，用 dw-workflow（改 PRD 本身仍用本 skill）。采用批量提问（非一问一答）分批澄清目标/非目标/现状/边界/验收，按变更PRD·轻量Issue·整品PRD 三类模板成稿；涉及用户可见 UI 新增/调整时，必须参考现有 UI 样式并产出独立 HTML 高保真交互原型；定稿落盘后主动询问是否生成纯端到端测试用例清单（默认面向 Agent 区分机器自动与人工测试，可切换面向人版）。产物可直接作为 dw-workflow Step 1 的输入。"
 ---
 
 # dw-prd
@@ -20,8 +20,9 @@ description: "AI 协助产出面向 AI 全自动开发的 PRD。当用户要写/
 | 建原型、交过稿、收批注、改稿 | `references/原型批注框架.md` |
 | 组稿第 3 步 | `references/prd质量清单.md` |
 | 组稿第 5 步复核门 | `references/prd复核纪律.md` |
+| 收尾询问后用户同意生成端到端测试用例清单 | `references/端到端测试用例清单.md`：纯端到端红线、面向人/Agent 双版本规范、人机拆分判据、落盘与导出 |
 
-模板在 `assets/templates/`：change-prd（主）/ lite-issue-prd / product-prd / requirements-module / todo / ui-prototype.html；`ui-prototype-framework/` 是容器固定实现区的源文件。`scripts/preview.mjs` 是原型工具（init / screen / screens / slot / extract / check / annotations / reply / serve / share / import / wait），跑法 `node <skills 根>/dw-prd/scripts/preview.mjs <子命令>`；`ctx` 随 `dw-code-facts` 分发。
+模板在 `assets/templates/`：change-prd（主）/ lite-issue-prd / product-prd / requirements-module / todo / ui-prototype.html / e2e-test-cases-agent / e2e-test-cases-human；`ui-prototype-framework/` 是容器固定实现区的源文件。`scripts/preview.mjs` 是原型工具（init / screen / screens / slot / extract / check / annotations / reply / serve / share / import / wait），跑法 `node <skills 根>/dw-prd/scripts/preview.mjs <子命令>`；`ctx` 随 `dw-code-facts` 分发。
 
 ## 路由逻辑（每次调用先做这个）
 
@@ -29,7 +30,7 @@ description: "AI 协助产出面向 AI 全自动开发的 PRD。当用户要写/
 2. 加载生成流程与协作面分册（见读取条件）。现状取证不看协作面与项目大小：`engineering-context/` 登记表有数据时先查卡片，否则读源码，定义在 `00-prd生成流程.md` §批 B → 现状怎么取证。本 skill 只探测项目根有没有 `.codegraph/codegraph.db`，它只决定读源码时怎么定位。
 3. 分流选模板（`00-prd生成流程.md` §分流）：单点改动且 Triage 判定问题全否用 lite-issue-prd；brownfield 变更或新功能用 change-prd（默认）；整品用 product-prd，作为唯一真相源落 `docs/` 根，拆子模块用 requirements-module，尚未实现的内容进 todo。同时初判 UI：需求会新增或调整用户可见页面、组件、入口、状态、信息层级或交互路径时加载 `UI原型纪律.md`，把样式依据并入批 B 一起问；拿不准先按涉及 UI 处理，批 A 回复后再否定；纯文案改动豁免。
 4. 按 4 批提问推进：一次抛一批，用户答完起草该批章节，每批过退出条件才进下一批；不过的点只追问一次，仍闭不上转「开放问题」。批 A 的一句话结论、做完的标志、非目标，以及变更与整品的目标用户卡与产品价值类型，不转开放问题，转盘问模式。缺口判据取 `question-bank.md` §追问触发 与各批退出条件的并集；§追问触发 的条目带 `[A]` `[B]` `[C]` `[D]` `[组稿]` 标签，另有 `[组稿·复核后]` 子类，在复核门跑完后才勾验。退出条件按 `prd质量清单.md` §完备性 的三类模板矩阵判适用。需求高度模糊时先走盘问模式。
-5. 组稿与三道门（`00-prd生成流程.md` §组稿）：拼装 PRD，涉及 UI 时用 `preview.mjs` 生成原型预览副本 → 跑质量清单 → **用户过稿门**：交 PRD 与原型请用户读、逐条处理意见直到定稿，定稿前 MUST NOT 派复核子代理 → **复核门**：加载 `prd复核纪律.md`，派子代理跑自洽轴与冲突轴，P0/P1 每条走三个出口之一 → **落盘确认门**：回述关键取舍、非目标、验收口径、复核交上来的待拍板条目，以及用户定稿后稿子被改了什么，确认后才写文件；复核零发现时退化为一句话告知 → 写入 `docs/spec/`，项目有 `docs/index.md` 时更新索引 → 提示可接 `dw-workflow`，PRD 与原型一并作为 Step 1 输入。
+5. 组稿与三道门（`00-prd生成流程.md` §组稿）：拼装 PRD，涉及 UI 时用 `preview.mjs` 生成原型预览副本 → 跑质量清单 → **用户过稿门**：交 PRD 与原型请用户读、逐条处理意见直到定稿，定稿前 MUST NOT 派复核子代理 → **复核门**：加载 `prd复核纪律.md`，派子代理跑自洽轴与冲突轴，P0/P1 每条走三个出口之一 → **落盘确认门**：回述关键取舍、非目标、验收口径、复核交上来的待拍板条目，以及用户定稿后稿子被改了什么，确认后才写文件；复核零发现时退化为一句话告知 → 写入 `docs/spec/`，项目有 `docs/index.md` 时更新索引 → 提示可接 `dw-workflow`，PRD 与原型一并作为 Step 1 输入，并主动询问是否基于定稿内容生成纯端到端测试用例清单（默认推荐面向 Agent 开发版，可切换面向人版；同意后读 `references/端到端测试用例清单.md`）。
 
 ## 关键纪律（每次都遵守）
 

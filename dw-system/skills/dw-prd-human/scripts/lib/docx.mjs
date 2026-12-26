@@ -425,6 +425,7 @@ export function buildDocx(model) {
 
   const renderRuns = (runs, extraStyle = {}) => {
     return (runs || []).map((run) => {
+      if (run.break) return '<w:r><w:br/></w:r>'
       const isExternalHref = Boolean(run.href && /^(?:https?:|mailto:)/i.test(run.href))
       const color = isExternalHref ? '1D4ED8' : (run.code ? 'B42318' : (extraStyle.color || ''))
       const rPr = buildRPr({

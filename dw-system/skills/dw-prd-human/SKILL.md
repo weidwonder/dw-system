@@ -1,6 +1,6 @@
 ---
 name: dw-prd-human
-description: "产出专门给人类产品、业务、研发与测试团队阅读的高可读性 PRD，按「概述→通用规则→功能模块五段式（功能说明/交互说明/操作规则/业务规则/异常情况）→验收场景→待确认问题→后续储备→版本记录」组织，配具体数字算例与精确文案，复用交互原型并支持一键导出排版规范的 Word（.docx，自动嵌入原型截图与流程图）。当后续由人类开发或评审、用户要写给人看的 PRD / Word 版需求说明书 / 评审用需求文档、把已有 AI 版 PRD（dw-prd 产物）或原型转写成人读版、或按评审会结论迭代升版，或提到 dw-prd-human / human PRD / Word PRD / export PRD to docx / 给人看的 PRD / 导出 Word 需求文档时使用。产物直接交给 AI Agent 全自动开发（接 dw-workflow 编码）时改用 dw-prd；已有定稿 PRD 要做技术设计或编码时改用 dw-workflow。"
+description: "产出专门给人类产品、业务、研发与测试团队阅读的高可读性 PRD，按「概述→通用规则→功能模块五段式（功能说明/交互说明/操作规则/业务规则/异常情况）→验收场景→待确认问题→后续储备→版本记录」组织，配具体数字算例与精确文案，复用交互原型并支持一键导出排版规范的 Word（.docx，自动嵌入原型截图与流程图）；收尾可选生成纯端到端测试用例清单并导出 Word 与 Excel 可打开的 CSV 表格。当后续由人类开发或评审、用户要写给人看的 PRD / Word 版需求说明书 / 评审用需求文档、把已有 AI 版 PRD（dw-prd 产物）或原型转写成人读版、或按评审会结论迭代升版，或提到 dw-prd-human / human PRD / Word PRD / export PRD to docx / 给人看的 PRD / 导出 Word 需求文档时使用。产物直接交给 AI Agent 全自动开发（接 dw-workflow 编码）时改用 dw-prd；已有定稿 PRD 要做技术设计或编码时改用 dw-workflow。"
 ---
 
 # dw-prd-human：面向人类团队的 PRD 与 Word 导出
@@ -22,6 +22,7 @@ description: "产出专门给人类产品、业务、研发与测试团队阅读
 | 目标用户卡与场景扮演 | `dw-prd` 的 `目标用户与场景扮演.md` §目标用户卡 |
 | UI 原型生成、样式自查、插槽契约与 `preview.mjs` 命令 | `dw-prd` 的 `UI原型纪律.md` §1、§6、§8 |
 | 原型批注框架、本机预览、局域网共享与回复 | `dw-prd` 的 `原型批注框架.md` §用户批注怎么读回来、§局域网共享 |
+| 端到端测试用例清单规范、双版本模板与人机拆分判据 | `dw-prd` 的 `端到端测试用例清单.md` |
 
 ## 读取条件
 
@@ -34,6 +35,7 @@ description: "产出专门给人类产品、业务、研发与测试团队阅读
 | 从零梳理需要批量提问、盘问或查代码现状时 | `dw-prd` 的 `00-prd生成流程.md` §提问三纪律、§盘问模式、§批 B |
 | 从零梳理目标用户不清时 | `dw-prd` 的 `目标用户与场景扮演.md` §目标用户卡 |
 | 涉及用户可见 UI 需要新建或修改交互原型时 | `dw-prd` 的 `UI原型纪律.md` §1、§6 与 §8、`原型批注框架.md` §用户批注怎么读回来、§局域网共享 |
+| 交付落盘或导出收尾询问后用户同意生成端到端测试用例清单时 | `dw-prd` 的 `端到端测试用例清单.md` |
 
 ## 路由（每次调用先做）
 
@@ -66,4 +68,8 @@ node <skills 根>/dw-prd-human/scripts/export-docx.mjs <源稿.md> --prototype <
 
 # 3. 纯离线快速导出（跳过浏览器与 Mermaid 渲染）或输出结构化 JSON
 node <skills 根>/dw-prd-human/scripts/export-docx.mjs <源稿.md> --no-render --json
+
+# 4. 导出面向人的端到端测试用例清单（同时导 Word 与 CSV，或仅导 CSV）
+node <skills 根>/dw-prd-human/scripts/export-docx.mjs <用例.md> -o <用例.docx> --csv <用例.csv>
+node <skills 根>/dw-prd-human/scripts/export-docx.mjs <用例.md> --csv-only -o <用例.csv>
 ```

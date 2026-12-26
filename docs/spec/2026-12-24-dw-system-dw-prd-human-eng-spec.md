@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-24'
+last_confirmed: '2026-12-26'
 authority_refs:
   - 'dw-prd-human 技能（dw-system/skills/dw-prd-human/）：面向人类评审与研发团队的 PRD 生成流程、按功能五段式模板、写作与复核纪律，以及零依赖 Markdown 转 Word（.docx）与原型截屏导出工具 scripts/export-docx.mjs'
 ---
@@ -11,6 +11,7 @@ authority_refs:
 
 > 本文按 RFC 2119 解释 MUST / MUST NOT / SHOULD / MAY 关键词。
 > 本文是工程内部设计，描述 `dw-prd-human` 技能文档集与零第三方依赖导出工具 `export-docx.mjs` 的技术契约、模块边界、降级策略与验收标准。
+> **演进注（2026-12-26）**：主体仍现行；`export-docx.mjs` 已新增第 4 个内部模块 `scripts/lib/csv.mjs`（支持 `--csv` / `--csv-only` 导出 UTF-8 BOM CSV）、`InlineRun` 新增 `break: true` 以支持表格 `<br>` → `<w:br/>` 软换行，且第 6 步交付收尾增加询问生成端到端测试用例清单，详以 [2026-12-25-dw-system-e2e-test-cases-eng-spec.md](./2026-12-25-dw-system-e2e-test-cases-eng-spec.md) 为准。
 
 ## 0. 阅读导引
 

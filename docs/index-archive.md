@@ -45,3 +45,4 @@
 | [全局 bulk 跨仓触发对齐 Coding Plan](./plan/2026-12-23-dw-system-bulk-global-cli-coding-plan.md) | merged | 任务已全部执行并通过三轴评审，现行口径见 [全局 bulk 对齐 eng-spec](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md) 与 `REQUIREMENTS.md` |
 | [dw-prd-human · Coding Plan](./plan/2026-12-24-dw-prd-human-coding-plan.md) | merged | 任务已全部执行并通过五轴三轮评审，现行口径见 [人读版 PRD 技能与 Word 导出 eng-spec](./spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md) 与 `REQUIREMENTS.md` |
 | [dw-system 6.0-alpha Coding Plan](./plan/2026-12-25-v6-alpha-coding-plan.md) | merged | 六个任务已全部执行并通过五轴及异构对抗评审，现行口径见 [6.0-alpha eng-spec](./spec/2026-12-25-dw-system-v6-alpha-eng-spec.md) 与 `REQUIREMENTS.md` |
+| [PRD 收尾端到端测试用例清单 Coding Plan](./plan/2026-12-26-dw-system-e2e-test-cases-coding-plan.md) | merged | 全部任务已执行并通过五轴与异构对抗评审，口径见 [同名 eng-spec](./spec/2026-12-25-dw-system-e2e-test-cases-eng-spec.md) 与 `REQUIREMENTS.md` |

@@ -7,13 +7,22 @@
 
 ### 不兼容
 
+- `dw-prd / dw-prd-human 收尾交付交互` —— 旧：PRD 与交互原型落盘（人读版含导出 `.docx`）后直接结束；新：落盘/导出后在收尾汇报末尾主动询问一次是否基于定稿内容生成纯端到端（不含单元测试）的测试用例清单，默认推荐与当前 PRD 匹配的版本并支持切换到另一版本；迁移：不需要测试用例清单时回复「不需要」即可直接结束，无额外步骤。
+
 ### 新增
 
+- `dw-prd` 端到端测试用例清单规范与双模板 —— 新增唯一规范家 `dw-prd/references/端到端测试用例清单.md` 及两份模板（面向人版 `e2e-test-cases-human.md` 与面向 Agent 开发版 `e2e-test-cases-agent.md`），严禁单元测试混入；面向人版纯自然中文且支持导出 `.docx` / `.csv`，面向 Agent 版将「机器自动端到端测试（`E2E-AUTO-###`）」与「人工端到端测试（`E2E-MAN-###`）」拆分为两个独立章节并给出四类人工拆分判据与防偷懒护栏。
+- `export-docx.mjs --csv / --csv-only` 零依赖表格导出与 `<br>` 软换行 —— `dw-prd-human/scripts/lib/csv.mjs` 支持将测试用例表抽取合并并导出带 UTF-8 BOM 的 RFC 4180 `.csv`（Windows/macOS Excel 直开无乱码，自动补「所属分组」列、支持异构双表并集对齐、重复列名保真与电子表格公式注入防护，写盘前拦截只读输入/原型/同路径冲突并支持双导失败回滚），同步支持单元格内 `<br>`（含格式标记内部，保留行内代码与转义字面语义）在 `.docx` 渲染为 `<w:br/>` 软换行。
+
 ### 变更
+
+- `dw-workflow` 与 `dw-doc-governance` 端到端测试用例清单衔接 —— `文档治理.md` 登记 `docs/spec/YYYY-MM-DD-<name>-e2e-test-cases.md` 默认命名；`dw-workflow` Step 1 / Step 8 / Step 10 与 Lean 路径在输入存在该清单时自动读入，将机器自动项映射进端到端测试与追溯矩阵，禁止将人工项伪造为假自动化并在准出汇报逐条列出待人类实测项。
 
 ### 修复
 
 ### 内部
+
+- `test/` —— 新增 `test/e2e-test-cases-skill.test.mjs`（含反向自检与模板往返校验）并在 `test/prd-human-export.test.mjs` 补齐 `--csv` / `--csv-only` 与 `<w:br/>` 软换行测试，更新 `test/AGENTS.md` 与本仓卡片。
 
 ## 6.0.0-alpha.1 — 2026-12-25
 

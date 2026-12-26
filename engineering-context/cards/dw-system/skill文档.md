@@ -24,7 +24,8 @@
 | 索引完整性机器闸 | `test/doc-index.test.mjs#collectDocs` | 递归子目录；`active` 的文档 MUST 在 `docs/index.md`，归档态的 MUST 在 `docs/index-archive.md` 且不在现行索引；断链判红；缺 `lifecycle` 字段单独报一条。按**文件路径**匹配，不按标题文字。 |
 | UI 原型的产出纪律 | `dw-system/skills/dw-prd/references/UI原型纪律.md#插槽契约` | 原型的产出、结构、自检、插槽契约与风格归属（§8.3：外观层默认不装配）的权威判据；`preview.mjs` 的注释与 `ui-prototype-framework/README.md` 只指过去。工具侧的事实在 `cards/dw-system/原型工具.md`。 |
 | 原型批注框架 | `dw-system/skills/dw-prd/references/原型批注框架.md#用户批注怎么读回来` | 说明气泡、用户批注的写回与读回、AI 回复、改稿时保住批注的权威判据；`UI原型纪律.md` §7 与容器 `ui-prototype.html` 的注释只指过去。 |
-| 人读版 PRD 纪律与模板 | `dw-system/skills/dw-prd-human/references/写作与排版纪律.md#按功能分章与统一五段式` | 面向人类团队的按功能五段式模板、算例与文案要求、人读口径复核与 Word 导出指南的家；提问、取证与原型批注仍归 `dw-prd`，本 skill 只写带属主名的指针。 |
+| 人读版 PRD 纪律与模板 | `dw-system/skills/dw-prd-human/references/写作与排版纪律.md#按功能分章与统一五段式` | 面向人类团队的按功能五段式模板、算例与文案要求、人读口径复核与 Word 导出指南的家；提问、取证、原型批注与端到端测试用例清单规范仍归 `dw-prd`，本 skill 只写带属主名的指针。 |
+| 端到端测试用例清单规范与双模板 | `dw-system/skills/dw-prd/references/端到端测试用例清单.md#测试范围红线` | 纯端到端（禁单元测试）红线、收尾询问与双选项切换、面向人与面向 Agent 人机拆分判据及防偷懒护栏的唯一权威家；`dw-prd`、`dw-prd-human` 与 `dw-workflow` 均只写指针与执行接线。 |
 | 卡片体例 | `dw-system/skills/dw-code-facts/references/代码事实纪律.md#补一张卡片的最小形态` | 三类卡（地图卡 / 域卡 / 依赖仓事实卡）写什么、只写现状、只记判断的家；小节名的机器定义在 `lint.js`（见 `cards/dw-system/ctx体检与门禁.md`）。 |
 | 注入目标项目的标记块正文 | `dw-system/skills/dw-workflow/assets/config-snippets/base.md#dw-workflow:start` | `base.md` + `collab-solo.md` / `collab-team.md` 是标记块正文的唯一来源，由安装器与 skill 初始化取用；组装规则在 `cards/dw-system/标记块与旧版迁移.md`。 |
 
@@ -42,7 +43,7 @@
 - 靠放宽词表或扩大豁免清单让计数词闸转绿 — 自检 MUST 用"往非豁免文件写回一个受检词 → 判红"的方式做。
 
 ## 测试入口
-`test/counter-word.test.mjs`、`test/gate-sync.test.mjs`、`test/doc-index.test.mjs`、`test/cross-reference.test.mjs`、`test/single-home.test.mjs`、`test/doc-budgets.test.mjs`、`test/rule-destinations.test.mjs`、`test/v6-paradigm-contracts.test.mjs`；都在仓库根跑，不随 skill 分发。
+`test/counter-word.test.mjs`、`test/gate-sync.test.mjs`、`test/doc-index.test.mjs`、`test/cross-reference.test.mjs`、`test/single-home.test.mjs`、`test/doc-budgets.test.mjs`、`test/rule-destinations.test.mjs`、`test/v6-paradigm-contracts.test.mjs`、`test/e2e-test-cases-skill.test.mjs`；都在仓库根跑，不随 skill 分发。
 
 ## 确认
-2026-12-25｜来源：`dw-workflow` 决策摘要卡/可逆快车道/运行态自闭环/深度验证、`dw-review-gate` 异构对抗复核、`dw-code-facts` §11 机械闸与熵减，以及 `test/v6-paradigm-contracts.test.mjs`
+2026-12-26｜来源：`dw-prd/references/端到端测试用例清单.md`、`dw-prd` / `dw-prd-human` / `dw-workflow` / `dw-doc-governance` 接线与 `test/e2e-test-cases-skill.test.mjs`
