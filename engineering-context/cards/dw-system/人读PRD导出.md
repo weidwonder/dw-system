@@ -1,16 +1,17 @@
 # 业务域卡 — dw-system › 人读PRD导出
 
 ## 职责
-记录 `dw-prd-human` 自带的零第三方依赖 Markdown 结构机检与 OOXML Word（`.docx`）导出工具 `export-docx.mjs` 的模块分工、渲染降级边界与关键陷阱。
+记录 `dw-prd-human` 自带的零第三方依赖 Markdown 结构机检、OOXML Word（`.docx`）与 Excel 兼容 CSV（`.csv`）导出工具 `export-docx.mjs` 的模块分工、渲染降级边界与关键陷阱。
 
 ## 权威实现与对外接口
 
 | 能力 / 入口 | 权威实现（cite） | 约束 |
 |---|---|---|
-| CLI 入口与编排 | `dw-system/skills/dw-prd-human/scripts/export-docx.mjs#exportDocx`、`dw-system/skills/dw-prd-human/scripts/export-docx.mjs#runCli` | 零第三方 npm 依赖；入口直接执行判定通过 `isDirectEntry` 经 `realpathSync` 解析软链，防止软链技能目录下静默不执行；输出 `.docx` 先写同目录临时文件再 `rename` 原子替换，`finally` 清理临时目录。 |
-| Markdown 解析与机检 | `dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs#parseMarkdown`、`dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs#checkMarkdown` | 支持标题序号、行内格式（保护中文/变量乘法公式不误转斜体）、松散与 2–4 空格多级列表、GFM 表格、Mermaid、`proto` / `proto-grid` 配图指令；占位符校验跳过常规中文界面按钮（如 `【保存】`、`【填写原因】`）；核对章节、表号、本地图片与容器原型屏名及状态（`missing_proto_state`）。 |
+| CLI 入口与编排 | `dw-system/skills/dw-prd-human/scripts/export-docx.mjs#exportDocx`、`dw-system/skills/dw-prd-human/scripts/export-docx.mjs#runCli` | 零第三方 npm 依赖；入口直跑判定经 `isDirectEntry` `realpathSync` 解软链；支持 `--csv <path>` 同步导出与 `--csv-only` 纯离线单导（`--check` 优先且零写盘，同步双导先预检表格再写盘防半成品）；`.docx` 与 `.csv` 均走 `writeAtomicFile` 同目录临时文件原子替换。 |
+| Markdown 解析与机检 | `dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs#parseMarkdown`、`dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs#checkMarkdown` | 支持标题序号、行内格式（保护乘法公式并识别 `<br>` 软换行）、松散与 2–4 空格多级列表、GFM 表格、Mermaid、`proto` / `proto-grid` 配图指令；占位符校验跳过常规中文界面按钮（如 `【保存】`、`【填写原因】`）；核对章节、表号、本地图片与容器原型屏名及状态（`missing_proto_state`）。 |
 | 原型无损截屏与 Mermaid 渲染 | `dw-system/skills/dw-prd-human/scripts/lib/render.mjs#captureProtoShot`、`dw-system/skills/dw-prd-human/scripts/lib/render.mjs#renderMermaid`、`dw-system/skills/dw-prd-human/scripts/lib/render.mjs#buildWinCmdLine` | 自动探测本机 Chrome/Edge 与 `mmdc`（含 `~/.local/tools/mermaid-cli`）；Windows 下对 `.cmd`/`.bat`/裸命令经 `cmd.exe /d /s /c` + `buildWinCmdLine` 引号转义避免 `EINVAL` 与空格拆断；截屏在 `</head>` 前注入清理样式并规范化 `state-` 前缀调用 `window.setScreenState`，绝不改写原原型；调 `mmdc` 注入 `browserBin` 跳过 Puppeteer 独立浏览器下载；缺工具、状态缺失或失败返回降级码。 |
-| 纯 Node OOXML 与 PKZIP 打包 | `dw-system/skills/dw-prd-human/scripts/lib/docx.mjs#buildDocx`、`dw-system/skills/dw-prd-human/scripts/lib/docx.mjs#createZip`、`dw-system/skills/dw-prd-human/scripts/lib/docx.mjs#scaleImageEmu` | 严格遵守 ECMA-376 `<w:pPr>`/`<w:rPr>`/`<w:tblPr>` 子元素顺序且单 `<w:color>`；每个顶层及无序父项下嵌套有序列表分配独立 `numId` 与 `startOverride=1` 避免连号；表格带 `tblHeader` 与权重列宽，图片按原始纵横比等比缩放，支持 2/3 列对比网格与浅黄降级占位卡片。 |
+| 纯 Node OOXML 与 PKZIP 打包 | `dw-system/skills/dw-prd-human/scripts/lib/docx.mjs#buildDocx`、`dw-system/skills/dw-prd-human/scripts/lib/docx.mjs#createZip`、`dw-system/skills/dw-prd-human/scripts/lib/docx.mjs#scaleImageEmu` | 严格遵守 ECMA-376 `<w:pPr>`/`<w:rPr>`/`<w:tblPr>` 子元素顺序且单 `<w:color>`；表格内 `<br>` 渲染为 `<w:br/>`；每个顶层及无序父项下嵌套有序列表分配独立 `numId` 与 `startOverride=1` 避免连号；表格带 `tblHeader` 与权重列宽，图片按原始纵横比等比缩放，支持 2/3 列对比网格与浅黄降级占位卡片。 |
+| UTF-8 BOM CSV 表格导出 | `dw-system/skills/dw-prd-human/scripts/lib/csv.mjs#extractCsvDataset`、`dw-system/skills/dw-prd-human/scripts/lib/csv.mjs#serializeCsv`、`dw-system/skills/dw-prd-human/scripts/lib/csv.mjs#exportMarkdownToCsv` | 优先筛选含「用例编号/用例ID/Case ID/TC ID」的用例表并跳过概览/签收表，无用例表时回退最大同表头组；多表合并自动补首列分组，异构双表按首次出现顺序求表头并集对齐；输出 `\uFEFF` UTF-8 BOM + `\r\n` + RFC 4180 转义，保留 `<br>` 转换的单元格内换行；无表格返回失败。 |
 
 ## 陷阱项
 
@@ -22,7 +23,7 @@
 - 把测试夹具或第三方依赖放进 `dw-system/skills/dw-prd-human/` — 安装器整目录复制 skill，测试只放仓库根 `test/`。
 
 ## 测试入口
-`test/prd-human-skill.test.mjs`、`test/prd-human-export.test.mjs`。
+`test/prd-human-skill.test.mjs`、`test/prd-human-export.test.mjs`、`test/e2e-test-cases-skill.test.mjs`。
 
 ## 确认
-2026-12-24｜来源：`dw-system/skills/dw-prd-human/scripts/export-docx.mjs` 与 `lib/{markdown,render,docx}.mjs`、`test/prd-human-export.test.mjs`、`test/prd-human-skill.test.mjs`
+2026-12-26｜来源：`dw-system/skills/dw-prd-human/scripts/export-docx.mjs` 与 `lib/{markdown,render,docx,csv}.mjs`、`test/prd-human-export.test.mjs`、`test/e2e-test-cases-skill.test.mjs`

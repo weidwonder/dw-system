@@ -58,6 +58,7 @@
 - **[全局 bulk 跨仓触发入口对齐](./spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md)** — `dw-code-facts` §10.2 与 `确认门.md` 跨仓触发改为向上探测 `.bulk/config.yaml` 并优先调用全局 `bulk`（`~/.bulk/bin/bulk` 兜底），未安装自动降级单仓。
 - **[人读版 PRD 技能与 Word 导出](./spec/2026-12-24-dw-system-dw-prd-human-eng-spec.md)** — 新增 `dw-prd-human`（按功能五段式人读模板、三模式流程、人读复核门）与零依赖 `export-docx.mjs`（机检、OOXML `.docx`、原型截屏与降级）。
 - **[dw-system 6.0-alpha 范式升级 · 技术 spec](./spec/2026-12-25-dw-system-v6-alpha-eng-spec.md)** — 决策摘要卡、Lean 可逆快车道、跨模型对抗复核、`ctx gate`/`gc`、运行态自闭环、PBT/变异/holdout 与 SemVer 预发布。
+- **[PRD 收尾端到端测试用例清单 · 技术 spec](./spec/2026-12-25-dw-system-e2e-test-cases-eng-spec.md)** — `dw-prd`/`dw-prd-human` 收尾询问纯端到端用例清单（人读与 Agent 人机双分）、`dw-workflow` 消费及 `--csv` 导出。
 
 ## 进行中的计划（`docs/plan/`）
 
@@ -67,6 +68,7 @@
 - **[依赖仓事实卡 Coding Plan](./plan/2026-09-22-依赖仓事实卡-coding-plan.md)** — 八个垂直切片：读取层与 `origin`、`get-card` 四级、检索标记、体检扩面、缺依赖声明、模板与文档、卡片与账本、全量验证与跨仓实跑。
 - **[执行层补强与体积闸收窄 Coding Plan](./plan/2026-10-08-执行层补强与体积闸收窄-coding-plan.md)** — 四个任务：体积闸、评审门两处、dw-workflow 五处、诊断与合并收尾。
 - **[原型局域网多人批注 · coding plan](./plan/2026-12-04-原型局域网多人批注-coding-plan.md)** — 五个任务：R11 红回路、服务端纯函数与锁、服务与 share/import/wait、页面框架、文档与报告。
+- **[PRD 收尾端到端测试用例清单 · coding plan](./plan/2026-12-26-dw-system-e2e-test-cases-coding-plan.md)** — 规范家与双模板、四 skill 接线、零依赖 CSV 导出、契约测试与评审合入。
 
 其余已完成的计划见[归档索引](./index-archive.md)。
 
