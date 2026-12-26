@@ -1,11 +1,13 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-26'
 last_confirmed: '2026-12-26'
 authority_refs:
   - 'dw-prd-human/scripts/lib/csv.mjs 导出签名（cellToPlainText / extractCsvDataset / serializeCsv / exportMarkdownToCsv）与 export-docx.mjs --csv / --csv-only 实施计划'
 ---
+
+> **[已归并 | 2026-12-26]** 本实施计划全部任务已完成并通过五轴代码评审门与异构对抗复核，现行口径已归并进 [需求真相源](../REQUIREMENTS.md) 与 [技术 spec](../spec/2026-12-25-dw-system-e2e-test-cases-eng-spec.md)。
 
 # PRD 收尾端到端测试用例清单生成与导出 Coding Plan
 
@@ -33,9 +35,9 @@ authority_refs:
 - Consumes: `dw-prd` 原型读取命令与 `dw-prd-human/scripts/export-docx.mjs` 参数契约
 - Produces: 规范锚点 `端到端测试用例清单.md`（§一至§六）及两份模板路径
 
-- [ ] **Step 1**: 按 `skill-principle` 与 `dw-prose` 写出 `端到端测试用例清单.md`（含目录、端到端红线与禁止单元测试、两类清单差异与默认推荐/切换规则、面向 Agent 人机拆分四类判据与防偷懒护栏、生成自检与落盘导出流程、2 个完整端到端案例），控制单篇体积远低于 24,000 字节。
-- [ ] **Step 2**: 写出 `e2e-test-cases-human.md`（无 frontmatter、自然中文 9 列表、含占位符与执行记录列）与 `e2e-test-cases-agent.md`（标准 frontmatter 符合 `template-contract`、机测 `E2E-AUTO-###` 与人测 `E2E-MAN-###` 独立分章）。
-- [ ] **Step 3**: 检查体积与模板字段，commit。
+- [x] **Step 1**: 按 `skill-principle` 与 `dw-prose` 写出 `端到端测试用例清单.md`（含目录、端到端红线与禁止单元测试、两类清单差异与默认推荐/切换规则、面向 Agent 人机拆分四类判据与防偷懒护栏、生成自检与落盘导出流程、2 个完整端到端案例），控制单篇体积远低于 24,000 字节。
+- [x] **Step 2**: 写出 `e2e-test-cases-human.md`（无 frontmatter、自然中文 9 列表、含占位符与执行记录列）与 `e2e-test-cases-agent.md`（标准 frontmatter 符合 `template-contract`、机测 `E2E-AUTO-###` 与人测 `E2E-MAN-###` 独立分章）。
+- [x] **Step 3**: 检查体积与模板字段，commit。
 
 ---
 
@@ -62,10 +64,10 @@ authority_refs:
 - Consumes: Task 1 产出的 `端到端测试用例清单.md` 小节锚点及两份模板名
 - Produces: 跨 skill 一层直达指针与 `dw-workflow` 消费规则
 
-- [ ] **Step 1**: 更新 `dw-prd/SKILL.md` 与 `dw-prd/references/00-prd生成流程.md`（保持组稿 1–9 步号不变，并控制 `00-prd生成流程.md` ≤24,000 字节）。
-- [ ] **Step 2**: 更新 `dw-prd-human/SKILL.md`、`00-人读PRD生成流程.md` 与 `导出与配图工具.md`。
-- [ ] **Step 3**: 更新 `dw-workflow` 五处与 `dw-doc-governance/references/文档治理.md` §默认命名。
-- [ ] **Step 4**: 跑既有机器闸（`cross-reference`、`single-home`、`doc-budgets`、`cards-mandatory`、`prd-review-gate`、`prd-human-skill`、`counter-word`）确认无回归，commit。
+- [x] **Step 1**: 更新 `dw-prd/SKILL.md` 与 `dw-prd/references/00-prd生成流程.md`（保持组稿 1–9 步号不变，并控制 `00-prd生成流程.md` ≤24,000 字节）。
+- [x] **Step 2**: 更新 `dw-prd-human/SKILL.md`、`00-人读PRD生成流程.md` 与 `导出与配图工具.md`。
+- [x] **Step 3**: 更新 `dw-workflow` 五处与 `dw-doc-governance/references/文档治理.md` §默认命名。
+- [x] **Step 4**: 跑既有机器闸（`cross-reference`、`single-home`、`doc-budgets`、`cards-mandatory`、`prd-review-gate`、`prd-human-skill`、`counter-word`）确认无回归，commit。
 
 ---
 
@@ -86,10 +88,10 @@ authority_refs:
 - Consumes: `dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs#parseMarkdown` / `#parseInline`
 - Produces: `lib/csv.mjs`（`cellToPlainText` / `extractCsvDataset` / `serializeCsv` / `exportMarkdownToCsv`）与 `export-docx.mjs` 的 `--csv` / `--csv-only` 选项
 
-- [ ] **Step 1**: 在 `test/prd-human-export.test.mjs` 先写 CSV 导出失败测试（UTF-8 BOM、RFC 4180 引号/逗号/`<br>` 换行转义、多章节用例表合并补「所属分组」、跳过统计/签收小表、面向 Agent 异构双表并集合并、普通无用例表按最大同表头组回退、`--csv` 双导、`--csv-only` 离线单导、无表格退出码 1 且不写出 `.docx` 半成品、`--check` 优先零写盘）。
-- [ ] **Step 2**: 运行 `node --test test/prd-human-export.test.mjs` 确认新用例失败。
-- [ ] **Step 3**: 实现 `dw-system/skills/dw-prd-human/scripts/lib/csv.mjs` 并在 `export-docx.mjs` 接入 `--csv` / `--csv-only` 与原子写盘、`--json` 字段及人类可读输出。
-- [ ] **Step 4**: 重跑 `node --test test/prd-human-export.test.mjs` 确认全部通过，commit。
+- [x] **Step 1**: 在 `test/prd-human-export.test.mjs` 先写 CSV 导出失败测试（UTF-8 BOM、RFC 4180 引号/逗号/`<br>` 换行转义、多章节用例表合并补「所属分组」、跳过统计/签收小表、面向 Agent 异构双表并集合并、普通无用例表按最大同表头组回退、`--csv` 双导、`--csv-only` 离线单导、无表格退出码 1 且不写出 `.docx` 半成品、`--check` 优先零写盘）。
+- [x] **Step 2**: 运行 `node --test test/prd-human-export.test.mjs` 确认新用例失败。
+- [x] **Step 3**: 实现 `dw-system/skills/dw-prd-human/scripts/lib/csv.mjs` 并在 `export-docx.mjs` 接入 `--csv` / `--csv-only` 与原子写盘、`--json` 字段及人类可读输出。
+- [x] **Step 4**: 重跑 `node --test test/prd-human-export.test.mjs` 确认全部通过，commit。
 
 ---
 
@@ -107,16 +109,16 @@ authority_refs:
 - Consumes: Task 1–3 全部产物与 `test/skill-files.mjs`
 - Produces: `test/e2e-test-cases-skill.test.mjs` 契约测试
 
-- [ ] **Step 1**: 编写 `test/e2e-test-cases-skill.test.mjs`：校验唯一规范家必备章节（含端到端/禁单测红线、四类人机拆分判据与防偷懒护栏、2 个案例）、两份模板骨架（人读无 frontmatter 且填值后过 `--check` 与 `--csv-only`；Agent 版带 frontmatter 且人机分章，未填态 `authority_refs` 被 `ctx probe` 判未填）、`dw-prd` 与 `dw-prd-human` 双技能收尾询问与互相切换、`dw-workflow` 与 `dw-doc-governance` 接线、并对核心校验逻辑做反向自检（植入必错样本确认判红）。
-- [ ] **Step 2**: 更新 `test/AGENTS.md` 登记新闸说明。
-- [ ] **Step 3**: 跑 `node --test test/e2e-test-cases-skill.test.mjs`，确认绿灯后 commit。
+- [x] **Step 1**: 编写 `test/e2e-test-cases-skill.test.mjs`：校验唯一规范家必备章节（含端到端/禁单测红线、四类人机拆分判据与防偷懒护栏、2 个案例）、两份模板骨架（人读无 frontmatter 且填值后过 `--check` 与 `--csv-only`；Agent 版带 frontmatter 且人机分章，未填态 `authority_refs` 被 `ctx probe` 判未填）、`dw-prd` 与 `dw-prd-human` 双技能收尾询问与互相切换、`dw-workflow` 与 `dw-doc-governance` 接线、并对核心校验逻辑做反向自检（植入必错样本确认判红）。
+- [x] **Step 2**: 更新 `test/AGENTS.md` 登记新闸说明。
+- [x] **Step 3**: 跑 `node --test test/e2e-test-cases-skill.test.mjs`，确认绿灯后 commit。
 
 ---
 
 ### Checkpoint：Task 1–4 之后
-- [ ] 全部测试通过（`node --test test/*.test.mjs`）
-- [ ] `ctx gate` 与 `ctx lint-cards` 零新增违规
-- [ ] 临时目录真装验证（`./install.mjs .tmp/e2e-test-cases/install-check --source-dir=. --yes --no-companions --no-codegraph --no-ctx-link`）并实跑装出的 `export-docx.mjs --csv-only`
+- [x] 全部测试通过（`node --test test/*.test.mjs`）
+- [x] `ctx gate` 与 `ctx lint-cards` 零新增违规
+- [x] 临时目录真装验证（`./install.mjs .tmp/e2e-test-cases/install-check --source-dir=. --yes --no-companions --no-codegraph --no-ctx-link`）并实跑装出的 `export-docx.mjs --csv-only`
 
 ---
 
@@ -134,11 +136,11 @@ authority_refs:
 - Modify: `docs/index.md`
 - Create: `docs/report/2026-12-26-e2e-test-cases-review-report.md`
 
-- [ ] **Step 1**: 写入 `CHANGELOG.md` `## 未发布` 条目、更新两张卡片与 `docs/index.md`（登记本次 spec 与 plan）。
-- [ ] **Step 2**: 运行全量测试、`ctx gate` 与安装验证。
-- [ ] **Step 3**: 按 `dw-review-gate` 执行完整代码评审门（P + K 面：A 规范 / B 忠实 / C 残留 / D 文档 / S skill 原则 + 异构对抗复核），清零 P0/P1，落盘评审报告与 D 轴结算。
-- [ ] **Step 4**: 准出归并需求真相源（`docs/REQUIREMENTS.md`）、将本 plan 归档（`lifecycle: merged` + 头注 + 移入 `docs/index-archive.md`）、最终复跑全量测试与 `ctx gate`。
-- [ ] **Step 5**: 完成与自动合并门：`git merge --no-ff` 回 `main`、移动 `reviewed-through` tag、跑合并后验证并清理 worktree。
+- [x] **Step 1**: 写入 `CHANGELOG.md` `## 未发布` 条目、更新两张卡片与 `docs/index.md`（登记本次 spec 与 plan）。
+- [x] **Step 2**: 运行全量测试、`ctx gate` 与安装验证。
+- [x] **Step 3**: 按 `dw-review-gate` 执行完整代码评审门（P + K 面：A 规范 / B 忠实 / C 残留 / D 文档 / S skill 原则 + 异构对抗复核），清零 P0/P1，落盘评审报告与 D 轴结算。
+- [x] **Step 4**: 准出归并需求真相源（`docs/REQUIREMENTS.md`）、将本 plan 归档（`lifecycle: merged` + 头注 + 移入 `docs/index-archive.md`）、最终复跑全量测试与 `ctx gate`。
+- [x] **Step 5**: 完成与自动合并门：`git merge --no-ff` 回 `main`、移动 `reviewed-through` tag、跑合并后验证并清理 worktree。
 
 ## Risks and Mitigations
 | Risk | Impact | Mitigation |
@@ -155,8 +157,8 @@ authority_refs:
 
 ## 完成与自动合并
 
-- [ ] **代码评审门通过**：P + K 面全部轴（A/B/C/D/S）报告齐全，P0/P1 已清零
-- [ ] **需求覆盖核销**：`FR-001`–`FR-007` 全覆盖且无镀金
-- [ ] 替换清单核销完毕（无被取代物）
-- [ ] 全量测试、`ctx gate` 与临时目录真装验证全绿
-- [ ] worktree 干净、已吸收最新 `main`、本地 `--no-ff` 合并并完成合并后验证与收尾
+- [x] **代码评审门通过**：P + K 面全部轴（A/B/C/D/S）报告齐全，P0/P1 已清零
+- [x] **需求覆盖核销**：`FR-001`–`FR-007` 全覆盖且无镀金
+- [x] 替换清单核销完毕（无被取代物）
+- [x] 全量测试、`ctx gate` 与临时目录真装验证全绿
+- [x] worktree 干净、已吸收最新 `main`、本地 `--no-ff` 合并并完成合并后验证与收尾
