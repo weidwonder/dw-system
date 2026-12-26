@@ -260,19 +260,19 @@ function acquireTargetLock(targetAbs, timeoutMs = 2000, staleMs = 30000) {
       if (err.code !== 'EEXIST') {
         return { ok: false, error: `创建输出互斥锁失败（${lockPath}）：${err.message}` }
       }
+      let retryNow = false
       try {
         const st = statSync(lockPath)
-        if (Date.now() - st.mtimeMs > staleMs) {
-          safeUnlink(lockPath)
-          continue
+        if (Date.now() - st.mtimeMs > staleMs && !safeUnlink(lockPath)) {
+          retryNow = true
         }
-      } catch {
-        continue
+      } catch (statErr) {
+        if (statErr && statErr.code === 'ENOENT') retryNow = true
       }
       if (Date.now() >= deadline) {
         return { ok: false, error: `目标文件正被另一导出进程占用（锁超时：${lockPath}）` }
       }
-      Atomics.wait(SLEEP_SAB, 0, 0, 20)
+      if (!retryNow) Atomics.wait(SLEEP_SAB, 0, 0, 20)
     }
   }
 }
@@ -281,7 +281,7 @@ function acquireTargetLock(targetAbs, timeoutMs = 2000, staleMs = 30000) {
  * 双导事务提交（导出供测试注入异常验证回滚与并发归属保护）：
  * 在输出目录排他锁下依次提交 Word 与 CSV；若 CSV 提交失败，仅在核验当前 Word 仍属本进程提交时回滚旧 Word。
  */
-export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, renameFn = renameSync }) {
+export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, renameFn = renameSync, lockTimeoutMs = 2000 }) {
   const stagedDocx = stageAtomicFile(outputAbs, docxBuffer, '输出文件')
   if (!stagedDocx.ok) return { ok: false, error: stagedDocx.error }
   const stagedCsv = stageAtomicFile(csvOutAbs, csvBuf, 'CSV 文件')
@@ -299,7 +299,7 @@ export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, re
     return { ok: false, error: formatWriteError('输出文件', outputAbs, err) }
   }
 
-  const lock = acquireTargetLock(outputAbs)
+  const lock = acquireTargetLock(outputAbs, lockTimeoutMs)
   if (!lock.ok) {
     safeUnlink(stagedDocx.tmpOut)
     safeUnlink(stagedCsv.tmpOut)

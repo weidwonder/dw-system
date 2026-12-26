@@ -1035,5 +1035,23 @@ test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、�
     assert.equal(r3.ok, false)
     assert.equal(readFileSync(targetDocx3, 'utf8'), 'CONCURRENT-WINNER-B', '回滚前检测到文件已被其他进程替换时必须保留他人新 Word')
     assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-') || f.endsWith('.lock')), [])
+
+    // 9d. 目标锁被另一进程持有时，在 lockTimeoutMs 内确定性超时退出且不删除他人锁文件与目标文件
+    const targetDocx4 = path.join(rollbackDir, 'r4.docx')
+    const targetCsv4 = path.join(rollbackDir, 'r4.csv')
+    const foreignLock = path.join(rollbackDir, '.r4.docx.dw-export.lock')
+    writeFileSync(foreignLock, '99999\n')
+    const r4 = commitDualOutputs({
+      outputAbs: targetDocx4,
+      csvOutAbs: targetCsv4,
+      docxBuffer: Buffer.from('WAIT-LOCK'),
+      csvBuf: Buffer.from('\uFEFFa,b\r\n'),
+      lockTimeoutMs: 60,
+    })
+    assert.equal(r4.ok, false)
+    assert.match(r4.error, /锁超时/)
+    assert.ok(existsSync(foreignLock), '超时退出不得误删另一进程持有的有效锁')
+    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [])
+    rmSync(foreignLock, { force: true })
   })
 })
