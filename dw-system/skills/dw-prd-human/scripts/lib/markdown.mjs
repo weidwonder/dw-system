@@ -118,16 +118,9 @@ function parsePositiveInt(val) {
   return n > 0 ? n : NaN
 }
 
-/** 判断从位置 `start` 起的反引号在当前行内是否存在未转义的闭合反引号。 */
+/** 判断从位置 `start` 起的反引号在当前行内是否存在闭合反引号（行内代码内部不转义反斜杠，与 parseInline 一致）。 */
 function hasClosingBacktick(str, start) {
-  for (let k = start + 1; k < str.length; k += 1) {
-    if (str[k] === '\\' && str[k + 1] === '`') {
-      k += 1
-      continue
-    }
-    if (str[k] === '`') return true
-  }
-  return false
+  return str.indexOf('`', start + 1) > start
 }
 
 /** 按 GFM 规则拆分表格行单元格，忽略有效行内代码与转义竖线/反引号。 */
@@ -233,6 +226,23 @@ function pushFormattedRuns(runs, rawText, style) {
   flush()
 }
 
+/** 查找从 `from` 起的外层格式结束定界符，跳过内部完整的反引号行内代码区间，防止代码内出现 `**` 等字符提前闭合。 */
+function findClosingDelim(s, from, delim) {
+  let j = from
+  while (j < s.length) {
+    if (s[j] === '`') {
+      const codeEnd = s.indexOf('`', j + 1)
+      if (codeEnd > j + 1) {
+        j = codeEnd + 1
+        continue
+      }
+    }
+    if (s.startsWith(delim, j)) return j
+    j += 1
+  }
+  return -1
+}
+
 /** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接、`<br>` 软换行）。 */
 export function parseInline(text) {
   const runs = []
@@ -268,7 +278,7 @@ export function parseInline(text) {
 
     // 链接 [text](url)
     if (s[i] === '[') {
-      const closeBracket = s.indexOf(']', i + 1)
+      const closeBracket = findClosingDelim(s, i + 1, ']')
       if (closeBracket > i + 1 && s[closeBracket + 1] === '(') {
         const closeParen = s.indexOf(')', closeBracket + 2)
         if (closeParen > closeBracket + 2) {
@@ -295,7 +305,7 @@ export function parseInline(text) {
 
     // <mark>...</mark> 高亮
     if (s.startsWith('<mark>', i)) {
-      const end = s.indexOf('</mark>', i + 6)
+      const end = findClosingDelim(s, i + 6, '</mark>')
       if (end > i + 6) {
         flushPlain()
         pushFormattedRuns(runs, s.slice(i + 6, end), { highlight: true })
@@ -306,7 +316,7 @@ export function parseInline(text) {
 
     // ==高亮==
     if (s.startsWith('==', i)) {
-      const end = s.indexOf('==', i + 2)
+      const end = findClosingDelim(s, i + 2, '==')
       if (end > i + 2 && !s.slice(i + 2, end).includes('\n')) {
         flushPlain()
         pushFormattedRuns(runs, s.slice(i + 2, end), { highlight: true })
@@ -317,7 +327,7 @@ export function parseInline(text) {
 
     // ~~删除线~~
     if (s.startsWith('~~', i)) {
-      const end = s.indexOf('~~', i + 2)
+      const end = findClosingDelim(s, i + 2, '~~')
       if (end > i + 2) {
         flushPlain()
         pushFormattedRuns(runs, s.slice(i + 2, end), { strike: true })
@@ -328,7 +338,7 @@ export function parseInline(text) {
 
     // ***粗斜体***
     if (s.startsWith('***', i)) {
-      const end = s.indexOf('***', i + 3)
+      const end = findClosingDelim(s, i + 3, '***')
       if (end > i + 3) {
         flushPlain()
         pushFormattedRuns(runs, s.slice(i + 3, end), { bold: true, italic: true })
@@ -339,7 +349,7 @@ export function parseInline(text) {
 
     // **加粗**
     if (s.startsWith('**', i)) {
-      const end = s.indexOf('**', i + 2)
+      const end = findClosingDelim(s, i + 2, '**')
       if (end > i + 2) {
         flushPlain()
         pushFormattedRuns(runs, s.slice(i + 2, end), { bold: true })
@@ -351,7 +361,7 @@ export function parseInline(text) {
     // *斜体*：排除公式乘号（如 `发生额*覆盖率*系数`、`a*b*c`、`70%*1000`）
     if (s[i] === '*' && s[i + 1] && s[i + 1] !== ' ' && s[i + 1] !== '*') {
       const prev = i > 0 ? s[i - 1] : ''
-      const end = s.indexOf('*', i + 1)
+      const end = findClosingDelim(s, i + 1, '*')
       if (end > i + 1 && s[end - 1] !== ' ' && s[end + 1] !== '*') {
         const after = end + 1 < s.length ? s[end + 1] : ''
         const looksLikeMultiply =

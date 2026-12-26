@@ -2,7 +2,7 @@
 // 人读版 PRD 导出与结构机检工具（dw-prd-human，零第三方依赖）。
 // 用法：node export-docx.mjs --help
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -239,10 +239,47 @@ function writeAtomicFile(targetAbs, data, label) {
   }
 }
 
+const SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4))
+
+/** 轻量跨进程排他锁（基于 O_CREAT|O_EXCL 原子建锁文件，覆盖双导提交与回滚窗口，超时释放防死锁）。 */
+function acquireTargetLock(targetAbs, timeoutMs = 2000, staleMs = 30000) {
+  const lockDir = path.dirname(targetAbs)
+  mkdirSync(lockDir, { recursive: true })
+  const lockPath = path.join(lockDir, `.${path.basename(targetAbs)}.dw-export.lock`)
+  const deadline = Date.now() + timeoutMs
+  while (true) {
+    try {
+      const fd = openSync(lockPath, 'wx')
+      try {
+        writeFileSync(fd, `${process.pid}\n${Date.now()}\n`)
+      } finally {
+        closeSync(fd)
+      }
+      return { ok: true, lockPath }
+    } catch (err) {
+      if (err.code !== 'EEXIST') {
+        return { ok: false, error: `创建输出互斥锁失败（${lockPath}）：${err.message}` }
+      }
+      try {
+        const st = statSync(lockPath)
+        if (Date.now() - st.mtimeMs > staleMs) {
+          safeUnlink(lockPath)
+          continue
+        }
+      } catch {
+        continue
+      }
+      if (Date.now() >= deadline) {
+        return { ok: false, error: `目标文件正被另一导出进程占用（锁超时：${lockPath}）` }
+      }
+      Atomics.wait(SLEEP_SAB, 0, 0, 20)
+    }
+  }
+}
+
 /**
  * 双导事务提交（导出供测试注入异常验证回滚与并发归属保护）：
- * 先将 Word 与 CSV 暂存至同目录临时文件，再依次替换；若 CSV 提交失败，仅在确认当前 Word 仍属于本进程刚提交文件时回滚，
- * 避免并发场景误删其他进程新提交的 Word。
+ * 在输出目录排他锁下依次提交 Word 与 CSV；若 CSV 提交失败，仅在核验当前 Word 仍属本进程提交时回滚旧 Word。
  */
 export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, renameFn = renameSync }) {
   const stagedDocx = stageAtomicFile(outputAbs, docxBuffer, '输出文件')
@@ -260,6 +297,13 @@ export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, re
     safeUnlink(stagedDocx.tmpOut)
     safeUnlink(stagedCsv.tmpOut)
     return { ok: false, error: formatWriteError('输出文件', outputAbs, err) }
+  }
+
+  const lock = acquireTargetLock(outputAbs)
+  if (!lock.ok) {
+    safeUnlink(stagedDocx.tmpOut)
+    safeUnlink(stagedCsv.tmpOut)
+    return { ok: false, error: lock.error }
   }
 
   let bakDocx = ''
@@ -283,7 +327,7 @@ export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, re
   } catch (err) {
     const cleanNotes = []
     if (docxCommitted) {
-      // 回滚前校验当前 outputAbs 归属，防止并发场景误删其他进程刚刚提交的新 Word
+      // 回滚前校验当前 outputAbs 归属，防止外部进程绕过锁替换文件后被误删
       if (sameFileIdentity(outputAbs, stagedDocxStat, docxBuffer)) {
         const rmNew = safeUnlink(outputAbs)
         if (rmNew) cleanNotes.push(rmNew)
@@ -305,6 +349,9 @@ export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, re
     const targetLabel = docxCommitted ? 'CSV 文件' : '输出文件'
     const targetPath = docxCommitted ? csvOutAbs : outputAbs
     return { ok: false, error: formatWriteError(targetLabel, targetPath, err, cleanNotes.join('；')) }
+  } finally {
+    const rmLockErr = safeUnlink(lock.lockPath)
+    if (rmLockErr) cleanupWarnings.push(`输出互斥锁清理失败（${lock.lockPath}）：${rmLockErr}`)
   }
 }
 
@@ -347,7 +394,7 @@ function collectReadOnlyInputs(inputAbs, inputDir, protoAbs, parsed) {
       }
     } else if (b.type === 'image' && b.src && !/^https?:\/\//i.test(b.src)) {
       addReadOnlyFile(path.resolve(inputDir, b.src), set)
-    } else if (b.type === 'paragraph') {
+    } else if (b.type === 'heading' || b.type === 'paragraph') {
       collectInlineImagesFromText(b.text, inputDir, set)
     } else if (b.type === 'list') {
       for (const it of b.items || []) collectInlineImagesFromText(it.text, inputDir, set)
@@ -808,8 +855,13 @@ export function exportDocx(rawOpts) {
       const errWork = safeRemoveDir(workDir)
       if (errWork) cleanupWarnings.push(`临时目录清理失败（${workDir}）：${errWork}`)
     }
-    if (cleanupWarnings.length > 0 && finalResult && finalResult.payload) {
-      finalResult.payload.cleanupWarnings = cleanupWarnings
+    if (cleanupWarnings.length > 0 && finalResult) {
+      if (finalResult.payload) {
+        finalResult.payload.cleanupWarnings = cleanupWarnings
+      } else {
+        finalResult.cleanupWarnings = cleanupWarnings
+        if (finalResult.error) finalResult.error = `${finalResult.error}（另：${cleanupWarnings.join('；')}）`
+      }
     }
   }
 }
@@ -866,8 +918,13 @@ export function runCli(argv = process.argv.slice(2)) {
 
   const res = exportDocx(opts)
   if (res.error) {
-    if (opts.json) console.log(JSON.stringify({ ok: false, error: res.error }))
-    else console.error(res.error)
+    if (opts.json) {
+      const errObj = { ok: false, error: res.error }
+      if (res.cleanupWarnings?.length) errObj.cleanupWarnings = res.cleanupWarnings
+      console.log(JSON.stringify(errObj))
+    } else {
+      console.error(res.error)
+    }
     return res.exitCode
   }
 

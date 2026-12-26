@@ -740,13 +740,14 @@ test('单元格内 <br> 在格式标记、嵌套行内代码与转义场景下�
   assert.equal((expectCell.match(/<w:br\/>/g) || []).length, 1, '预期结果单元格应恰好包含 1 个 <w:br/>')
   assert.equal((expectCell.match(/&lt;br&gt;/g) || []).length, 3, '三处字面 <br>（加粗内代码、转义、链接内代码）均不得被拆成换行')
 
-  // CSV 侧验证：嵌套反引号行内代码与链接内代码同样保持字面 <br>、不残留反引号
+  // CSV 侧验证：嵌套反引号行内代码、含外层定界符的代码与链接内代码同样保持字面 <br>、不残留反引号
   assert.equal(cellToPlainText('**甲`<br>`乙**'), '甲<br>乙')
+  assert.equal(cellToPlainText('**甲`a**<br>b`乙**'), '甲a**<br>b乙')
   assert.equal(cellToPlainText('[甲`<br>`乙](https://example.com)'), '甲<br>乙')
-  // 转义反引号不引起表格列错位
-  const escapedBt = extractCsvDataset(parseMarkdown('# 转义反引号\n\n| 用例编号 | 输入 | 预期 |\n|---|---|---|\n| TC-001 | 输入 \\` | 成功 |\n'))
+  // 转义反引号与 Windows 路径反斜杠闭合反引号均不引起表格列错位
+  const escapedBt = extractCsvDataset(parseMarkdown('# 反引号边界\n\n| 用例编号 | 输入 | 预期 |\n|---|---|---|\n| TC-001 | 输入 \\` | 成功 |\n| TC-002 | `C:\\a|b\\` | 成功 |\n'))
   assert.equal(escapedBt.ok, true)
-  assert.deepEqual(escapedBt.rows, [['TC-001', '输入 `', '成功']])
+  assert.deepEqual(escapedBt.rows, [['TC-001', '输入 `', '成功'], ['TC-002', 'C:\\a|b\\', '成功']])
 })
 
 test('lib/csv 纯函数：行内代码/加粗换行保真、重复列名不丢数据、公式注入防护与异构表补分组', () => {
@@ -931,8 +932,10 @@ test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、�
     writeFileSync(protoDummy, '<html><body>keep</body></html>')
     const inlineImgPath = path.join(dir, 'inline-pic.png')
     writeFileSync(inlineImgPath, TINY_PNG)
+    const headingImgPath = path.join(dir, 'heading-pic.png')
+    writeFileSync(headingImgPath, TINY_PNG)
     const inlineImgMd = path.join(dir, 'with-inline-img.md')
-    writeFileSync(inlineImgMd, '# 图文\n\n正文引用 ![行内图](./inline-pic.png) 与 <!-- proto: screen="首页" -->\n\n| 用例编号 | 场景 |\n|---|---|\n| TC-001 | 正常 |\n')
+    writeFileSync(inlineImgMd, '# 图文 ![标题图](./heading-pic.png)\n\n正文引用 ![行内图](./inline-pic.png) 与 <!-- proto: screen="首页" -->\n\n| 用例编号 | 场景 |\n|---|---|\n| TC-001 | 正常 |\n')
     const existingProtoPng = path.join(dir, 'proto-01.png')
     writeFileSync(existingProtoPng, TINY_PNG)
     const assetConflictMd = path.join(dir, 'asset-conflict.md')
@@ -943,11 +946,13 @@ test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、�
     assert.equal(runNode(exportScript, [humanCasesMd, '-o', protoDummy, '--prototype', protoDummy, '--no-render', '--json']).status, 2)
     assert.equal(runNode(exportScript, [humanCasesMd, '-o', outDocx, '--csv', outDocx, '--no-render', '--json']).status, 2)
     assert.equal(runNode(exportScript, [inlineImgMd, '--csv-only', '-o', inlineImgPath, '--json']).status, 2, '不得覆盖段落中的行内本地图片')
+    assert.equal(runNode(exportScript, [inlineImgMd, '--csv-only', '-o', headingImgPath, '--json']).status, 2, '不得覆盖标题中的行内本地图片')
     assert.equal(runNode(exportScript, [assetConflictMd, '-o', path.join(dir, 'ac.docx'), '--assets-dir', dir, '--prototype', protoDummy, '--json']).status, 2, '--assets-dir 计划写出的 proto-01.png 不得覆盖已引用的本地图片')
     assert.equal(runNode(exportScript, [humanCasesMd, '-o', path.join(dir, 'nested-out'), '--csv', path.join(dir, 'nested-out', 'data.csv'), '--no-render', '--json']).status, 2, '父子输出路径冲突必须退码 2')
     assert.deepEqual(readFileSync(humanCasesMd), mdSnapshot, '路径冲突拒绝后源稿字节不得被改动')
     assert.equal(readFileSync(protoDummy, 'utf8'), '<html><body>keep</body></html>')
     assert.deepEqual(readFileSync(inlineImgPath), TINY_PNG)
+    assert.deepEqual(readFileSync(headingImgPath), TINY_PNG)
     assert.deepEqual(readFileSync(existingProtoPng), TINY_PNG)
 
     // 7. 参数缺值两种写法均退码 2（含空字符串）
@@ -1029,6 +1034,6 @@ test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、�
     })
     assert.equal(r3.ok, false)
     assert.equal(readFileSync(targetDocx3, 'utf8'), 'CONCURRENT-WINNER-B', '回滚前检测到文件已被其他进程替换时必须保留他人新 Word')
-    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [])
+    assert.deepEqual(readdirSync(rollbackDir).filter((f) => f.includes('.tmp-') || f.includes('.bak-') || f.endsWith('.lock')), [])
   })
 })
