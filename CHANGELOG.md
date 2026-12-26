@@ -12,7 +12,7 @@
 ### 新增
 
 - `dw-prd` 端到端测试用例清单规范与双模板 —— 新增唯一规范家 `dw-prd/references/端到端测试用例清单.md` 及两份模板（面向人版 `e2e-test-cases-human.md` 与面向 Agent 开发版 `e2e-test-cases-agent.md`），严禁单元测试混入；面向人版纯自然中文且支持导出 `.docx` / `.csv`，面向 Agent 版将「机器自动端到端测试（`E2E-AUTO-###`）」与「人工端到端测试（`E2E-MAN-###`）」拆分为两个独立章节并给出四类人工拆分判据与防偷懒护栏。
-- `export-docx.mjs --csv / --csv-only` 零依赖表格导出与 `<br>` 软换行 —— `dw-prd-human/scripts/lib/csv.mjs` 支持将测试用例表抽取合并并导出带 UTF-8 BOM 的 RFC 4180 `.csv`（Windows/macOS Excel 直开无乱码，自动补「所属分组」列并支持异构双表并集对齐），同步支持单元格内 `<br>` 在 `.docx` 渲染为 `<w:br/>` 软换行。
+- `export-docx.mjs --csv / --csv-only` 零依赖表格导出与 `<br>` 软换行 —— `dw-prd-human/scripts/lib/csv.mjs` 支持将测试用例表抽取合并并导出带 UTF-8 BOM 的 RFC 4180 `.csv`（Windows/macOS Excel 直开无乱码，自动补「所属分组」列、支持异构双表并集对齐、重复列名保真与电子表格公式注入防护，写盘前拦截只读输入/原型/同路径冲突并支持双导失败回滚），同步支持单元格内 `<br>`（含格式标记内部，保留行内代码与转义字面语义）在 `.docx` 渲染为 `<w:br/>` 软换行。
 
 ### 变更
 

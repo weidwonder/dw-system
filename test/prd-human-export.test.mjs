@@ -19,7 +19,7 @@ import { inflateRawSync } from 'node:zlib'
 import { checkMarkdown, parseMarkdown } from '../dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs'
 import { buildWinCmdLine, extractPrototypeScreens, findBrowser, findMmdc, needsWinShell, readImageSize } from '../dw-system/skills/dw-prd-human/scripts/lib/render.mjs'
 import { buildDocx, crc32, createZip, scaleImageEmu, xmlEscape } from '../dw-system/skills/dw-prd-human/scripts/lib/docx.mjs'
-import { cellToPlainText, exportMarkdownToCsv, extractCsvDataset, serializeCsv } from '../dw-system/skills/dw-prd-human/scripts/lib/csv.mjs'
+import { cellToPlainText, exportMarkdownToCsv, extractCsvDataset, sanitizeFormulaCell, serializeCsv } from '../dw-system/skills/dw-prd-human/scripts/lib/csv.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const exportScript = path.join(repoRoot, 'dw-system', 'skills', 'dw-prd-human', 'scripts', 'export-docx.mjs')
@@ -716,24 +716,46 @@ flowchart LR
 
 // ── ⑤ 零依赖 UTF-8 BOM CSV 表格导出与单元格 <br> 换行 ─────────────────────────────
 
-test('单元格内 <br> 在 Word 导出中转为 <w:br/> 软换行，不残留字面 <br>', () => {
-  const md = '# 用例换行测试\n\n| 用例编号 | 操作步骤 | 预期结果 |\n|---|---|---|\n| TC-001 | 1. 点击【提交】<br>2. 刷新列表 | 1. 显示「成功」<br/>2. 计数加 1 |\n'
+test('单元格内 <br> 在格式标记内与行内代码中语义一致：加粗跨行转 <w:br/>、反引号 `<br>` 与 \\<br> 保持字面', () => {
+  const md = '# 用例换行测试\n\n| 用例编号 | 操作步骤 | 预期结果 |\n|---|---|---|\n| TC-001 | **1. 点击【提交】<br>2. 刷新列表** | 用 `<br>` 分行，字面 \\<br> 不拆<br/>计数加 1 |\n'
   const parsed = parseMarkdown(md)
   const docxBuf = buildDocx({ title: parsed.title, blocks: parsed.blocks, resolvedAssets: new Map() })
   const docXml = unzipEntries(docxBuf).get('word/document.xml').toString('utf8')
   assert.ok(docXml.includes('<w:br/>'), 'Word 表格单元格中的 <br> 必须渲染为 <w:br/> 软换行')
-  assert.ok(!docXml.includes('&lt;br'), 'Word 正文不得残留未解析的字面 <br> 标签')
+  assert.ok(docXml.includes('1. 点击【提交】') && docXml.includes('2. 刷新列表'), '加粗内的 <br> 必须拆分并保留两段加粗文字')
+  assert.ok(!docXml.includes('1. 点击【提交】&lt;br&gt;2. 刷新列表'), '加粗内部的 <br> 不得残留字面标签')
+  assert.ok(docXml.includes('&lt;br&gt;'), '行内代码 `<br>` 与转义 \\<br> 必须保留字面 <br>')
 })
 
-test('lib/csv 纯函数：单张用例表不重复插分组列、无用例表回退最大同表头组、特殊字符与空单元格处理', () => {
-  assert.equal(cellToPlainText('**提交**后点`【确定】`<br/>第二行'), '提交后点【确定】\n第二行')
+test('lib/csv 纯函数：行内代码/加粗换行保真、重复列名不丢数据、公式注入防护与异构表补分组', () => {
+  assert.equal(cellToPlainText('**甲<br>乙**'), '甲\n乙')
+  assert.equal(cellToPlainText('用 `<br>` 分行<br>第二行'), '用 <br> 分行\n第二行')
+  assert.equal(cellToPlainText('字面 \\<br> 保留'), '字面 <br> 保留')
 
-  // 单张用例表无需额外插分组列
-  const single = extractCsvDataset(parseMarkdown('# 单表\n\n| 用例编号 | 场景 |\n|---|---|\n| TC-001 | 正常 |\n'))
-  assert.equal(single.ok, true)
-  assert.equal(single.mode, 'test_cases')
-  assert.deepEqual(single.headers, ['用例编号', '场景'])
-  assert.deepEqual(single.rows, [['TC-001', '正常']])
+  // 重复列名保真（不静默丢第二列非空数据）
+  const dup = extractCsvDataset(parseMarkdown('# 重复列\n\n| 用例编号 | 备注 | 备注 |\n|---|---|---|\n| TC-001 | 甲 | 乙 |\n'))
+  assert.equal(dup.ok, true)
+  assert.deepEqual(dup.headers, ['用例编号', '备注', '备注'])
+  assert.deepEqual(dup.rows, [['TC-001', '甲', '乙']])
+
+  // 异构表中仅表 A 含「所属模块」而表 B 不含时，仍需补齐首列「所属分组」避免表 B 分组为空
+  const partialGroup = extractCsvDataset(parseMarkdown('# 分组\n\n## A 章\n\n| 用例编号 | 所属模块 |\n|---|---|\n| TC-001 | 订单 |\n\n## B 章\n\n| 用例编号 | 备注 |\n|---|---|\n| TC-002 | 补充 |\n'))
+  assert.equal(partialGroup.ok, true)
+  assert.equal(partialGroup.headers[0], '所属分组')
+  assert.equal(partialGroup.rows[0][0], 'A 章')
+  assert.equal(partialGroup.rows[1][0], 'B 章')
+
+  // 公式注入防护覆盖表头、分组与数据行，同时保留纯负数与连字符占位
+  assert.equal(sanitizeFormulaCell('=1+1'), "'=1+1")
+  assert.equal(sanitizeFormulaCell(' =SUM(A1:A2)'), "' =SUM(A1:A2)")
+  assert.equal(sanitizeFormulaCell('+cmd|/C calc'), "'+cmd|/C calc")
+  assert.equal(sanitizeFormulaCell('-1+1'), "'-1+1")
+  assert.equal(sanitizeFormulaCell('@SUM(1)'), "'@SUM(1)")
+  assert.equal(sanitizeFormulaCell('\t=1+1'), "'\t=1+1")
+  assert.equal(sanitizeFormulaCell('-100.50'), '-100.50')
+  assert.equal(sanitizeFormulaCell('-'), '-')
+  const safeCsv = serializeCsv(['=H1', '值'], [['=1+1', '-2+3'], ['-100.5', '-']])
+  assert.equal(safeCsv.slice(1), "'=H1,值\r\n'=1+1,'-2+3\r\n-100.5,-\r\n")
 
   // 无用例表时回退到行数最多的同表头组
   const fallback = extractCsvDataset(parseMarkdown('# 普通表\n\n## 小表\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n## 主表一\n\n| X | Y | Z |\n|---|---|---|\n| a | b | c |\n| d | e | f |\n\n## 主表二\n\n| X | Y | Z |\n|---|---|---|\n| g | h | i |\n'))
@@ -881,5 +903,29 @@ test('CLI --csv-only 与 --csv 双导：UTF-8 BOM、多章节用例表合并、�
     assert.equal(chkOnly.status, 0, chkOnly.stdout + chkOnly.stderr)
     assert.equal(JSON.parse(chkOnly.stdout).mode, 'check')
     assert.ok(!existsSync(chkCsv), '--check 模式下不得写任何 CSV 文件')
+
+    // 6. 路径冲突拦截（覆盖源稿、覆盖原型、双导 -o 与 --csv 同路径）均退码 2 且源文件零改动
+    const protoDummy = path.join(dir, 'proto.html')
+    writeFileSync(protoDummy, '<html><body>keep</body></html>')
+    const mdSnapshot = readFileSync(humanCasesMd)
+    assert.equal(runNode(exportScript, [humanCasesMd, '--csv-only', '-o', humanCasesMd, '--json']).status, 2)
+    assert.equal(runNode(exportScript, [humanCasesMd, '-o', protoDummy, '--prototype', protoDummy, '--no-render', '--json']).status, 2)
+    assert.equal(runNode(exportScript, [humanCasesMd, '-o', outDocx, '--csv', outDocx, '--no-render', '--json']).status, 2)
+    assert.deepEqual(readFileSync(humanCasesMd), mdSnapshot, '路径冲突拒绝后源稿字节不得被改动')
+    assert.equal(readFileSync(protoDummy, 'utf8'), '<html><body>keep</body></html>')
+
+    // 7. 参数缺值两种写法均退码 2（含空字符串）
+    assert.equal(runNode(exportScript, [humanCasesMd, '--csv', '']).status, 2)
+    assert.equal(runNode(exportScript, [humanCasesMd, '--csv=']).status, 2)
+
+    // 8. 双导目标 CSV 是已存在目录时拦截并保持原 .docx 完好、不留 .tmp-* 临时件
+    const existingDir = path.join(dir, 'occupied-dir')
+    mkdirSync(existingDir)
+    const oldDocx = path.join(dir, 'preserved.docx')
+    writeFileSync(oldDocx, 'OLD-DOCX-CONTENT')
+    const dirFail = runNode(exportScript, [humanCasesMd, '-o', oldDocx, '--csv', existingDir, '--no-render', '--json'])
+    assert.equal(dirFail.status, 1)
+    assert.equal(readFileSync(oldDocx, 'utf8'), 'OLD-DOCX-CONTENT', '双导失败时旧 .docx 必须保持原样')
+    assert.deepEqual(readdirSync(dir).filter((f) => f.includes('.tmp-') || f.includes('.bak-')), [], '失败路径不得残留临时或备份文件')
   })
 })

@@ -1,26 +1,43 @@
 // Markdown 表格 → Excel 兼容 UTF-8 BOM CSV 导出模块（dw-prd-human，零第三方依赖）。
-// 复用 lib/markdown.mjs 的 AST 与行内解析，支持多章节测试用例表合并、异构双表并集对齐与 RFC 4180 换行转义。
+// 复用 lib/markdown.mjs 的 AST 与行内解析，支持多章节测试用例表合并、异构双表并集对齐、
+// 重复列名保真、RFC 4180 换行转义与电子表格公式注入防护。
 import { parseInline } from './markdown.mjs'
 
 const CASE_ID_COL_RE = /^(?:用例编号|用例\s*id|case\s*id|tc\s*id)$/i
 const GROUP_COL_RE = /^(?:所属分组|所属模块|所属功能|所属章节)$/
 
+// 防电子表格 CSV 公式注入：拦截 = / + / @ 以及非纯连字符、非纯数值的 - 前缀（含前导空白或制表/回车）
+const FORMULA_INJECTION_RE = /^[\s\u00A0]*[=+@]|^[\s\u00A0]*-(?!\s*$)(?!\d+(?:\.\d+)?%?\s*$)/
+
+function runsToPlainText(runs) {
+  const joined = (runs || []).map((r) => (r.break ? '\n' : (r.text || ''))).join('')
+  return joined.split('\n').map((line) => line.trim()).join('\n').trim()
+}
+
 /**
  * 将单个 Markdown 单元格文本清洗为适合 CSV / Excel 展示的纯文本：
- * - `<br>` / `<br/>` / `<br />` 转为真实换行 `\n`；
- * - 剥离行内 Markdown 语法标记（保留普通中文、数值公式与【按钮名】）。
+ * 统一复用 `parseInline` 识别真实 `<br>` 软换行并保留行内代码 `` `<br>` `` 与反斜杠转义 `\<br>` 的字面语义。
  */
 export function cellToPlainText(rawCell) {
-  const s = String(rawCell ?? '').replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n')
-  const lines = s.split('\n').map((part) => {
-    const runs = parseInline(part)
-    return runs.map((r) => (r.break ? '\n' : (r.text || ''))).join('').trim()
-  })
-  return lines.join('\n').trim()
+  const s = String(rawCell ?? '').replace(/\r\n?/g, '\n')
+  return runsToPlainText(parseInline(s))
 }
 
 function headingToPlainText(text) {
-  return parseInline(String(text ?? '')).map((r) => r.text || '').join('').trim()
+  return runsToPlainText(parseInline(String(text ?? '')))
+}
+
+/**
+ * 为单张表的列名列表生成按「列名 + 表内出现序号」定位的唯一槽位键，
+ * 避免重复列名（如多列「备注」）在去重或合并时静默覆盖数据。
+ */
+function buildColumnSlotKeys(headers) {
+  const seen = new Map()
+  return headers.map((h) => {
+    const occ = seen.get(h) || 0
+    seen.set(h, occ + 1)
+    return { key: `${h}\0#${occ}`, label: h }
+  })
 }
 
 /**
@@ -57,21 +74,22 @@ export function extractCsvDataset(parsed) {
     }
 
     if (b.type === 'table') {
-      const rawHeaders = Array.isArray(b.rawHeaders) && b.rawHeaders.length > 0
-        ? b.rawHeaders
-        : (b.headers || []).map((runs) => runs.map((r) => r.text || '').join(''))
-      const headers = rawHeaders.map((h) => cellToPlainText(h))
+      const headers = Array.isArray(b.rawHeaders) && b.rawHeaders.length > 0
+        ? b.rawHeaders.map((h) => cellToPlainText(h))
+        : (b.headers || []).map((runs) => runsToPlainText(runs))
       if (headers.some((h) => h !== '')) {
-        const rawRows = Array.isArray(b.rawRows)
-          ? b.rawRows.map((r) => r.cells || [])
-          : (b.rows || []).map((row) => row.map((runs) => runs.map((r) => r.text || '').join('')))
-        const rows = rawRows.map((cells) => {
-          const out = []
-          for (let c = 0; c < headers.length; c += 1) {
-            out.push(cellToPlainText(cells[c] ?? ''))
-          }
-          return out
-        })
+        const rows = Array.isArray(b.rawRows)
+          ? b.rawRows.map((r) => {
+            const cells = r.cells || []
+            const out = []
+            for (let c = 0; c < headers.length; c += 1) out.push(cellToPlainText(cells[c] ?? ''))
+            return out
+          })
+          : (b.rows || []).map((row) => {
+            const out = []
+            for (let c = 0; c < headers.length; c += 1) out.push(runsToPlainText(row[c] || []))
+            return out
+          })
         tables.push({
           line: b.line || 0,
           section: currentH3 || currentH2 || pendingTableCaption || '',
@@ -116,28 +134,35 @@ export function extractCsvDataset(parsed) {
 }
 
 function mergeTables(selected, groupColName, mode) {
-  const signatures = new Set(selected.map((t) => t.headers.join('\0')))
-  const isHeterogeneous = signatures.size > 1
+  const unionSlots = []
+  const slotIndexMap = new Map()
 
-  const unionHeaders = []
-  for (const t of selected) {
-    for (const h of t.headers) {
-      if (!unionHeaders.includes(h)) unionHeaders.push(h)
+  const tableSlotKeys = selected.map((t) => {
+    const slots = buildColumnSlotKeys(t.headers)
+    for (const s of slots) {
+      if (!slotIndexMap.has(s.key)) {
+        slotIndexMap.set(s.key, unionSlots.length)
+        unionSlots.push(s)
+      }
     }
-  }
+    return slots
+  })
 
-  const alreadyHasGroup = unionHeaders.some((h) => GROUP_COL_RE.test(h))
-  const addGroupCol = (selected.length > 1 || isHeterogeneous) && !alreadyHasGroup
+  // 仅当每张表都自带分组列时才省略额外分组首列，避免异构表中某张表缺分组导致对应行分组为空
+  const allTablesHaveGroup = selected.every((t) => t.headers.some((h) => GROUP_COL_RE.test(h)))
+  const addGroupCol = selected.length > 1 && !allTablesHaveGroup
+  const unionHeaders = unionSlots.map((s) => s.label)
   const finalHeaders = addGroupCol ? [groupColName, ...unionHeaders] : [...unionHeaders]
-  const colIndexMap = new Map(unionHeaders.map((h, i) => [h, i]))
 
   const mergedRows = []
-  for (const t of selected) {
+  for (let ti = 0; ti < selected.length; ti += 1) {
+    const t = selected[ti]
+    const slots = tableSlotKeys[ti]
     for (const row of t.rows) {
-      const aligned = new Array(unionHeaders.length).fill('')
-      for (let c = 0; c < t.headers.length; c += 1) {
-        const targetIdx = colIndexMap.get(t.headers[c])
-        if (targetIdx !== undefined && aligned[targetIdx] === '') {
+      const aligned = new Array(unionSlots.length).fill('')
+      for (let c = 0; c < slots.length; c += 1) {
+        const targetIdx = slotIndexMap.get(slots[c].key)
+        if (targetIdx !== undefined) {
           aligned[targetIdx] = row[c] ?? ''
         }
       }
@@ -154,8 +179,15 @@ function mergeTables(selected, groupColName, mode) {
   }
 }
 
-function escapeCsvCell(val) {
+/** 对可能被 Excel / WPS 解释为公式的单元格文本加单引号前缀防公式注入，保留纯负数与连字符占位。 */
+export function sanitizeFormulaCell(val) {
   const s = String(val ?? '')
+  if (FORMULA_INJECTION_RE.test(s)) return `'${s}`
+  return s
+}
+
+function escapeCsvCell(val) {
+  const s = sanitizeFormulaCell(val)
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`
   }

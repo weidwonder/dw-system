@@ -77,6 +77,8 @@ authority_refs:
 
 **Files:**
 - Create: `dw-system/skills/dw-prd-human/scripts/lib/csv.mjs`
+- Modify: `dw-system/skills/dw-prd-human/scripts/lib/markdown.mjs`
+- Modify: `dw-system/skills/dw-prd-human/scripts/lib/docx.mjs`
 - Modify: `dw-system/skills/dw-prd-human/scripts/export-docx.mjs`
 - Test: `test/prd-human-export.test.mjs`
 

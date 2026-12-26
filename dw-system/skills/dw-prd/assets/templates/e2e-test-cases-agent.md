@@ -44,4 +44,4 @@ authority_refs:            # 本文覆盖的端到端用户可见验收契约。
 
 ## 4. 与下游 dw-workflow 的交接说明
 
-- 进入 `dw-workflow` 时，本清单连同关联 PRD 与原型一并作为输入：第 2 章全部条目 MUST 映射至测试方案的端到端用例与可追溯矩阵且不得静默漏项；第 3 章全部条目 MUST NOT 强行伪造为假自动化，应在交付验收汇报中逐条列出待人类实测确认（规则见 `dw-workflow` 的 `步骤-8-10-测试.md` §Step 8、§Step 10 与 `路径-lean.md` §顺序）。
+- 本清单随关联 PRD 与原型一并交给 `dw-workflow`；第 2 章与第 3 章的消费口径见 `dw-workflow` 的 `步骤-8-10-测试.md` §Step 8、§Step 10 与 `路径-lean.md` §顺序。

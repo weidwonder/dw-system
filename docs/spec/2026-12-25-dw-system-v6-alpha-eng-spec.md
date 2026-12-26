@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-25'
+last_confirmed: '2026-12-26'
 authority_refs:
   - 'dw-workflow 6.0 决策摘要卡过稿口径与可逆快车道（先跑后审）分流规则'
   - 'dw-review-gate 异构跨模型对抗复核机制（厂商中立、不裁剪既有轴）'

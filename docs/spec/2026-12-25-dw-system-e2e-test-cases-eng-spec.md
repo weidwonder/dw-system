@@ -2,12 +2,12 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-25'
+last_confirmed: '2026-12-26'
 authority_refs:
   - '端到端测试用例清单生成规则与双版本模板（dw-prd/references/端到端测试用例清单.md、e2e-test-cases-agent.md、e2e-test-cases-human.md）'
   - 'dw-prd 与 dw-prd-human 收尾询问生成端到端测试用例清单的交互契约及默认推荐与切换规则'
   - 'dw-workflow 消费端到端测试用例清单的契约（机器自动项纳入端到端测试、人工项汇总交付验收）'
-  - 'export-docx.mjs 的 --csv 与 --csv-only 参数及 UTF-8 BOM CSV 表格导出契约'
+  - 'export-docx.mjs 的 --csv 与 --csv-only 参数、UTF-8 BOM CSV 导出（含重复列名保真、公式注入防护、只读路径冲突拦截与双导事务回滚）及表格 <br> → <w:br/> 软换行契约'
 ---
 
 # dw-system_技术 Spec — PRD 收尾端到端测试用例清单生成与导出
@@ -96,7 +96,7 @@ flowchart TD
 
 ### 2.1 `lib/csv.mjs` 表格抽取与序列化模型
 
-`parseMarkdown(rawMd)` 已产出 `blocks` 数组，其中 `heading` 块带 `{ type: 'heading', level, text, serial, line }`，`table` 块带 `{ type: 'table', headers, rows, rawHeaders, rawRows, caption, line }`（`headers` 与 `rows[r]` 是 `parseInline` 解析后的 run 数组）。
+`parseMarkdown(rawMd)` 已产出 `blocks` 数组，其中 `heading` 块带 `{ type: 'heading', level, text, serial, line }`，`table` 块带 `{ type: 'table', headers, rows, rawHeaders, rawRows, line }`（表标题由紧邻前一个 `paragraph` 块且 `captionKind === 'table'` 承载，`extractCsvDataset` 线性扫描追踪 `pendingTableCaption` 绑定）。同时 `parseInline` 支持未转义 `<br>` / `<br/>` / `<br />`（含加粗/斜体/高亮/删除线/链接内部，保留行内代码 `` `<br>` `` 与 `\<br>` 字面语义）产出 `{ text: '', break: true }`，`docx.mjs` 将其渲染为 `<w:r><w:br/></w:r>`。
 
 `extractCsvDataset(parsed)` 从 `parsed.blocks` 线性扫描，维护当前最近的非一级标题（`currentH2`、`currentH3`，组合成 `sectionLabel`：有 H3 取 `H3`，否则取 `H2`，都没有则用表标题或空串），对每个 `table` 块抽取纯文本表头与单元格数组：
 
@@ -154,7 +154,7 @@ RFC 4180 + UTF-8 BOM 序列化规则（`serializeCsv(headers, rows)`）：
 | `--csv-only` | 仅导出 CSV 文件，跳过 `.docx` 生成与浏览器/`mmdc` 渲染 | `false` | 输出路径优先取 `--csv <path>`，其次取 `-o/--output <path>`，均未传时取与输入文件同目录同名、后缀改 `.csv`；与 `--check` 同时传入时优先执行 `--check` 不写文件 |
 
 `--json` 输出载荷扩展：
-- `mode: 'export'`（含 `.docx` 导出，同时传了 `--csv` 时）：原有字段全部保留，额外增加可选字段 `csvOutput: string`、`csvRows: number`、`csvTables: number`（未传 `--csv` 时不增加或省略，保证既有调用方断言完全兼容）。
+- `mode: 'export'`（含 `.docx` 导出，同时传了 `--csv` 时）：原有字段全部保留，额外增加可选字段 `csvOutput: string`、`csvBytes: number`、`csvRows: number`、`csvTables: number`（未传 `--csv` 时省略，保证既有调用方断言完全兼容）。
 - `mode: 'csv'`（传了 `--csv-only` 且未传 `--check` 时）：
   ```json
   {
@@ -175,9 +175,10 @@ RFC 4180 + UTF-8 BOM 序列化规则（`serializeCsv(headers, rows)`）：
 
 | 导出函数 | 入参 | 返回值 | 调用方 |
 |---|---|---|---|
-| `cellToPlainText(rawCell)` | `string` | `string`（保留 `<br>` 转出的 `\n`，剥离 Markdown 行内标记） | `extractCsvDataset`、单元测试 |
-| `extractCsvDataset(parsed)` | `parseMarkdown()` 返回对象 | `{ ok: true, headers: string[], rows: string[][], tableCount: number, mode: 'test_cases' \| 'largest_group' }` 或 `{ ok: false, error: string }` | `export-docx.mjs`、单元测试 |
-| `serializeCsv(headers, rows)` | `string[], string[][]` | `string`（以 `\uFEFF` 开头、`\r\n` 换行、RFC 4180 转义） | `export-docx.mjs`、单元测试 |
+| `cellToPlainText(rawCell)` | `string` | `string`（复用 `parseInline`，将真实 `break` run 转为 `\n`，保留行内代码 `` `<br>` `` 与 `\<br>` 字面语义） | `extractCsvDataset`、单元测试 |
+| `extractCsvDataset(parsed)` | `parseMarkdown()` 返回对象 | `{ ok: true, headers: string[], rows: string[][], tableCount: number, mode: 'test_cases' \| 'largest_group' }` 或 `{ ok: false, error: string }`（按「列名+出现序号」保真重复列，仅全部表自带分组列时才省略首列分组） | `export-docx.mjs`、单元测试 |
+| `sanitizeFormulaCell(val)` | `string` | `string`（对公式前缀加单引号 `'` 防 CSV 公式注入，保留纯负数与连字符占位） | `serializeCsv`、单元测试 |
+| `serializeCsv(headers, rows)` | `string[], string[][]` | `string`（以 `\uFEFF` 开头、`\r\n` 换行、防注入 + RFC 4180 转义） | `export-docx.mjs`、单元测试 |
 | `exportMarkdownToCsv(parsed)` | `parseMarkdown()` 返回对象 | `{ ok: true, csv: string, headers: string[], rowCount: number, tableCount: number, mode: string }` 或 `{ ok: false, error: string }` | `export-docx.mjs` |
 
 ## 4. 核心逻辑 / 流程
@@ -228,10 +229,11 @@ RFC 4180 + UTF-8 BOM 序列化规则（`serializeCsv(headers, rows)`）：
 
 | 失败分类 | 恢复行为 | 存活性 / 副作用 | 操作员提示 |
 |---|---|---|---|
-| `--csv` 缺少路径值或传了未知参数 | `parseArgs` 返回错误，退出码 2 | 零文件写入 | 打印具体错误与 `--help` 指引 |
+| `--csv` 缺少路径值（含空串）或传了未知参数 | `parseArgs` 返回错误，退出码 2 | 零文件写入 | 打印具体错误与 `--help` 指引 |
+| 输出路径与源 Markdown、关联原型、本地图片或另一输出路径冲突 | 写盘前拦截，退出码 2 | 零文件写入，只读资产字节零改动 | 打印「输出路径冲突：…」 |
 | 输入 Markdown 文件不存在 | 退出码 2 | 零文件写入 | 打印缺失文件的绝对路径 |
 | 源 Markdown 不含任何可导出表格（触发 `--csv` 或 `--csv-only`） | 在任何写盘前拦截，退出码 1 | `.docx` 与 `.csv` 均不写入（避免半成品） | 打印「未在 Markdown 中找到可导出的表格」 |
-| 目标 `.csv` 文件被 Excel 锁定占用（Windows `EBUSY` / `EPERM`） | 清理同目录临时文件，退出码 1 | 原文件不被破坏，无临时文件残留 | 打印「写入 CSV 文件失败（路径）：关闭正打开该表格的 Excel 后重跑」 |
+| 目标路径是已存在目录，或被 Word/Excel 锁定占用（Windows `EBUSY` / `EPERM`） | 独立 `try/catch` 清理临时文件，双导失败回滚旧 `.docx`，退出码 1 | 原文件不被破坏，无临时/备份文件残留 | 打印「写入…失败（路径）：…；请关闭正打开该文件的 Word / Excel / WPS 后重跑」 |
 | `--csv-only` 在无 Chrome / 无 `mmdc` 环境运行 | 跳过浏览器与 `mmdc` 探测，直接导出 CSV | 退出码 0，正常产出 CSV | 无降级告警 |
 
 ## 6. 安全 / 鉴权 / 配置 / 不变量

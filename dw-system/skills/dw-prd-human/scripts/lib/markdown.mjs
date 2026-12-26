@@ -167,7 +167,36 @@ function parseTableAlignments(line, colCount) {
 
 const WORD_OR_CJK = /[0-9A-Za-z_\u4e00-\u9fff%]/
 
-/** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接）。 */
+/** 将格式片段按未转义的 `<br>` 拆分为继承原样式的 runs，供加粗/斜体/高亮/删除线/链接共用。 */
+function pushFormattedRuns(runs, rawText, style) {
+  const str = String(rawText ?? '')
+  let buf = ''
+  let i = 0
+  while (i < str.length) {
+    if (str[i] === '\\' && i + 1 < str.length && /[\\`*_{}[\]()#+\-.!~=|<>]/.test(str[i + 1])) {
+      buf += str[i + 1]
+      i += 2
+      continue
+    }
+    if (str[i] === '<') {
+      const brMatch = str.slice(i).match(/^<br\s*\/?>/i)
+      if (brMatch) {
+        if (buf) {
+          runs.push({ text: buf, ...style })
+          buf = ''
+        }
+        runs.push({ text: '', break: true })
+        i += brMatch[0].length
+        continue
+      }
+    }
+    buf += str[i]
+    i += 1
+  }
+  if (buf) runs.push({ text: buf, ...style })
+}
+
+/** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接、`<br>` 软换行）。 */
 export function parseInline(text) {
   const runs = []
   const s = String(text ?? '')
@@ -189,7 +218,7 @@ export function parseInline(text) {
       continue
     }
 
-    // 行内代码 `code`
+    // 行内代码 `code`（保持字面语义，不拆内部 <br>）
     if (s[i] === '`') {
       const end = s.indexOf('`', i + 1)
       if (end > i + 1) {
@@ -209,7 +238,7 @@ export function parseInline(text) {
           const label = s.slice(i + 1, closeBracket)
           const href = s.slice(closeBracket + 2, closeParen).trim()
           flushPlain()
-          runs.push({ text: label, href })
+          pushFormattedRuns(runs, label, { href })
           i = closeParen + 1
           continue
         }
@@ -232,7 +261,7 @@ export function parseInline(text) {
       const end = s.indexOf('</mark>', i + 6)
       if (end > i + 6) {
         flushPlain()
-        runs.push({ text: s.slice(i + 6, end), highlight: true })
+        pushFormattedRuns(runs, s.slice(i + 6, end), { highlight: true })
         i = end + 7
         continue
       }
@@ -243,7 +272,7 @@ export function parseInline(text) {
       const end = s.indexOf('==', i + 2)
       if (end > i + 2 && !s.slice(i + 2, end).includes('\n')) {
         flushPlain()
-        runs.push({ text: s.slice(i + 2, end), highlight: true })
+        pushFormattedRuns(runs, s.slice(i + 2, end), { highlight: true })
         i = end + 2
         continue
       }
@@ -254,7 +283,7 @@ export function parseInline(text) {
       const end = s.indexOf('~~', i + 2)
       if (end > i + 2) {
         flushPlain()
-        runs.push({ text: s.slice(i + 2, end), strike: true })
+        pushFormattedRuns(runs, s.slice(i + 2, end), { strike: true })
         i = end + 2
         continue
       }
@@ -265,7 +294,7 @@ export function parseInline(text) {
       const end = s.indexOf('***', i + 3)
       if (end > i + 3) {
         flushPlain()
-        runs.push({ text: s.slice(i + 3, end), bold: true, italic: true })
+        pushFormattedRuns(runs, s.slice(i + 3, end), { bold: true, italic: true })
         i = end + 3
         continue
       }
@@ -276,7 +305,7 @@ export function parseInline(text) {
       const end = s.indexOf('**', i + 2)
       if (end > i + 2) {
         flushPlain()
-        runs.push({ text: s.slice(i + 2, end), bold: true })
+        pushFormattedRuns(runs, s.slice(i + 2, end), { bold: true })
         i = end + 2
         continue
       }
@@ -293,7 +322,7 @@ export function parseInline(text) {
           (WORD_OR_CJK.test(prev) && WORD_OR_CJK.test(after))
         if (!looksLikeMultiply) {
           flushPlain()
-          runs.push({ text: s.slice(i + 1, end), italic: true })
+          pushFormattedRuns(runs, s.slice(i + 1, end), { italic: true })
           i = end + 1
           continue
         }

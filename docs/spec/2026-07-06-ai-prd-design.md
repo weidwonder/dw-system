@@ -4,7 +4,7 @@ status: '设计定稿，待实现'
 documentRole: 'design-spec'
 sourceOfTruth: '../../REQUIREMENTS.md 不适用（本仓库为方法论分发包）'
 lifecycle: active
-last_confirmed: '2026-12-24'
+last_confirmed: '2026-12-26'
 authority_refs:
   - 'dw-prd（3.0.0 之前名为 ai-prd）与 dw-workflow 的职责边界：PRD 产出在前，其产物即 workflow Step 1 的输入'
   - 'dw-prd 的目录结构与分册加载方式（dw-system/skills/dw-prd/）'
@@ -15,7 +15,7 @@ authority_refs:
   - '§7 demo 骨架 → change-prd 模板 的覆盖度映射（改模板前的对照表）'
 ---
 
-> **现行性说明（2026-08-18）**：设计仍现行。其中「mode 感知（personal/team）」这一维度已在 2.0.0 被拆开；2.1.0 起只剩**协作面**（显式字段，本 skill 只读不写）一项与本 skill 有关，代码事实层改为无条件必备、不再分档（`2026-08-18-代码事实层强制化-eng-spec.md`）。相关小节已按新模型更新。
+> **现行性说明（2026-08-18；2026-12-26 复核）**：设计仍现行。其中「mode 感知（personal/team）」这一维度已在 2.0.0 被拆开；2.1.0 起只剩**协作面**（显式字段，本 skill 只读不写）一项与本 skill 有关，代码事实层改为无条件必备、不再分档（`2026-08-18-代码事实层强制化-eng-spec.md`）。另 2026-12-26 起 `dw-prd` 新增 `references/端到端测试用例清单.md`、双模板 `e2e-test-cases-{human,agent}.md` 与组稿第 9 步收尾询问，详见 [2026-12-25-dw-system-e2e-test-cases-eng-spec.md](./2026-12-25-dw-system-e2e-test-cases-eng-spec.md)。相关小节已按新模型更新。
 
 # ai-prd skill 设计文档
 
