@@ -118,7 +118,19 @@ function parsePositiveInt(val) {
   return n > 0 ? n : NaN
 }
 
-/** 按 GFM 规则拆分表格行单元格，忽略行内代码与转义竖线。 */
+/** 判断从位置 `start` 起的反引号在当前行内是否存在未转义的闭合反引号。 */
+function hasClosingBacktick(str, start) {
+  for (let k = start + 1; k < str.length; k += 1) {
+    if (str[k] === '\\' && str[k + 1] === '`') {
+      k += 1
+      continue
+    }
+    if (str[k] === '`') return true
+  }
+  return false
+}
+
+/** 按 GFM 规则拆分表格行单元格，忽略有效行内代码与转义竖线/反引号。 */
 function splitTableRow(line) {
   let s = line.trim()
   if (s.startsWith('|')) s = s.slice(1)
@@ -128,12 +140,25 @@ function splitTableRow(line) {
   let inCode = false
   for (let i = 0; i < s.length; i += 1) {
     const ch = s[i]
-    if (ch === '\\' && s[i + 1] === '|' && !inCode) {
+    if (ch === '\\' && !inCode && s[i + 1] === '|') {
       buf += '|'
       i += 1
       continue
     }
-    if (ch === '`') inCode = !inCode
+    if (ch === '\\' && !inCode && s[i + 1] === '`') {
+      buf += '\\`'
+      i += 1
+      continue
+    }
+    if (ch === '`') {
+      if (inCode) {
+        inCode = false
+      } else if (hasClosingBacktick(s, i)) {
+        inCode = true
+      }
+      buf += ch
+      continue
+    }
     if (ch === '|' && !inCode) {
       cells.push(buf.trim())
       buf = ''
@@ -167,24 +192,36 @@ function parseTableAlignments(line, colCount) {
 
 const WORD_OR_CJK = /[0-9A-Za-z_\u4e00-\u9fff%]/
 
-/** 将格式片段按未转义的 `<br>` 拆分为继承原样式的 runs，供加粗/斜体/高亮/删除线/链接共用。 */
+/** 将格式片段按未转义的 `<br>` 拆分为继承原样式的 runs，同时保留内部反引号行内代码的字面语义。 */
 function pushFormattedRuns(runs, rawText, style) {
   const str = String(rawText ?? '')
   let buf = ''
   let i = 0
+  const flush = () => {
+    if (buf) {
+      runs.push({ text: buf, ...style })
+      buf = ''
+    }
+  }
   while (i < str.length) {
     if (str[i] === '\\' && i + 1 < str.length && /[\\`*_{}[\]()#+\-.!~=|<>]/.test(str[i + 1])) {
       buf += str[i + 1]
       i += 2
       continue
     }
+    if (str[i] === '`') {
+      const end = str.indexOf('`', i + 1)
+      if (end > i + 1) {
+        flush()
+        runs.push({ text: str.slice(i + 1, end), ...style, code: true })
+        i = end + 1
+        continue
+      }
+    }
     if (str[i] === '<') {
       const brMatch = str.slice(i).match(/^<br\s*\/?>/i)
       if (brMatch) {
-        if (buf) {
-          runs.push({ text: buf, ...style })
-          buf = ''
-        }
+        flush()
         runs.push({ text: '', break: true })
         i += brMatch[0].length
         continue
@@ -193,7 +230,7 @@ function pushFormattedRuns(runs, rawText, style) {
     buf += str[i]
     i += 1
   }
-  if (buf) runs.push({ text: buf, ...style })
+  flush()
 }
 
 /** 行内 Markdown 解析（加粗、斜体、行内代码、删除线、高亮、链接、`<br>` 软换行）。 */

@@ -151,6 +151,45 @@ function safeUnlink(filePath) {
   }
 }
 
+function safeRemoveDir(dirPath) {
+  if (!dirPath) return ''
+  try {
+    rmSync(dirPath, { recursive: true, force: true })
+    return ''
+  } catch (err) {
+    return err.message
+  }
+}
+
+function isAncestorPath(parentKey, childKey) {
+  if (!parentKey || !childKey || parentKey === childKey) return false
+  const prefix = parentKey.endsWith('/') ? parentKey : `${parentKey}/`
+  return childKey.startsWith(prefix)
+}
+
+function pathsConflict(aKey, bKey) {
+  return aKey === bKey || isAncestorPath(aKey, bKey) || isAncestorPath(bKey, aKey)
+}
+
+function hasPathConflict(targetKey, keySet) {
+  for (const k of keySet) {
+    if (pathsConflict(targetKey, k)) return true
+  }
+  return false
+}
+
+function sameFileIdentity(filePath, expectedStat, expectedBuf) {
+  try {
+    const st = statSync(filePath)
+    if (!st.isFile()) return false
+    if (st.size !== expectedStat.size) return false
+    if (st.dev !== expectedStat.dev || st.ino !== expectedStat.ino) return false
+    return Buffer.compare(readFileSync(filePath), expectedBuf) === 0
+  } catch {
+    return false
+  }
+}
+
 function formatWriteError(label, targetAbs, err, cleanupErr = '') {
   const lockHint = (err && (err.code === 'EBUSY' || err.code === 'EPERM'))
     ? '；请关闭正打开该文件的 Word / Excel / WPS 后重跑'
@@ -200,18 +239,125 @@ function writeAtomicFile(targetAbs, data, label) {
   }
 }
 
-/** 收集所有只读输入路径（源 Markdown、关联原型与本地引用图片），防止输出路径误覆盖输入资产。 */
+/**
+ * 双导事务提交（导出供测试注入异常验证回滚与并发归属保护）：
+ * 先将 Word 与 CSV 暂存至同目录临时文件，再依次替换；若 CSV 提交失败，仅在确认当前 Word 仍属于本进程刚提交文件时回滚，
+ * 避免并发场景误删其他进程新提交的 Word。
+ */
+export function commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf, renameFn = renameSync }) {
+  const stagedDocx = stageAtomicFile(outputAbs, docxBuffer, '输出文件')
+  if (!stagedDocx.ok) return { ok: false, error: stagedDocx.error }
+  const stagedCsv = stageAtomicFile(csvOutAbs, csvBuf, 'CSV 文件')
+  if (!stagedCsv.ok) {
+    const cleanErr = safeUnlink(stagedDocx.tmpOut)
+    return { ok: false, error: cleanErr ? `${stagedCsv.error}（临时文件清理失败：${cleanErr}）` : stagedCsv.error }
+  }
+
+  let stagedDocxStat = null
+  try {
+    stagedDocxStat = statSync(stagedDocx.tmpOut)
+  } catch (err) {
+    safeUnlink(stagedDocx.tmpOut)
+    safeUnlink(stagedCsv.tmpOut)
+    return { ok: false, error: formatWriteError('输出文件', outputAbs, err) }
+  }
+
+  let bakDocx = ''
+  let docxCommitted = false
+  const cleanupWarnings = []
+  try {
+    if (existsSync(outputAbs)) {
+      const existingStat = statSync(outputAbs)
+      if (!existingStat.isFile()) {
+        throw new Error('目标路径不是普通文件')
+      }
+      bakDocx = path.join(path.dirname(outputAbs), `.${path.basename(outputAbs)}.bak-${process.pid}-${randomBytes(4).toString('hex')}`)
+      renameFn(outputAbs, bakDocx)
+    }
+    renameFn(stagedDocx.tmpOut, outputAbs)
+    docxCommitted = true
+    renameFn(stagedCsv.tmpOut, csvOutAbs)
+    const rmBakErr = safeUnlink(bakDocx)
+    if (rmBakErr) cleanupWarnings.push(`旧 Word 备份清理失败（${bakDocx}）：${rmBakErr}`)
+    return { ok: true, cleanupWarnings }
+  } catch (err) {
+    const cleanNotes = []
+    if (docxCommitted) {
+      // 回滚前校验当前 outputAbs 归属，防止并发场景误删其他进程刚刚提交的新 Word
+      if (sameFileIdentity(outputAbs, stagedDocxStat, docxBuffer)) {
+        const rmNew = safeUnlink(outputAbs)
+        if (rmNew) cleanNotes.push(rmNew)
+        if (bakDocx && existsSync(bakDocx)) {
+          try { renameFn(bakDocx, outputAbs) } catch (re) { cleanNotes.push(`回滚旧 Word 失败：${re.message}`) }
+        }
+      } else {
+        cleanNotes.push('检测到 Word 输出已被其他进程更新，已跳过回滚并保留新文件')
+        const rmBak = safeUnlink(bakDocx)
+        if (rmBak) cleanNotes.push(`清理旧 Word 备份失败：${rmBak}`)
+      }
+    } else if (bakDocx && existsSync(bakDocx) && !existsSync(outputAbs)) {
+      try { renameFn(bakDocx, outputAbs) } catch (re) { cleanNotes.push(`恢复旧 Word 失败：${re.message}`) }
+    }
+    const rmTmp1 = safeUnlink(stagedDocx.tmpOut)
+    const rmTmp2 = safeUnlink(stagedCsv.tmpOut)
+    if (rmTmp1) cleanNotes.push(rmTmp1)
+    if (rmTmp2) cleanNotes.push(rmTmp2)
+    const targetLabel = docxCommitted ? 'CSV 文件' : '输出文件'
+    const targetPath = docxCommitted ? csvOutAbs : outputAbs
+    return { ok: false, error: formatWriteError(targetLabel, targetPath, err, cleanNotes.join('；')) }
+  }
+}
+
+const INLINE_IMG_RE = /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+
+function addReadOnlyFile(targetPath, set) {
+  if (!targetPath) return
+  const abs = path.resolve(targetPath)
+  // 忽略指向已存在目录的坏图片/坏路径引用（例如 `![](./)`），避免将整个项目目录误锁为只读祖先
+  if (existsSync(abs)) {
+    try {
+      if (statSync(abs).isDirectory()) return
+    } catch {
+      // 忽略状态探测异常，保守按路径保护
+    }
+  }
+  set.add(canonicalPathKey(abs))
+}
+
+function collectInlineImagesFromText(text, inputDir, set) {
+  if (!text) return
+  for (const m of String(text).matchAll(INLINE_IMG_RE)) {
+    const src = m[1]
+    if (src && !/^https?:\/\//i.test(src)) {
+      addReadOnlyFile(path.resolve(inputDir, src), set)
+    }
+  }
+}
+
+/** 收集所有只读输入路径（源 Markdown、关联原型与独立/行内本地引用图片），防止输出或渲染产物误覆盖输入资产。 */
 function collectReadOnlyInputs(inputAbs, inputDir, protoAbs, parsed) {
-  const set = new Set([canonicalPathKey(inputAbs)])
-  if (protoAbs) set.add(canonicalPathKey(protoAbs))
+  const set = new Set()
+  addReadOnlyFile(inputAbs, set)
+  if (protoAbs) addReadOnlyFile(protoAbs, set)
   for (const b of parsed.blocks || []) {
-    if (b.type === 'proto' && b.file) set.add(canonicalPathKey(path.resolve(inputDir, b.file)))
+    if (b.type === 'proto' && b.file) addReadOnlyFile(path.resolve(inputDir, b.file), set)
     else if (b.type === 'proto_grid') {
       for (const it of b.items || []) {
-        if (it.file) set.add(canonicalPathKey(path.resolve(inputDir, it.file)))
+        if (it.file) addReadOnlyFile(path.resolve(inputDir, it.file), set)
       }
     } else if (b.type === 'image' && b.src && !/^https?:\/\//i.test(b.src)) {
-      set.add(canonicalPathKey(path.resolve(inputDir, b.src)))
+      addReadOnlyFile(path.resolve(inputDir, b.src), set)
+    } else if (b.type === 'paragraph') {
+      collectInlineImagesFromText(b.text, inputDir, set)
+    } else if (b.type === 'list') {
+      for (const it of b.items || []) collectInlineImagesFromText(it.text, inputDir, set)
+    } else if (b.type === 'blockquote') {
+      for (const ql of b.rawLines || []) collectInlineImagesFromText(ql.text, inputDir, set)
+    } else if (b.type === 'table') {
+      for (const h of b.rawHeaders || []) collectInlineImagesFromText(h, inputDir, set)
+      for (const r of b.rawRows || []) {
+        for (const c of r.cells || []) collectInlineImagesFromText(c, inputDir, set)
+      }
     }
   }
   return set
@@ -256,8 +402,8 @@ export function exportDocx(rawOpts) {
     const csvOutAbs = rawOpts.csv
       ? path.resolve(rawOpts.csv)
       : (rawOpts.output ? path.resolve(rawOpts.output) : replaceExt(inputAbs, '.csv'))
-    if (readOnlyInputs.has(canonicalPathKey(csvOutAbs))) {
-      return { exitCode: 2, error: `输出路径冲突：CSV 输出路径不得覆盖输入或关联原型文件（${csvOutAbs}）` }
+    if (hasPathConflict(canonicalPathKey(csvOutAbs), readOnlyInputs)) {
+      return { exitCode: 2, error: `输出路径冲突：CSV 输出路径不得与输入或关联资源文件冲突（${csvOutAbs}）` }
     }
     const csvRes = exportMarkdownToCsv(parsed)
     if (!csvRes.ok) {
@@ -285,16 +431,40 @@ export function exportDocx(rawOpts) {
 
   const outputAbs = rawOpts.output ? path.resolve(rawOpts.output) : replaceExt(inputAbs, '.docx')
   const csvOutAbs = rawOpts.csv ? path.resolve(rawOpts.csv) : ''
+  const outputKey = canonicalPathKey(outputAbs)
+  const csvOutKey = csvOutAbs ? canonicalPathKey(csvOutAbs) : ''
 
-  if (readOnlyInputs.has(canonicalPathKey(outputAbs))) {
-    return { exitCode: 2, error: `输出路径冲突：Word 输出路径不得覆盖输入或关联原型文件（${outputAbs}）` }
+  if (hasPathConflict(outputKey, readOnlyInputs)) {
+    return { exitCode: 2, error: `输出路径冲突：Word 输出路径不得与输入或关联资源文件冲突（${outputAbs}）` }
   }
   if (csvOutAbs) {
-    if (readOnlyInputs.has(canonicalPathKey(csvOutAbs))) {
-      return { exitCode: 2, error: `输出路径冲突：CSV 输出路径不得覆盖输入或关联原型文件（${csvOutAbs}）` }
+    if (hasPathConflict(csvOutKey, readOnlyInputs)) {
+      return { exitCode: 2, error: `输出路径冲突：CSV 输出路径不得与输入或关联资源文件冲突（${csvOutAbs}）` }
     }
-    if (canonicalPathKey(outputAbs) === canonicalPathKey(csvOutAbs)) {
-      return { exitCode: 2, error: `输出路径冲突：Word 输出路径与 CSV 输出路径不能相同（${outputAbs}）` }
+    if (pathsConflict(outputKey, csvOutKey)) {
+      return { exitCode: 2, error: `输出路径冲突：Word 输出路径与 CSV 输出路径不能相同或互为父子路径（${outputAbs} ↔ ${csvOutAbs}）` }
+    }
+  }
+
+  // 预检 --assets-dir 计划写出的渲染 PNG 路径，防止覆写只读本地图片或与主输出路径冲突
+  if (rawOpts.assetsDir && !rawOpts.noRender) {
+    const assetsAbs = path.resolve(rawOpts.assetsDir)
+    let plannedProto = 0
+    let plannedMermaid = 0
+    for (const b of parsed.blocks || []) {
+      if (b.type === 'proto') plannedProto += 1
+      else if (b.type === 'proto_grid') plannedProto += (b.items || []).length
+      else if (b.type === 'mermaid') plannedMermaid += 1
+    }
+    const plannedFiles = [
+      ...Array.from({ length: plannedProto }, (_, idx) => path.join(assetsAbs, `proto-${String(idx + 1).padStart(2, '0')}.png`)),
+      ...Array.from({ length: plannedMermaid }, (_, idx) => path.join(assetsAbs, `mermaid-${String(idx + 1).padStart(2, '0')}.png`)),
+    ]
+    for (const pf of plannedFiles) {
+      const pfKey = canonicalPathKey(pf)
+      if (hasPathConflict(pfKey, readOnlyInputs) || pathsConflict(pfKey, outputKey) || (csvOutKey && pathsConflict(pfKey, csvOutKey))) {
+        return { exitCode: 2, error: `输出路径冲突：--assets-dir 渲染产物路径与只读资产或输出路径冲突（${pf}）` }
+      }
     }
   }
 
@@ -418,6 +588,8 @@ export function exportDocx(rawOpts) {
     }
   }
 
+  let finalResult = null
+  const cleanupWarnings = []
   try {
     try {
       workDir = keepAssets
@@ -426,7 +598,8 @@ export function exportDocx(rawOpts) {
       if (keepAssets) mkdirSync(workDir, { recursive: true })
       scratchDir = mkdtempSync(path.join(tmpdir(), 'dw-prd-human-scratch-'))
     } catch (err) {
-      return { exitCode: 1, error: `准备渲染工作目录失败：${err.message}` }
+      finalResult = { exitCode: 1, error: `准备渲染工作目录失败：${err.message}` }
+      return finalResult
     }
 
     for (let idx = 0; idx < parsed.blocks.length; idx += 1) {
@@ -604,63 +777,40 @@ export function exportDocx(rawOpts) {
     }
 
     if (csvOutAbs && prebuiltCsv) {
-      // 双导先全部暂存到各自同目录临时文件，再依次提交并在 CSV 提交失败时回滚旧 Word
       const csvBuf = Buffer.from(prebuiltCsv.csv, 'utf8')
-      const stagedDocx = stageAtomicFile(outputAbs, docxBuffer, '输出文件')
-      if (!stagedDocx.ok) return { exitCode: 1, error: stagedDocx.error }
-      const stagedCsv = stageAtomicFile(csvOutAbs, csvBuf, 'CSV 文件')
-      if (!stagedCsv.ok) {
-        safeUnlink(stagedDocx.tmpOut)
-        return { exitCode: 1, error: stagedCsv.error }
+      const commitRes = commitDualOutputs({ outputAbs, csvOutAbs, docxBuffer, csvBuf })
+      if (!commitRes.ok) {
+        finalResult = { exitCode: 1, error: commitRes.error }
+        return finalResult
       }
-
-      let bakDocx = ''
-      let docxCommitted = false
-      try {
-        if (existsSync(outputAbs)) {
-          bakDocx = path.join(path.dirname(outputAbs), `.${path.basename(outputAbs)}.bak-${process.pid}-${randomBytes(4).toString('hex')}`)
-          renameSync(outputAbs, bakDocx)
-        }
-        renameSync(stagedDocx.tmpOut, outputAbs)
-        docxCommitted = true
-        renameSync(stagedCsv.tmpOut, csvOutAbs)
-        safeUnlink(bakDocx)
-      } catch (err) {
-        const cleanNotes = []
-        if (docxCommitted) {
-          const rmNew = safeUnlink(outputAbs)
-          if (rmNew) cleanNotes.push(rmNew)
-          if (bakDocx && existsSync(bakDocx)) {
-            try { renameSync(bakDocx, outputAbs) } catch (re) { cleanNotes.push(`回滚旧 Word 失败：${re.message}`) }
-          }
-        } else if (bakDocx && existsSync(bakDocx) && !existsSync(outputAbs)) {
-          try { renameSync(bakDocx, outputAbs) } catch (re) { cleanNotes.push(`恢复旧 Word 失败：${re.message}`) }
-        }
-        const rmTmp1 = safeUnlink(stagedDocx.tmpOut)
-        const rmTmp2 = safeUnlink(stagedCsv.tmpOut)
-        if (rmTmp1) cleanNotes.push(rmTmp1)
-        if (rmTmp2) cleanNotes.push(rmTmp2)
-        const targetLabel = docxCommitted ? 'CSV 文件' : '输出文件'
-        const targetPath = docxCommitted ? csvOutAbs : outputAbs
-        return { exitCode: 1, error: formatWriteError(targetLabel, targetPath, err, cleanNotes.join('；')) }
-      }
-
+      if (commitRes.cleanupWarnings.length > 0) cleanupWarnings.push(...commitRes.cleanupWarnings)
       payload.csvOutput = csvOutAbs
       payload.csvBytes = csvBuf.length
       payload.csvRows = prebuiltCsv.rowCount
       payload.csvTables = prebuiltCsv.tableCount
     } else {
       const writeDocxRes = writeAtomicFile(outputAbs, docxBuffer, '输出文件')
-      if (!writeDocxRes.ok) return { exitCode: 1, error: writeDocxRes.error }
+      if (!writeDocxRes.ok) {
+        finalResult = { exitCode: 1, error: writeDocxRes.error }
+        return finalResult
+      }
     }
 
-    return {
+    finalResult = {
       exitCode: 0,
       payload,
     }
+    return finalResult
   } finally {
-    if (scratchDir) rmSync(scratchDir, { recursive: true, force: true })
-    if (!keepAssets && workDir) rmSync(workDir, { recursive: true, force: true })
+    const errScratch = safeRemoveDir(scratchDir)
+    if (errScratch) cleanupWarnings.push(`临时目录清理失败（${scratchDir}）：${errScratch}`)
+    if (!keepAssets && workDir) {
+      const errWork = safeRemoveDir(workDir)
+      if (errWork) cleanupWarnings.push(`临时目录清理失败（${workDir}）：${errWork}`)
+    }
+    if (cleanupWarnings.length > 0 && finalResult && finalResult.payload) {
+      finalResult.payload.cleanupWarnings = cleanupWarnings
+    }
   }
 }
 

@@ -112,9 +112,8 @@ flowchart TD
 ```
 
 单元格纯文本归一化规则（`cellToPlainText(rawCell)`）：
-1. 将 HTML 换行 `<br>` / `<br/>` / `<br />`（不区分大小写）转换为 `\n`；
-2. 逐行通过 `parseInline(line)` 拼接各 run 的 `text`（自动剥离 `**`、`*`、`` ` ``、`~~`、`==`、`<mark>` 及 `[label](url)` 仅留 `label`，保留普通中文、标点、数字与 `【按钮名】`）；
-3. 去除首尾多余空白，行内保留真实换行符 `\n`。
+1. 归一化 `\r\n?` 后直接交 `parseInline(s)` 解析（含加粗/斜体/高亮/删除线/链接内的 `<br>` 软换行，且保留行内代码 `` `<br>` ``、嵌套行内代码 `` **甲`<br>`乙** `` 与 `\<br>` 转义的字面语义）；
+2. 将 `r.break` 节点映射为 `\n`、其余取 `r.text` 拼接，再按 `\n` 逐行去首尾空白并保留真实换行符 `\n`。
 
 表格筛选与合并策略（确定性、无启发式乱猜）：
 1. 识别「用例表」：表头任一列归一化去空格后匹配 `/^(?:用例编号|用例\s*id|case\s*id|tc\s*id)$/i` 的表格视为测试用例表。
@@ -205,20 +204,20 @@ RFC 4180 + UTF-8 BOM 序列化规则（`serializeCsv(headers, rows)`）：
 ### 4.2 `export-docx.mjs` 执行分流逻辑
 
 ```text
-1. parseArgs(argv) 解析新增选项 --csv / --csv-only
-2. 读入 Markdown 并执行 parseMarkdown + checkMarkdown
+1. parseArgs(argv) 解析新增选项 --csv / --csv-only（两种传值形式统一拒绝空串，退出码 2）
+2. 读入 Markdown 并执行 parseMarkdown + checkMarkdown；收集所有只读输入路径（源稿、原型、独立与行内本地图片）
 3. 若 opts.check 为真 -> 直接返回 check 结果（零写盘，无论是否传了 --csv / --csv-only）
-4. 若 opts.csvOnly 为真 ->
+4. 路径冲突预检（相等或双向祖先关系）：拒绝输出或 --assets-dir 计划渲染产物与只读输入、主输出之间冲突（退出码 2）
+5. 若 opts.csvOnly 为真 ->
    a. 决定 csvPath = opts.csv || opts.output || replaceExt(inputAbs, '.csv')
    b. 调用 exportMarkdownToCsv(parsed)；若 !ok -> 返回 exitCode=1 + error
-   c. 原子写盘（同目录临时文件 + renameSync），失败清理临时文件返回 exitCode=1
+   c. 原子写盘（同目录临时文件 + renameSync，独立 try/catch 清理），失败返回 exitCode=1
    d. 返回 exitCode=0 + payload(mode='csv', ...)
-5. 否则（正常 .docx 导出路径）->
-   a. 按原有逻辑渲染配图并原子写出 .docx
-   b. 若 opts.csv 非空 ->
-      调用 exportMarkdownToCsv(parsed)；失败则返回 exitCode=1（保留错误说明）
-      原子写出 csvPath；在 payload 中附加 csvOutput / csvRows / csvTables
-   c. 返回 exitCode=0 + payload(mode='export', ...)
+6. 否则（正常 .docx 导出路径）->
+   a. 若 opts.csv 非空，先预检 exportMarkdownToCsv(parsed)（无表格则退出码 1、不写任何文件）
+   b. 按原有逻辑渲染配图构建 docxBuffer
+   c. 双导时调用 commitDualOutputs：双暂存至同目录临时文件、提交前核验目标文件类型、CSV 提交失败时仅在核验当前 Word 仍属本进程提交时回滚旧 Word；payload 附加 csvOutput / csvBytes / csvRows / csvTables
+   d. finally 中安全清理临时目录，异常不掩盖主结果并记录 cleanupWarnings
 ```
 
 > 关键设计说明（守 YAGNI / KISS / DRY）：

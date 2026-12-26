@@ -180,11 +180,21 @@ function checkAgentTemplate(tpl) {
   const manSec = sliceSection(tpl, '## 3. 人工端到端测试', '## 4. ')
   const autoTables = parseGfmTables(autoSec)
   const manTables = parseGfmTables(manSec)
-  if (autoTables.length === 0 || !autoTables[0].headers.includes('用例编号') || !autoTables[0].headers.includes('驱动入口')) {
-    issues.push('面向 Agent 模板机器自动章节表头缺少「用例编号」或「驱动入口」')
+  const autoRequired = ['用例编号', '优先级', '关联需求或场景', '驱动入口', '前置条件与测试数据', '端到端操作步骤', '中间产物与最终客观断言']
+  const manRequired = ['用例编号', '优先级', '关联需求或场景', '为何需人工测试', '前置条件与环境', '人工操作步骤', '人工核验要点', '执行记录']
+  if (autoTables.length === 0) {
+    issues.push('面向 Agent 模板机器自动章节缺少测试用例表')
+  } else {
+    for (const col of autoRequired) {
+      if (!autoTables[0].headers.includes(col)) issues.push(`面向 Agent 模板机器自动表缺少列：${col}`)
+    }
   }
-  if (manTables.length === 0 || !manTables[0].headers.includes('用例编号') || !manTables[0].headers.includes('为何需人工测试')) {
-    issues.push('面向 Agent 模板人工章节表头缺少「用例编号」或「为何需人工测试」')
+  if (manTables.length === 0) {
+    issues.push('面向 Agent 模板人工章节缺少测试用例表')
+  } else {
+    for (const col of manRequired) {
+      if (!manTables[0].headers.includes(col)) issues.push(`面向 Agent 模板人工表缺少列：${col}`)
+    }
   }
   if (!autoSec.includes('E2E-AUTO-001') || !manSec.includes('E2E-MAN-001')) {
     issues.push('面向 Agent 模板缺少 E2E-AUTO-001 或 E2E-MAN-001 示例行')
@@ -253,10 +263,11 @@ test('面向 Agent 模板人机独立分章，且未填/已填态通过 ctx prob
   const tpl = readFileSync(tplPath, 'utf8')
   assert.deepEqual(checkAgentTemplate(tpl), [])
 
-  // 反向自检：删掉人工章节或仅改人工表表头「为何需人工测试」必判红
+  // 反向自检：删掉人工章节、或分别改掉核心验收列表头必判红
   assert.ok(checkAgentTemplate(tpl.replace('## 3. 人工端到端测试', '## 3. 其他说明')).some((x) => x.includes('独立章节')))
-  const badManHeader = tpl.replace('| 为何需人工测试 |', '| 原因 |')
-  assert.ok(checkAgentTemplate(badManHeader).some((x) => x.includes('为何需人工测试')))
+  assert.ok(checkAgentTemplate(tpl.replace('| 为何需人工测试 |', '| 原因 |')).some((x) => x.includes('为何需人工测试')))
+  assert.ok(checkAgentTemplate(tpl.replace('| 中间产物与最终客观断言 |', '| 备注 |')).some((x) => x.includes('中间产物与最终客观断言')))
+  assert.ok(checkAgentTemplate(tpl.replace('| 人工核验要点 |', '| 备注 |')).some((x) => x.includes('人工核验要点')))
 
   // 往返校验：原样未填模板被 ctx probe 判为 authority_refs 未填；填入真条目后判通过
   const dir = mkdtempSync(path.join(tmpdir(), 'e2e-agent-tpl-'))
