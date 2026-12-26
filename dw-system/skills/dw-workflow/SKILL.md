@@ -31,7 +31,7 @@ dw 体系的每个 skill、注入目标项目的标记块，以及按本体系�
 | 卡片形态、cite、`ctx` 调用、补卡与刷卡、变更日志、依赖声明、代码图谱、机械闸（`ctx gate`）、持续熵减（`ctx gc`）、运行态配置（`runtime-env.md`） | `dw-code-facts` |
 | 查重、红回路、可证伪假设、防回归 | `dw-bug-diagnosis` |
 | 一段文字该写什么、该删什么 | `dw-prose` |
-| 从零产 AI 开发版 PRD、UI 原型与批注 | `dw-prd` |
+| 从零产 AI 开发版 PRD、UI 原型、批注与端到端测试用例清单 | `dw-prd` |
 | 面向人类阅读与研发评审的 PRD、五段式模板与 Word 导出 | `dw-prd-human` |
 | 体积上限的数值 | 本体系仓库的 `test/doc-budgets.json` |
 
